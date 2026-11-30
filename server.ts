@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './src/server/api';
+import { globalPluginOAuthManager } from './src/domain/pluginOAuth';
 import http from 'http';
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -57,8 +58,22 @@ async function startServer() {
   //    guaranteeing 100% zero errors and complete feature availability across all tabs and modals.
   app.use('/api/v1', (req, res) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk) => chunks.push(chunk));
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (totalBytes > 8 * 1024 * 1024) {
+        aborted = true;
+        res.status(413).json({
+          error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 8 MiB limit.', retryable: false },
+        });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (aborted) return;
       const bodyBuffer = Buffer.concat(chunks);
       const targetPath = req.originalUrl || `/api/v1${req.url}`;
       const headers = { ...req.headers, host: `127.0.0.1:${GO_PORT}` };
@@ -85,12 +100,16 @@ async function startServer() {
           (req as any).body = {};
         }
         apiRouter(req, res, () => {
-          res.status(404).json({ success: false, error: `Route ${req.method} ${targetPath} not found` });
+          res.status(404).json({
+            success: false,
+            error: { code: 'ROUTE_NOT_FOUND', message: `Route ${req.method} ${targetPath} not found`, retryable: false },
+          });
         });
       };
 
       const proxyReq = http.request(options, (proxyRes) => {
         if (proxyRes.statusCode === 404 || proxyRes.statusCode === 405) {
+          proxyRes.resume();
           return fallbackToApiRouter();
         }
 
@@ -113,6 +132,17 @@ async function startServer() {
 
   // Standard middleware for other routes
   app.use(express.json());
+
+  // OAuth 2.0 Popup Callback Routes (exact & trailing slash)
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const result = await globalPluginOAuthManager.handleCallback({
+      code: req.query.code as string | undefined,
+      state: req.query.state as string | undefined,
+      error: req.query.error as string | undefined,
+      error_description: req.query.error_description as string | undefined,
+    });
+    res.status(result.status).type('html').send(globalPluginOAuthManager.buildCallbackHtmlResponse(result));
+  });
 
   // In development, hook Vite dev server middleware
   if (process.env.NODE_ENV !== 'production') {

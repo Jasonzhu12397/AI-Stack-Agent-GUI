@@ -10,21 +10,21 @@
 import { ToolDefinition, RiskLevel } from '../contracts/types';
 import { DataSanitizer } from './sanitizer';
 
-export type PluginCategory = 'MAPS' | 'WEATHER' | 'DOMESTIC_APPS' | 'SYSTEM_TOOLS';
+export type PluginCategory = 'MAPS' | 'WEATHER' | 'DOMESTIC_APPS' | 'SYSTEM_TOOLS' | 'DEVELOPER_OAUTH';
 
 export interface PluginItem {
   id: string;
   name: string;
   name_zh: string;
   category: PluginCategory;
-  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'SYSTEM';
+  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM';
   version: string;
   description: string;
   description_zh: string;
   icon: string;
   is_active: boolean;
   is_configured: boolean;
-  auth_type: 'API_KEY' | 'WEBHOOK_SECRET' | 'HMAC_SHA256' | 'BEARER_TOKEN' | 'NONE';
+  auth_type: 'API_KEY' | 'WEBHOOK_SECRET' | 'HMAC_SHA256' | 'BEARER_TOKEN' | 'OAUTH2' | 'NONE';
   config: {
     api_key_ref?: string;
     webhook_url?: string;
@@ -535,12 +535,125 @@ export class PluginRegistry {
       tools: amapTools,
     };
 
+    const githubOAuthPlugin: PluginItem = {
+      id: 'github_repo_connector',
+      name: 'GitHub OAuth 2.0 Connector',
+      name_zh: 'GitHub 仓库与工作流 OAuth 2.0 插件',
+      category: 'DEVELOPER_OAUTH',
+      provider: 'GITHUB',
+      version: '2.0.0',
+      description: 'Read repositories, pull requests, and workflow runs via GitHub OAuth 2.0 user authorization.',
+      description_zh: '通过标准 OAuth 2.0 授权访问 GitHub 仓库、PR 变更与 Actions 构建状态。',
+      icon: 'GitBranch',
+      is_active: true,
+      is_configured: false,
+      auth_type: 'OAUTH2',
+      config: {
+        endpoint: 'https://api.github.com',
+        timeout_ms: 4000,
+      },
+      metrics: {
+        total_calls: 0,
+        success_calls: 0,
+        error_calls: 0,
+        p95_latency_ms: 0,
+      },
+      tools: [
+        {
+          id: 'github_list_prs',
+          name: 'GitHub Read-Only PR Inspector',
+          version: '2.0.0',
+          description: 'Lists open pull requests and status checks using authorized OAuth 2.0 token.',
+          category: 'CODE',
+          input_schema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'owner/repo' },
+            },
+            required: ['repo'],
+          },
+          output_schema: {
+            type: 'object',
+            properties: {
+              pull_requests: { type: 'array' },
+            },
+          },
+          permissions: ['TOOL_READ'],
+          risk: 'LOW',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 1, backoff_ms: 200 },
+          network_targets: ['api.github.com'],
+          is_active: true,
+          is_fake: false,
+        },
+      ],
+    };
+
+    const slackOAuthPlugin: PluginItem = {
+      id: 'slack_workspace',
+      name: 'Slack Workspace OAuth 2.0',
+      name_zh: 'Slack 工作区 OAuth 2.0 连接器',
+      category: 'DEVELOPER_OAUTH',
+      provider: 'SLACK',
+      version: '2.0.0',
+      description: 'Read channels and send approved alert summaries via Slack OAuth 2.0.',
+      description_zh: '通过 OAuth 2.0 PKCE 授权连接 Slack 频道并发送已审批告警通知。',
+      icon: 'MessageSquare',
+      is_active: true,
+      is_configured: false,
+      auth_type: 'OAUTH2',
+      config: {
+        endpoint: 'https://slack.com/api',
+        timeout_ms: 3500,
+      },
+      metrics: {
+        total_calls: 0,
+        success_calls: 0,
+        error_calls: 0,
+        p95_latency_ms: 0,
+      },
+      tools: [
+        {
+          id: 'slack_post_message',
+          name: 'Slack Channel Notifier (OAuth2)',
+          version: '2.0.0',
+          description: 'Posts sanitized incident digests to an authorized Slack channel.',
+          category: 'COMMUNICATION',
+          input_schema: {
+            type: 'object',
+            properties: {
+              channel: { type: 'string' },
+              text: { type: 'string' },
+            },
+            required: ['channel', 'text'],
+          },
+          output_schema: {
+            type: 'object',
+            properties: {
+              ok: { type: 'boolean' },
+            },
+          },
+          permissions: ['NOTIFY_SEND'],
+          risk: 'MEDIUM',
+          idempotency_mode: 'AT_LEAST_ONCE',
+          timeout_ms: 3500,
+          retry_policy: { max_retries: 1, backoff_ms: 200 },
+          network_targets: ['slack.com'],
+          is_active: true,
+          is_fake: false,
+        },
+      ],
+    };
+
     this.plugins.set(googleMapsPlugin.id, googleMapsPlugin);
     this.plugins.set(weatherPlugin.id, weatherPlugin);
     this.plugins.set(feishuPlugin.id, feishuPlugin);
     this.plugins.set(dingtalkPlugin.id, dingtalkPlugin);
     this.plugins.set(wecomPlugin.id, wecomPlugin);
     this.plugins.set(amapPlugin.id, amapPlugin);
+    this.plugins.set(githubOAuthPlugin.id, githubOAuthPlugin);
+    this.plugins.set(slackOAuthPlugin.id, slackOAuthPlugin);
   }
 
   public static getAllPlugins(): PluginItem[] {

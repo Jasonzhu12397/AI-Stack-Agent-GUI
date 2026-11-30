@@ -19,6 +19,7 @@ import { RunStateMachine } from '../domain/stateMachine';
 import { DataSanitizer } from '../domain/sanitizer';
 import { DEFAULT_ROLE_GRANTS } from '../domain/identity';
 import { PluginRegistry } from '../domain/plugins';
+import { SEEDED_MODELS } from '../domain/modelRouter';
 
 export interface TenantInfo {
   id: string;
@@ -97,6 +98,20 @@ export class MemoryStore {
       description: 'Continuous compliance monitoring and privilege validation.',
     });
 
+    this.projects.set('proj_prod_infra', {
+      id: 'proj_prod_infra',
+      tenant_id: 'tenant_acme_corp',
+      name: 'BareMetal & Cloud Native Infra',
+      description: 'Production Metal3 Ironic fleet and large-scale GPU Kubernetes clusters.',
+    });
+
+    this.projects.set('proj_ai_analytics', {
+      id: 'proj_ai_analytics',
+      tenant_id: 'tenant_acme_corp',
+      name: 'Enterprise Data & AI Connectors',
+      description: 'Workspace, Maps, Weather, and Enterprise connector integrations.',
+    });
+
     // 3. Principals
     const p1: Principal = {
       actor_id: 'usr_app_dev',
@@ -104,7 +119,7 @@ export class MemoryStore {
       actor_type: 'USER',
       tenant_id: 'tenant_acme_corp',
       tenant_name: 'Acme Enterprise Global',
-      project_ids: ['proj_infra_ops', 'proj_sec_compliance'],
+      project_ids: ['proj_infra_ops', 'proj_sec_compliance', 'proj_ai_analytics'],
       active_project_id: 'proj_infra_ops',
       role: 'APP_DEVELOPER',
       grants: [
@@ -136,7 +151,7 @@ export class MemoryStore {
       actor_type: 'USER',
       tenant_id: 'tenant_acme_corp',
       tenant_name: 'Acme Enterprise Global',
-      project_ids: ['proj_infra_ops', 'proj_sec_compliance'],
+      project_ids: ['proj_infra_ops', 'proj_sec_compliance', 'proj_prod_infra', 'proj_ai_analytics'],
       active_project_id: 'proj_infra_ops',
       role: 'PLATFORM_ADMIN',
       grants: ['*'],
@@ -154,7 +169,7 @@ export class MemoryStore {
       actor_type: 'USER',
       tenant_id: 'tenant_acme_corp',
       tenant_name: 'Acme Enterprise Global',
-      project_ids: ['proj_infra_ops'],
+      project_ids: ['proj_infra_ops', 'proj_sec_compliance'],
       active_project_id: 'proj_infra_ops',
       role: 'APPROVER',
       grants: ['APPROVE_HIGH_RISK', 'AUDIT_READ'],
@@ -166,9 +181,47 @@ export class MemoryStore {
       },
     };
 
+    const p4: Principal = {
+      actor_id: 'usr_sarah_connector',
+      actor_name: 'Sarah Jenkins (Connector Admin)',
+      actor_type: 'USER',
+      tenant_id: 'tenant_acme_corp',
+      tenant_name: 'Acme Enterprise Global',
+      project_ids: ['proj_infra_ops', 'proj_ai_analytics'],
+      active_project_id: 'proj_ai_analytics',
+      role: 'CONNECTOR_ADMIN',
+      grants: ['CONNECTOR_ADMIN', 'CONNECTOR_MANAGE', 'TOOL_READ'],
+      auth_context: {
+        authenticated_at: new Date().toISOString(),
+        auth_method: 'LOCAL_DEV_IDENTITY',
+        ip_address: '127.0.0.1',
+        session_id: 'sess_conn_109',
+      },
+    };
+
+    const p5: Principal = {
+      actor_id: 'usr_devon_revoked',
+      actor_name: 'Devon Lee (Revoked)',
+      actor_type: 'USER',
+      tenant_id: 'tenant_acme_corp',
+      tenant_name: 'Acme Enterprise Global',
+      project_ids: ['proj_infra_ops'],
+      active_project_id: 'proj_infra_ops',
+      role: 'OPERATOR',
+      grants: [],
+      auth_context: {
+        authenticated_at: new Date().toISOString(),
+        auth_method: 'LOCAL_DEV_IDENTITY',
+        ip_address: '127.0.0.1',
+        session_id: 'sess_rev_000',
+      },
+    };
+
     this.principals.set(p1.actor_id, p1);
     this.principals.set(p2.actor_id, p2);
     this.principals.set(p3.actor_id, p3);
+    this.principals.set(p4.actor_id, p4);
+    this.principals.set(p5.actor_id, p5);
 
     // 3.5. Seed members & role bindings
     const m1: UserMember = {
@@ -267,42 +320,10 @@ export class MemoryStore {
       is_active: false,
     });
 
-    // 4. Models
-    this.models.set('fake_fast_model', {
-      id: 'fake_fast_model',
-      name: 'Deterministic Fake Engine v1 (Fast)',
-      provider: 'FAKE',
-      model_string: 'fake-deterministic-gpt-v1',
-      context_window: 128000,
-      cost_per_1k_input: 0.0015,
-      cost_per_1k_output: 0.003,
-      capabilities: {
-        supports_structured_output: true,
-        supports_tools: true,
-        supports_vision: false,
-        supports_streaming: true,
-      },
-      is_active: true,
-      is_fake: true,
-    });
-
-    this.models.set('fake_reasoning_model', {
-      id: 'fake_reasoning_model',
-      name: 'Deterministic Fake DeepReasoner v2',
-      provider: 'FAKE',
-      model_string: 'fake-reasoning-large-v2',
-      context_window: 256000,
-      cost_per_1k_input: 0.005,
-      cost_per_1k_output: 0.015,
-      capabilities: {
-        supports_structured_output: true,
-        supports_tools: true,
-        supports_vision: false,
-        supports_streaming: true,
-      },
-      is_active: true,
-      is_fake: true,
-    });
+    // 4. Models (Auto Router + OpenAI + Qwen + Doubao + DeepSeek + Gemini + Sandbox)
+    for (const model of SEEDED_MODELS) {
+      this.models.set(model.id, { ...model });
+    }
 
     // 5. Tools
     const defaultTools: ToolDefinition[] = [

@@ -337,11 +337,26 @@ export interface WorkflowDefinition {
   updated_at: string;
 }
 
+export type ModelProviderType =
+  | 'AUTO'
+  | 'OPENAI'
+  | 'QWEN'
+  | 'DOUBAO'
+  | 'DEEPSEEK'
+  | 'GOOGLE_GEMINI'
+  | 'OPENAI_COMPATIBLE'
+  | 'FAKE';
+
 export interface ModelConfig {
   id: string;
   name: string;
-  provider: 'FAKE' | 'OPENAI_COMPATIBLE' | 'GOOGLE_GEMINI';
+  provider: ModelProviderType;
+  provider_label?: string;
   model_string: string;
+  api_key_env?: string;
+  base_url?: string;
+  configured?: boolean;
+  description?: string;
   context_window: number;
   cost_per_1k_input: number;
   cost_per_1k_output: number;

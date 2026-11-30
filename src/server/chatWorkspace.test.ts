@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'node:http';
+import { apiRouter } from './api';
+import { trimContextByTokenBudget, estimateTokenCount } from '../domain/chatWorkspace';
+import { ChatMessage } from '../contracts/chat';
+
+function createTestServer() {
+  const app = express();
+  app.use(express.json({ limit: '6mb' }));
+  app.use('/api/v1', apiRouter);
+  return app;
+}
+
+async function reqJson(
+  baseUrl: string,
+  path: string,
+  options: { method?: string; body?: any; actorId?: string } = {},
+) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Actor-ID': options.actorId || 'usr_platform_admin',
+  };
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status, json, headers: res.headers };
+}
+
+test('Token budget trimming preserves recent messages and reports summary version', () => {
+  const msgs: ChatMessage[] = Array.from({ length: 12 }, (_, idx) => ({
+    id: `m_${idx}`,
+    conversation_id: 'c_1',
+    role: idx % 2 === 0 ? 'user' : 'assistant',
+    content: 'A'.repeat(1600), // ~400 tokens each
+    created_at: new Date().toISOString(),
+    request_id: 'req_test',
+    status: 'completed',
+  }));
+
+  const trimmed = trimContextByTokenBudget(msgs, 2048, 512); // budget 1536 tokens -> max ~3 msgs
+  assert.ok(trimmed.includedMessages.length < msgs.length);
+  assert.ok(trimmed.trimmedCount > 0);
+  assert.equal(trimmed.includedMessages[trimmed.includedMessages.length - 1].id, 'm_11');
+  assert.equal(estimateTokenCount('abcd'), 1);
+});
+
+test('Web Chat Workspace end-to-end APIs: conversations, files, execution targets, SSE, cancel, plan_hash, schedules', async () => {
+  const app = createTestServer();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}/api/v1`;
+
+  try {
+    // 1. Execution targets confirm real capability constraints (local-desktop unavailable)
+    const targetsRes = await reqJson(baseUrl, '/execution-targets');
+    assert.equal(targetsRes.status, 200);
+    assert.ok(targetsRes.json.request_id);
+    const localTarget = targetsRes.json.data.find((t: any) => t.id === 'local-desktop');
+    assert.equal(localTarget.available, false);
+    assert.ok(localTarget.unavailable_reason);
+
+    // 2. Conversations CRUD
+    const createRes = await reqJson(baseUrl, '/conversations', {
+      method: 'POST',
+      body: { title: 'E2E EPH & Target Agent Check', mode: 'task', project_id: 'proj_infra_ops' },
+    });
+    assert.equal(createRes.status, 201);
+    const convId = createRes.json.conversation_id;
+    assert.ok(convId);
+
+    const listRes = await reqJson(baseUrl, '/conversations?query=E2E');
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.json.items.some((c: any) => c.id === convId));
+
+    const renameRes = await reqJson(baseUrl, `/conversations/${convId}`, {
+      method: 'PATCH',
+      body: { title: 'Renamed EPH Target Task' },
+    });
+    assert.equal(renameRes.status, 200);
+    assert.equal(renameRes.json.data.title, 'Renamed EPH Target Task');
+
+    // 3. File upload validation (reject blocked executable MIME, accept markdown)
+    const badFileRes = await reqJson(baseUrl, '/files', {
+      method: 'POST',
+      body: {
+        name: 'payload.exe',
+        mime_type: 'application/x-msdownload',
+        content_base64: Buffer.from('MZ').toString('base64'),
+      },
+    });
+    assert.equal(badFileRes.status, 400);
+    assert.equal(badFileRes.json.error.code, 'UNSUPPORTED_FILE_TYPE');
+    assert.ok(badFileRes.json.error.request_id);
+
+    const okFileRes = await reqJson(baseUrl, '/files', {
+      method: 'POST',
+      body: {
+        name: 'cluster-notes.md',
+        mime_type: 'text/markdown',
+        content_base64: Buffer.from('# chronyd config\nserver 10.240.10.1 iburst\n').toString('base64'),
+      },
+    });
+    assert.equal(okFileRes.status, 201);
+    const fileId = okFileRes.json.file_id;
+    assert.ok(fileId);
+
+    const downloadRes = await fetch(`${baseUrl}/files/${fileId}/download`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(downloadRes.status, 200);
+    assert.match(await downloadRes.text(), /chronyd config/);
+
+    // 4. Send message targeting target-control-plane & verify SSE event ordering + Last-Event-ID resume
+    const msgRes = await reqJson(baseUrl, `/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: {
+        content: '检查 eph-node 与 Target-Agent 接管流程及 chronyd 同步',
+        attachments: [fileId],
+        execution_target: 'target-control-plane',
+        skills: ['skill_metal3_triage'],
+        tools: ['cni_verify_sriov_vfs'],
+      },
+    });
+    assert.equal(msgRes.status, 201);
+    const runId = msgRes.json.run_id;
+    assert.ok(runId);
+
+    // Read SSE stream to completion
+    const sseResp = await fetch(`${baseUrl}/runs/${runId}/events`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(sseResp.status, 200);
+    const sseText = await sseResp.text();
+    assert.match(sseText, /event: message\.started/);
+    assert.match(sseText, /event: message\.delta/);
+    assert.match(sseText, /event: run\.completed/);
+    assert.match(sseText, /event: message\.completed/);
+
+    // Verify completed run & §5.1 constraints in restored conversation
+    const convGet = await reqJson(baseUrl, `/conversations/${convId}`);
+    assert.equal(convGet.status, 200);
+    const assistantMsg = convGet.json.data.messages.find((m: any) => m.role === 'assistant');
+    assert.equal(assistantMsg.status, 'completed');
+    assert.match(assistantMsg.content, /Target-Agent/);
+    assert.match(assistantMsg.content, /chronyd/);
+
+    // 5. Cancel idempotency check on active run
+    const cancelCreate = await reqJson(baseUrl, `/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: {
+        content: 'Run long diagnostic stream to test cancellation',
+        execution_target: 'cloud-sandbox',
+      },
+    });
+    const runToCancel = cancelCreate.json.run_id;
+    const cancel1 = await reqJson(baseUrl, `/runs/${runToCancel}/cancel`, { method: 'POST' });
+    assert.equal(cancel1.status, 200);
+    assert.equal(cancel1.json.data.status, 'CANCELLED');
+
+    const cancel2 = await reqJson(baseUrl, `/runs/${runToCancel}/cancel`, { method: 'POST' });
+    assert.equal(cancel2.status, 200);
+    assert.equal(cancel2.json.already_terminal, true);
+
+    // 6. Destructive action enforces SHA-256 plan_hash secondary confirmation
+    const destruct1 = await reqJson(baseUrl, `/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: {
+        content: '重装节点并清理 BMH 注册清单',
+        execution_target: 'target-control-plane',
+        tools: ['redfish_bmc_power_reset'],
+      },
+    });
+    assert.equal(destruct1.status, 201);
+    assert.equal(destruct1.json.data.run.status, 'WAITING_CONFIRMATION');
+    const planHash = destruct1.json.data.run.confirmation.plan_hash;
+    assert.ok(planHash);
+
+    const destruct2 = await reqJson(baseUrl, `/conversations/${convId}/messages`, {
+      method: 'POST',
+      body: {
+        content: '重装节点并清理 BMH 注册清单',
+        execution_target: 'target-control-plane',
+        tools: ['redfish_bmc_power_reset'],
+        confirmed_plan_hash: planHash,
+      },
+    });
+    assert.equal(destruct2.status, 201);
+    assert.equal(destruct2.json.data.run.status, 'RUNNING');
+    assert.equal(destruct2.json.data.run.confirmation.confirmed, true);
+
+    // Clean up timers on destruct2 run so test process exits promptly
+    await reqJson(baseUrl, `/runs/${destruct2.json.run_id}/cancel`, { method: 'POST' });
+
+    // 7. Scheduled Tasks & Knowledge Collections
+    const schedCreate = await reqJson(baseUrl, '/schedules', {
+      method: 'POST',
+      body: {
+        name: 'Nightly chronyd verify',
+        prompt: 'Verify chronyd offset across workers',
+        cron: '0 2 * * *',
+        timezone: 'Asia/Shanghai',
+      },
+    });
+    assert.equal(schedCreate.status, 201);
+    const schedId = schedCreate.json.data.id;
+
+    const pauseRes = await reqJson(baseUrl, `/schedules/${schedId}/pause`, { method: 'POST' });
+    assert.equal(pauseRes.json.data.status, 'PAUSED');
+
+    const resumeRes = await reqJson(baseUrl, `/schedules/${schedId}/resume`, { method: 'POST' });
+    assert.equal(resumeRes.json.data.status, 'ACTIVE');
+
+    const kbRes = await reqJson(baseUrl, '/knowledge/collections');
+    assert.equal(kbRes.status, 200);
+    assert.ok(kbRes.json.data.length >= 2);
+
+    const delSched = await reqJson(baseUrl, `/schedules/${schedId}`, { method: 'DELETE' });
+    assert.equal(delSched.status, 200);
+
+    const delConv = await reqJson(baseUrl, `/conversations/${convId}`, { method: 'DELETE' });
+    assert.equal(delConv.status, 200);
+  } finally {
+    server.close();
+  }
+});

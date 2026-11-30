@@ -266,7 +266,7 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="px-2.5 py-0.5 rounded bg-cyan-950/90 border border-cyan-600 text-cyan-300 text-[10px] font-mono font-bold flex items-center gap-1.5 shadow-sm">
-                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-cyan-400" />
                 GOLANG 1.22+ NATIVE CONTROL PLANE (PORT 9090 / GATEWAY 3000)
               </span>
               <span className="text-slate-500 text-xs">|</span>
@@ -592,7 +592,33 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                     GOLANG 1.22+ PRODUCTION SOURCE
                   </span>
                   <span className="text-xs text-white font-mono font-bold">
-                    {goModule === 'go-docker' ? 'backend-go/Dockerfile' : `backend-go/${goModule === 'go-main' ? 'cmd/server/main.go' : goModule === 'go-metal3' ? 'pkg/metal3/metal3.go' : goModule === 'go-cni' ? 'pkg/cni/statemachine.go' : goModule === 'go-cni-config' ? 'pkg/cni/config.go' : goModule === 'go-router' ? 'pkg/api/router.go' : goModule === 'go-ratelimit' ? 'pkg/api/ratelimit.go' : goModule === 'go-policy' ? 'pkg/policy/policy.go' : goModule === 'go-connectors' ? 'pkg/connectors/connectors.go' : goModule === 'go-dag' ? 'pkg/dag/dag.go' : 'pkg/store/store.go'}`}
+                    {goModule === 'go-docker'
+                      ? 'backend-go/Dockerfile'
+                      : `backend-go/${
+                          goModule === 'go-main'
+                            ? 'cmd/server/main.go'
+                            : goModule === 'go-metal3'
+                            ? 'pkg/metal3/metal3.go'
+                            : goModule === 'go-cni'
+                            ? 'pkg/cni/statemachine.go'
+                            : goModule === 'go-cni-config'
+                            ? 'pkg/cni/config.go'
+                            : goModule === 'go-router'
+                            ? 'pkg/api/router.go'
+                            : goModule === 'go-ratelimit'
+                            ? 'pkg/api/ratelimit.go'
+                            : goModule === 'go-telemetry'
+                            ? 'pkg/telemetry/collector.go'
+                            : goModule === 'go-mcp'
+                            ? 'pkg/mcp/mcp.go'
+                            : goModule === 'go-policy'
+                            ? 'pkg/policy/policy.go'
+                            : goModule === 'go-connectors'
+                            ? 'pkg/connectors/connectors.go'
+                            : goModule === 'go-dag'
+                            ? 'pkg/dag/dag.go'
+                            : 'pkg/store/store.go'
+                        }`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
@@ -625,6 +651,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
               {[
                 { id: 'go-main', name: 'cmd/server/main.go', label: 'Go Server 入口' },
                 { id: 'go-metal3', name: 'pkg/metal3/metal3.go', label: 'Metal3 双 Agent' },
+                { id: 'go-telemetry', name: 'pkg/telemetry/collector.go', label: '集群遥测与预测' },
+                { id: 'go-mcp', name: 'pkg/mcp/mcp.go', label: 'MCP/Skills/ACL-RAG' },
                 { id: 'go-cni', name: 'pkg/cni/statemachine.go', label: 'CNI 状态机引擎' },
                 { id: 'go-cni-config', name: 'pkg/cni/config.go', label: 'Calico/Multus/SR-IOV 配置' },
                 { id: 'go-router', name: 'pkg/api/router.go', label: 'RESTful 路由 Mux' },

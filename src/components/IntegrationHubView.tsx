@@ -4,6 +4,8 @@ import { PluginItem } from '../domain/plugins';
 import { GoogleMapsView } from './GoogleMapsView';
 import { WeatherPluginView } from './WeatherPluginView';
 import { DomesticConnectorsView } from './DomesticConnectorsView';
+import { MCPRagGovernancePanel } from './MCPRagGovernancePanel';
+import { PluginOAuthPanel, OAuthProviderDetail } from './PluginOAuthPanel';
 import {
   Terminal,
   Play,
@@ -31,12 +33,25 @@ import {
   CreditCard,
   X,
   Check,
+  KeyRound,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 interface IntegrationHubViewProps {
   tools: ToolDefinition[];
   currentPrincipal: Principal | null;
+  requestedSubTab?: 'catalog' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp' | null;
+  oauthProviders?: OAuthProviderDetail[];
+  oauthNotice?: {
+    type: 'info' | 'error' | 'success';
+    message: string;
+    redirectUri?: string;
+    requiredEnv?: string[];
+    dashboardUrl?: string;
+  } | null;
+  onDismissOAuthNotice?: () => void;
+  onStartPluginOAuth?: (pluginId: string) => Promise<void>;
+  onRefreshOAuthProviders?: () => Promise<void>;
   onToggleTool: (id: string) => Promise<void>;
   onTestTool: (id: string, args: Record<string, any>) => Promise<any>;
   onRefresh?: () => Promise<void>;
@@ -45,12 +60,24 @@ interface IntegrationHubViewProps {
 export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   tools,
   currentPrincipal,
+  requestedSubTab,
+  oauthProviders = [],
+  oauthNotice,
+  onDismissOAuthNotice,
+  onStartPluginOAuth,
+  onRefreshOAuthProviders,
   onToggleTool,
   onTestTool,
   onRefresh,
 }) => {
   const { t, language } = useLanguage();
-  const [subTab, setSubTab] = useState<'catalog' | 'maps' | 'weather' | 'domestic' | 'mcp'>('catalog');
+  const [subTab, setSubTab] = useState<'catalog' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp'>(requestedSubTab || 'catalog');
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab);
+    }
+  }, [requestedSubTab]);
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [selectedToolId, setSelectedToolId] = useState<string>(tools[0]?.id || 'fake_calculator');
   const tool = tools.find((tItem) => tItem.id === selectedToolId) || tools[0];
@@ -367,6 +394,21 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
             <Terminal className="w-3.5 h-3.5 text-emerald-400" />
             <span>{t.tabMCPSandbox}</span>
           </button>
+
+          <button
+            onClick={() => setSubTab('oauth')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+              subTab === 'oauth'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+            <span>OAuth 2.0 授权中心</span>
+            <span className="px-1.5 py-0.2 rounded bg-slate-800 text-[10px] font-mono">
+              {oauthProviders.filter((p) => p.status === 'CONNECTED').length}/{oauthProviders.length || 5}
+            </span>
+          </button>
         </div>
 
         <div className="flex items-center gap-3">
@@ -393,6 +435,22 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
       {/* 3. Domestic Apps View */}
       {subTab === 'domestic' && <DomesticConnectorsView />}
+
+      {/* 3.5 OAuth 2.0 Authorization Center */}
+      {subTab === 'oauth' && (
+        <PluginOAuthPanel
+          providers={oauthProviders}
+          currentPrincipal={currentPrincipal}
+          onStartOAuthPopup={async (pid) => {
+            if (onStartPluginOAuth) await onStartPluginOAuth(pid);
+          }}
+          onRefreshList={async () => {
+            if (onRefreshOAuthProviders) await onRefreshOAuthProviders();
+          }}
+          oauthNotice={oauthNotice}
+          onDismissNotice={onDismissOAuthNotice}
+        />
+      )}
 
       {/* 4. Plugin Catalog Overview */}
       {subTab === 'catalog' && (
@@ -573,7 +631,9 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
       {/* 5. Native MCP & Tools Sandbox */}
       {subTab === 'mcp' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          <MCPRagGovernancePanel />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Registered Tools List */}
           <div className="lg:col-span-7 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -712,6 +772,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                 </pre>
               </div>
             )}
+          </div>
           </div>
         </div>
       )}

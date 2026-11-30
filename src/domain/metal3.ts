@@ -368,6 +368,24 @@ export const SUPPORTED_K8S_VERSIONS: SupportedK8sVersion[] = [
   }
 ];
 
+export const SUPPORTED_KUBERNETES_VERSIONS = ['v1.33.0', 'v1.35.0', 'v1.36.0'] as const;
+
+function parseK8sSemver(version: string): [number, number, number] {
+  const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!match) {
+    throw new Error(`Invalid Kubernetes version format '${version}'`);
+  }
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareK8sSemver(a: string, b: string): number {
+  const [majA, minA, patA] = parseK8sSemver(a);
+  const [majB, minB, patB] = parseK8sSemver(b);
+  if (majA !== majB) return majA - majB;
+  if (minA !== minB) return minA - minB;
+  return patA - patB;
+}
+
 export interface BareMetalHost {
   name: string;
   rack_location: string;
@@ -474,6 +492,19 @@ export class Metal3Engine {
         'Proactive Fleet Degraded Watchdog Daemon',
       ],
     };
+    this.seedHosts();
+    this.seedClusters();
+    this.seedLogs();
+    this.seedAlerts();
+  }
+
+  public reset(): void {
+    this.hosts.clear();
+    this.clusters.clear();
+    this.logs = [];
+    this.alerts.clear();
+    this.ephNode = this.initEphNode();
+    this.agentTelemetry.autonomous_decisions_count = 59;
     this.seedHosts();
     this.seedClusters();
     this.seedLogs();
@@ -1490,6 +1521,12 @@ export class Metal3Engine {
 
     const policy = options?.policy || 'rolling';
     const previousVersion = cluster.k8s_version;
+    if (compareK8sSemver(targetVersion, previousVersion) <= 0) {
+      throw new Error(
+        `Invalid Kubernetes version transition for '${clusterId}': cannot downgrade or re-apply ${targetVersion} over ${previousVersion}`
+      );
+    }
+
     cluster.status = 'UPGRADING_VERSION';
     cluster.current_stage = `AI Agent Rolling Upgrade (${policy}): In-place migration from ${previousVersion} to ${targetVersion}`;
 
@@ -1555,10 +1592,13 @@ export class Metal3Engine {
     cluster.version = targetVersion;
     cluster.updated_at = new Date().toISOString();
 
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       cluster.status = 'HEALTHY_OPERATIONAL';
       cluster.current_stage = `Target Cluster Successfully Upgraded to Kubernetes ${targetVersion} (Self-Hosting & Ready)`;
     }, 2500);
+    if (typeof (timer as any).unref === 'function') {
+      (timer as any).unref();
+    }
 
     this.agentTelemetry.autonomous_decisions_count += 1;
     return cluster;

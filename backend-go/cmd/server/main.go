@@ -55,6 +55,9 @@ func main() {
 
 	// 2. Build Server and Register All RESTful Endpoints
 	srv := api.NewServer(memStore, m3Engine, connRegistry)
+	if srv.Telemetry != nil {
+		srv.Telemetry.Start(ctrlCtx, 2*time.Second)
+	}
 
 	httpServer := &http.Server{
 		Addr:         ":" + port,

@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { apiRouter } from './api';
+import { globalMetal3Engine } from '../domain/metal3';
 
 function createTestApp() {
   const app = express();
@@ -276,6 +277,7 @@ test('Metal3 API: applies supported Kubernetes versions and rejects unsupported 
 });
 
 test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33 ~ v1.36)', async () => {
+  globalMetal3Engine.reset();
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;

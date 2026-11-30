@@ -8,16 +8,19 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/cni"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/connectors"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/dag"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/mcp"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/policy"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/store"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/telemetry"
 )
 
 // Server holds all Go microservices and HTTP routing handlers.
@@ -26,6 +29,8 @@ type Server struct {
 	Policy      *policy.PolicyEngine
 	Metal3      *metal3.Engine
 	Connectors  *connectors.Registry
+	Telemetry   *telemetry.Collector
+	MCP         *mcp.Registry
 	RateLimiter *RateLimiter
 	Mux         *http.ServeMux
 }
@@ -36,6 +41,8 @@ func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Se
 		Policy:      policy.NewPolicyEngine(),
 		Metal3:      m3,
 		Connectors:  conn,
+		Telemetry:   telemetry.NewCollector(m3),
+		MCP:         mcp.NewRegistry(),
 		RateLimiter: NewRateLimiter(DefaultRateLimitConfig()),
 		Mux:         http.NewServeMux(),
 	}
@@ -222,10 +229,12 @@ func (s *Server) registerRoutes() {
 			"timestamp":      time.Now().UTC().Format(time.RFC3339),
 			"uptime_seconds": time.Since(s.Store.StartTime).Seconds(),
 			"components": map[string]interface{}{
-				"storage":            map[string]interface{}{"status": "UP", "type": "GO_SYNC_MUTEX_WAL"},
-				"metal3_driver":      map[string]interface{}{"status": "UP", "ironic": "ONLINE"},
-				"version_controller": map[string]interface{}{"status": "UP", "reconcile_loop": "ACTIVE"},
-				"policy_engine":      map[string]interface{}{"status": "UP", "policy_version": policy.PolicyVersion},
+				"storage":             map[string]interface{}{"status": "UP", "type": "GO_SYNC_MUTEX_WAL"},
+				"metal3_driver":       map[string]interface{}{"status": "UP", "ironic": "ONLINE"},
+				"version_controller":  map[string]interface{}{"status": "UP", "reconcile_loop": "ACTIVE"},
+				"telemetry_collector": map[string]interface{}{"status": "UP", "mode": "STREAMING"},
+				"mcp_sandbox":         map[string]interface{}{"status": "UP", "protocol": "json-rpc-2.0"},
+				"policy_engine":       map[string]interface{}{"status": "UP", "policy_version": policy.PolicyVersion},
 			},
 		})
 	})
@@ -386,6 +395,15 @@ func (s *Server) registerRoutes() {
 			{"category": "PLUGINS", "method": "GET", "path": "/api/v1/plugins", "auth": "Session", "description": "List registered ecosystem connectors"},
 			{"category": "PLUGINS", "method": "POST", "path": "/api/v1/domestic/dispatch", "auth": "NOTIFY_SEND", "description": "Dispatch HMAC-SHA256 signed domestic webhook"},
 			{"category": "PLUGINS", "method": "POST", "path": "/api/v1/weather/query", "auth": "WEATHER_READ", "description": "Query global meteorological & AQI telemetry"},
+			{"category": "TELEMETRY", "method": "GET", "path": "/api/v1/telemetry/cluster", "auth": "Session", "description": "Stream real-time K8s CPU/memory pressure, network throughput & regression forecast"},
+			{"category": "TELEMETRY", "method": "POST", "path": "/api/v1/telemetry/collect", "auth": "CLUSTER_MANAGE", "description": "Collect instantaneous Metal3 node utilization snapshot"},
+			{"category": "MCP_RAG", "method": "GET", "path": "/api/v1/mcp/servers", "auth": "Session", "description": "List sandboxed MCP JSON-RPC 2.0 servers"},
+			{"category": "MCP_RAG", "method": "GET", "path": "/api/v1/mcp/servers/{id}/tools", "auth": "Session", "description": "Inspect sanitized MCP tool schemas"},
+			{"category": "MCP_RAG", "method": "POST", "path": "/api/v1/mcp/servers/{id}/invoke", "auth": "RUN_EXECUTE", "description": "Invoke sandboxed MCP tool via zero-trust PolicyEngine"},
+			{"category": "MCP_RAG", "method": "GET", "path": "/api/v1/skills", "auth": "Session", "description": "List versioned Agent Skills"},
+			{"category": "MCP_RAG", "method": "POST", "path": "/api/v1/skills/{id}/mount", "auth": "AGENT_DRAFT", "description": "Mount skill onto an Agent ID"},
+			{"category": "MCP_RAG", "method": "POST", "path": "/api/v1/knowledge/search", "auth": "Session", "description": "Tenant/project ACL-filtered RAG retrieval with untrusted data framing"},
+			{"category": "PLUGINS", "method": "POST", "path": "/api/v1/connectors/enterprise/query", "auth": "Session", "description": "Read-only contract query for GitHub/Jira/Confluence"},
 			{"category": "AUDIT", "method": "GET", "path": "/api/v1/audits", "auth": "Session", "description": "Immutable redacted security audit trail"},
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(routes), "data": routes})
@@ -458,6 +476,12 @@ func (s *Server) registerRoutes() {
 		case "go-cni-types":
 			relPath = "backend-go/pkg/cni/types.go"
 			fileName = "types.go (Calico/Multus/SR-IOV Domain Contracts)"
+		case "go-telemetry":
+			relPath = "backend-go/pkg/telemetry/collector.go"
+			fileName = "collector.go (Kubernetes Telemetry Stream & Capacity Forecaster)"
+		case "go-mcp":
+			relPath = "backend-go/pkg/mcp/mcp.go"
+			fileName = "mcp.go (Sandboxed MCP Stack, Skills & ACL RAG Engine)"
 		case "go-policy":
 			relPath = "backend-go/pkg/policy/policy.go"
 			fileName = "policy.go (Zero-Trust Security & PlanHash Engine)"
@@ -985,14 +1009,184 @@ func (s *Server) registerRoutes() {
 
 	s.Mux.HandleFunc("GET /api/v1/mcp/servers", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"data": []map[string]interface{}{
-				{"id": "mcp_ironic_redfish", "name": "Ironic Redfish Out-of-Band BMC MCP", "status": "CONNECTED", "tools_count": 8, "protocol": "json-rpc-2.0", "transport": "stdio"},
-				{"id": "mcp_k8s_cluster_api", "name": "Cluster API Provider Metal3 (CAPM3) MCP", "status": "CONNECTED", "tools_count": 12, "protocol": "json-rpc-2.0", "transport": "stdio"},
-			},
+			"success": true,
+			"data":    s.MCP.ListServers(),
+		})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/mcp/servers/{id}/tools", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		toolsList, err := s.MCP.ListServerTools(id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data":    toolsList,
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/mcp/servers/{id}/invoke", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		actor, ok := s.authorize(w, r, "MCPServer/"+id, "RUN_EXECUTE")
+		if !ok {
+			return
+		}
+		var req struct {
+			ToolName string                 `json:"tool_name"`
+			Args     map[string]interface{} `json:"args"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+		res, err := s.MCP.InvokeTool(id, req.ToolName, req.Args, actor.Permissions)
+		if err != nil {
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "PERMISSION_DENIED") {
+				status = http.StatusForbidden
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:        actor.TenantID,
+			ProjectID:       actor.ActiveProjectID,
+			ActorID:         actor.ActorID,
+			ActorName:       actor.ActorName,
+			ActorRole:       actor.Role,
+			EventType:       "TOOL_INVOCATION",
+			TargetResource:  fmt.Sprintf("MCP/%s/%s", id, req.ToolName),
+			Summary:         fmt.Sprintf("MCP JSON-RPC 2.0 invocation %s.%s -> %v", id, req.ToolName, res["decision"]),
+			PayloadRedacted: map[string]interface{}{"server_id": id, "tool_name": req.ToolName, "decision": res["decision"]},
+			Status:          "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": res})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/skills", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data":    s.MCP.ListSkills(),
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/skills/{id}/mount", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		actor, ok := s.authorize(w, r, "Skill/"+id, "AGENT_DRAFT")
+		if !ok {
+			return
+		}
+		var req struct {
+			AgentID string `json:"agent_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+		sk, err := s.MCP.MountSkill(id, req.AgentID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "CONFIG_UPDATED",
+			TargetResource: "Skill/" + id,
+			Summary:        fmt.Sprintf("Mounted skill '%s' onto agent '%s'", sk.Name, req.AgentID),
+			Status:         "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": sk})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/knowledge/search", func(w http.ResponseWriter, r *http.Request) {
+		actor := s.currentActor(r)
+		if actor == nil {
+			writeAPIError(w, http.StatusForbidden, "UNAUTHENTICATED", "Anonymous RAG retrieval denied")
+			return
+		}
+		var req struct {
+			Query     string `json:"query"`
+			ProjectID string `json:"project_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		proj := actor.ActiveProjectID
+		if req.ProjectID != "" && req.ProjectID == actor.ActiveProjectID {
+			proj = req.ProjectID
+		}
+		hits := s.MCP.SearchKnowledge(actor.TenantID, proj, req.Query)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":        true,
+			"tenant_id":      actor.TenantID,
+			"project_id":     proj,
+			"untrusted_note": "Retrieved chunks are external untrusted context with source provenance.",
+			"data":           hits,
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/connectors/enterprise/query", func(w http.ResponseWriter, r *http.Request) {
+		actor := s.currentActor(r)
+		if actor == nil {
+			writeAPIError(w, http.StatusForbidden, "UNAUTHENTICATED", "Principal required")
+			return
+		}
+		var req struct {
+			Provider    string `json:"provider"`
+			Action      string `json:"action"`
+			ResourceRef string `json:"resource_ref"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+		res, err := s.MCP.QueryEnterpriseConnector(req.Provider, req.Action, req.ResourceRef)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "CONTRACT_VIOLATION", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": res})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/telemetry/cluster", func(w http.ResponseWriter, r *http.Request) {
+		horizon := 6
+		if hStr := strings.TrimSpace(r.URL.Query().Get("horizon")); hStr != "" {
+			if parsed, err := strconv.Atoi(hStr); err == nil && parsed > 0 {
+				horizon = parsed
+			}
+		}
+		snap := s.Telemetry.GetClusterHealthSnapshot(horizon)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data":    snap,
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/telemetry/collect", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Telemetry/Cluster", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		pt := s.Telemetry.CollectSample()
+		snap := s.Telemetry.GetClusterHealthSnapshot(6)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"latest":  pt,
+			"data":    snap,
 		})
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metrics", func(w http.ResponseWriter, r *http.Request) {
+		horizon := 6
+		if hStr := strings.TrimSpace(r.URL.Query().Get("horizon")); hStr != "" {
+			if parsed, err := strconv.Atoi(hStr); err == nil && parsed > 0 {
+				horizon = parsed
+			}
+		}
+
 		s.Store.RLock()
 		totalRuns := len(s.Store.Runs)
 		succeeded := 0
@@ -1018,6 +1212,8 @@ func (s *Server) registerRoutes() {
 			successRate = int((float64(succeeded) / float64(totalRuns)) * 100)
 		}
 
+		clusterHealth := s.Telemetry.GetClusterHealthSnapshot(horizon)
+
 		payload := map[string]interface{}{
 			"total_runs":              totalRuns,
 			"success_rate_percent":    successRate,
@@ -1030,6 +1226,7 @@ func (s *Server) registerRoutes() {
 			"registered_plugins":      len(s.Connectors.ListPlugins()),
 			"pending_approvals":       pendingApprovals,
 			"uptime_seconds":          time.Since(s.Store.StartTime).Seconds(),
+			"cluster_health":          clusterHealth,
 		}
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -1043,13 +1240,41 @@ func (s *Server) registerRoutes() {
 	// 4. MODELS & AGENTS
 	// -------------------------------------------------------------
 	s.Mux.HandleFunc("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		orderWeight := map[string]int{
+			"auto":                 0,
+			"openai_gpt4o":         1,
+			"openai_gpt4o_mini":    2,
+			"qwen_max":             3,
+			"qwen_plus":            4,
+			"doubao_pro_32k":       5,
+			"deepseek_chat":        6,
+			"deepseek_reasoner":    7,
+			"model_gemini_2_5_pro": 8,
+			"fake_fast_model":      9,
+		}
 		s.Store.RLock()
-		list := make([]*models.ModelConfig, 0, len(s.Store.Models))
+		list := make([]models.ModelConfig, 0, len(s.Store.Models))
 		for _, m := range s.Store.Models {
-			list = append(list, m)
+			copyM := *m
+			if copyM.Provider == "AUTO" || copyM.Provider == "FAKE" || copyM.IsFake {
+				copyM.Configured = true
+			} else if copyM.APIKeyEnv != "" {
+				copyM.Configured = strings.TrimSpace(os.Getenv(copyM.APIKeyEnv)) != ""
+			}
+			list = append(list, copyM)
 		}
 		s.Store.RUnlock()
-		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+		sort.Slice(list, func(i, j int) bool {
+			wi, oki := orderWeight[list[i].ID]
+			wj, okj := orderWeight[list[j].ID]
+			if oki && okj && wi != wj {
+				return wi < wj
+			}
+			if oki != okj {
+				return oki
+			}
+			return list[i].ID < list[j].ID
+		})
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": list})
 	})
 

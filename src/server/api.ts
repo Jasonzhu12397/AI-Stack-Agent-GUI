@@ -10,6 +10,11 @@ import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
 import { PluginRegistry, WeatherEngine, DomesticAppDispatcher } from '../domain/plugins';
 import { globalMetal3Engine, SUPPORTED_KUBERNETES_VERSIONS } from '../domain/metal3';
+import { globalTelemetryCollector, globalMCPRegistry } from '../domain/telemetryAndMcp';
+import { globalChatWorkspace } from '../domain/chatWorkspace';
+import { enrichModelsWithEnv, resolveModelRoute } from '../domain/modelRouter';
+import { globalPluginOAuthManager } from '../domain/pluginOAuth';
+import { chatRouter } from './chatRoutes';
 import {
   Run,
   StepRun,
@@ -24,9 +29,26 @@ import {
 
 export const apiRouter = Router();
 
+const GO_ACTOR_ALIAS: Record<string, string> = {
+  usr_elena_admin: 'usr_platform_admin',
+  usr_alex_dev: 'usr_app_dev',
+  usr_marcus_approver: 'usr_security_approver',
+};
+
 // Middleware: Tenant & Principal resolution (Default deny, server-authoritative)
 apiRouter.use((req: Request, res: Response, next) => {
-  const principal = globalStore.getCurrentPrincipal();
+  const actorHeader = req.header('X-Actor-ID')?.trim();
+  let principal = globalStore.getCurrentPrincipal();
+  if (actorHeader) {
+    const mappedId = GO_ACTOR_ALIAS[actorHeader] || actorHeader;
+    const resolved = globalStore.principals.get(mappedId);
+    if (!resolved) {
+      return res.status(403).json({
+        error: { code: 'UNAUTHENTICATED', message: 'Unknown actor principal denied by zero-trust default.' },
+      });
+    }
+    principal = resolved;
+  }
   (req as any).principal = principal;
 
   // Role Revocation Invariant Check
@@ -44,6 +66,8 @@ apiRouter.use((req: Request, res: Response, next) => {
 
   next();
 });
+
+apiRouter.use(chatRouter);
 
 // 1. Health check
 apiRouter.get('/health', (req: Request, res: Response) => {
@@ -347,6 +371,21 @@ apiRouter.get('/system/backend-code', (req: Request, res: Response) => {
     } else if (lang === 'go-router') {
       filePath = path.resolve(process.cwd(), 'backend-go/pkg/api/router.go');
       fileName = 'router.go';
+    } else if (lang === 'go-ratelimit') {
+      filePath = path.resolve(process.cwd(), 'backend-go/pkg/api/ratelimit.go');
+      fileName = 'ratelimit.go';
+    } else if (lang === 'go-cni') {
+      filePath = path.resolve(process.cwd(), 'backend-go/pkg/cni/statemachine.go');
+      fileName = 'statemachine.go';
+    } else if (lang === 'go-cni-config') {
+      filePath = path.resolve(process.cwd(), 'backend-go/pkg/cni/config.go');
+      fileName = 'config.go';
+    } else if (lang === 'go-telemetry') {
+      filePath = path.resolve(process.cwd(), 'backend-go/pkg/telemetry/collector.go');
+      fileName = 'collector.go';
+    } else if (lang === 'go-mcp') {
+      filePath = path.resolve(process.cwd(), 'backend-go/pkg/mcp/mcp.go');
+      fileName = 'mcp.go';
     } else if (lang === 'go-policy') {
       filePath = path.resolve(process.cwd(), 'backend-go/pkg/policy/policy.go');
       fileName = 'policy.go';
@@ -559,9 +598,21 @@ apiRouter.post('/auth/oidc/verify', (req: Request, res: Response) => {
   }
 });
 
-// 4. Models & Providers
-apiRouter.get('/models', (req: Request, res: Response) => {
-  res.json({ data: Array.from(globalStore.models.values()) });
+// 4. Models & Providers (Auto Router + OpenAI / Qwen / Doubao / DeepSeek / Gemini / Sandbox)
+apiRouter.get('/models', (_req: Request, res: Response) => {
+  res.json({ data: enrichModelsWithEnv(Array.from(globalStore.models.values())) });
+});
+
+apiRouter.post('/models/route-preview', (req: Request, res: Response) => {
+  const { model_id = 'auto', execution_mode = 'auto', prompt = '', tools = [] } = req.body || {};
+  const decision = resolveModelRoute({
+    requestedModelId: String(model_id || 'auto'),
+    executionMode: execution_mode,
+    prompt: String(prompt || ''),
+    tools: Array.isArray(tools) ? tools : [],
+    models: Array.from(globalStore.models.values()),
+  });
+  res.json({ data: decision });
 });
 
 // 5. Tools & MCP Registry
@@ -635,18 +686,92 @@ apiRouter.post('/tools/:id/test', async (req: Request, res: Response) => {
   res.json({ decision, result });
 });
 
-apiRouter.get('/mcp/servers', (req: Request, res: Response) => {
+apiRouter.get('/mcp/servers', (_req: Request, res: Response) => {
   res.json({
-    data: [
-      {
-        name: FakeMCPServer.SERVER_NAME,
-        version: FakeMCPServer.SERVER_VERSION,
-        status: 'CONNECTED',
-        transport: 'IN_PROCESS_SANDBOX',
-        tools_count: FakeMCPServer.getTools().length,
-      },
-    ],
+    success: true,
+    data: globalMCPRegistry.listServers(),
   });
+});
+
+apiRouter.get('/mcp/servers/:id/tools', (req: Request, res: Response) => {
+  try {
+    const toolsList = globalMCPRegistry.listServerTools(req.params.id);
+    res.json({ success: true, data: toolsList });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err.message } });
+  }
+});
+
+apiRouter.post('/mcp/servers/:id/invoke', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
+  }
+  const { tool_name, args } = req.body || {};
+  try {
+    const result = globalMCPRegistry.invokeTool(req.params.id, tool_name, args || {}, principal.grants || []);
+    globalStore.recordAudit({
+      trace_id: `tr_mcp_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'TOOL_INVOKED',
+      target_resource: `MCP/${req.params.id}/${tool_name}`,
+      summary: `MCP JSON-RPC 2.0 invocation ${req.params.id}.${tool_name} -> ${result.decision}`,
+      payload_redacted: DataSanitizer.sanitizeObject({ server_id: req.params.id, tool_name, decision: result.decision }),
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    const isPerm = String(err.message).includes('PERMISSION_DENIED');
+    res.status(isPerm ? 403 : 400).json({ error: { code: isPerm ? 'PERMISSION_DENIED' : 'BAD_REQUEST', message: err.message } });
+  }
+});
+
+apiRouter.get('/skills', (_req: Request, res: Response) => {
+  res.json({ success: true, data: globalMCPRegistry.listSkills() });
+});
+
+apiRouter.post('/skills/:id/mount', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('AGENT_DRAFT') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks AGENT_DRAFT permission.' } });
+  }
+  try {
+    const skill = globalMCPRegistry.mountSkill(req.params.id, req.body?.agent_id);
+    res.json({ success: true, data: skill });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err.message } });
+  }
+});
+
+apiRouter.post('/knowledge/search', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const requestedProject = req.body?.project_id;
+  const projectId =
+    requestedProject && requestedProject === principal.active_project_id
+      ? requestedProject
+      : principal.active_project_id;
+  const hits = globalMCPRegistry.searchKnowledge(principal.tenant_id, projectId, req.body?.query || '');
+  res.json({
+    success: true,
+    tenant_id: principal.tenant_id,
+    project_id: projectId,
+    untrusted_note: 'Retrieved chunks are external untrusted context with source provenance.',
+    data: hits,
+  });
+});
+
+apiRouter.post('/connectors/enterprise/query', (req: Request, res: Response) => {
+  const { provider, action, resource_ref } = req.body || {};
+  try {
+    const data = globalMCPRegistry.queryEnterpriseConnector(provider, action, resource_ref);
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'CONTRACT_VIOLATION', message: err.message } });
+  }
 });
 
 // 5.5 Plugins & Enterprise Connectors (Google Maps, Weather, Feishu, DingTalk, WeCom)
@@ -827,6 +952,137 @@ apiRouter.delete('/plugins/:id', (req: Request, res: Response) => {
   });
 
   res.json({ success: true, data: { deleted_id: req.params.id } });
+});
+
+// 5.6 Plugin OAuth 2.0 Authorization Interface (PKCE + State + Server Token Vault)
+function getRequestOrigin(req: Request): string {
+  const originHeader = req.header('origin');
+  if (originHeader && /^https?:\/\//i.test(originHeader)) return originHeader;
+  const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+  const host = req.header('x-forwarded-host') || req.header('host');
+  return host ? `${proto}://${host}` : 'http://localhost:3000';
+}
+
+apiRouter.get('/plugins/oauth/providers', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const origin = getRequestOrigin(req);
+  res.json({ data: globalPluginOAuthManager.listProviders(principal, origin) });
+});
+
+apiRouter.get('/plugins/:id/oauth/url', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const origin = getRequestOrigin(req);
+  const result = globalPluginOAuthManager.createAuthorizationUrl(principal, req.params.id, origin);
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: {
+        code: result.code,
+        message: result.message,
+        details: result.details,
+        retryable: false,
+      },
+    });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_oauth_init_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONNECTOR_STATUS_CHANGE',
+    target_resource: `PluginOAuth/${req.params.id}`,
+    summary: `Generated PKCE OAuth 2.0 authorization URL for '${req.params.id}'`,
+    payload_redacted: { plugin_id: req.params.id, scopes: result.scopes, redirect_uri: result.redirect_uri },
+    status: 'SUCCESS',
+  });
+
+  res.json({ data: result });
+});
+
+apiRouter.post('/plugins/:id/oauth/client', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = globalPluginOAuthManager.registerClientConfig(principal, req.params.id, req.body || {});
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: { code: result.code, message: result.message, retryable: false },
+    });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_oauth_cfg_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONNECTOR_CONFIG_UPDATE',
+    target_resource: `PluginOAuth/${req.params.id}`,
+    summary: `Updated non-secret OAuth 2.0 client metadata for '${req.params.id}'`,
+    payload_redacted: DataSanitizer.sanitizeObject({ plugin_id: req.params.id, client_id: result.updated.client_id, scopes: result.updated.scopes }),
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: result.updated });
+});
+
+apiRouter.post('/plugins/:id/oauth/refresh', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = await globalPluginOAuthManager.refreshToken(principal, req.params.id);
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: { code: result.code, message: result.message, retryable: false },
+    });
+  }
+  res.json({ success: true, data: result });
+});
+
+apiRouter.post('/plugins/:id/oauth/revoke', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = globalPluginOAuthManager.revokeToken(principal, req.params.id);
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: { code: result.code, message: result.message, retryable: false },
+    });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_oauth_revoke_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONNECTOR_STATUS_CHANGE',
+    target_resource: `PluginOAuth/${req.params.id}`,
+    summary: `Revoked OAuth 2.0 authorization token for '${req.params.id}'`,
+    payload_redacted: { plugin_id: req.params.id },
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true });
+});
+
+apiRouter.delete('/plugins/:id/oauth/token', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = globalPluginOAuthManager.revokeToken(principal, req.params.id);
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: { code: result.code, message: result.message, retryable: false },
+    });
+  }
+  res.json({ success: true });
+});
+
+apiRouter.get(['/plugins/oauth/callback', '/plugins/oauth/callback/'], async (req: Request, res: Response) => {
+  const result = await globalPluginOAuthManager.handleCallback({
+    code: req.query.code as string | undefined,
+    state: req.query.state as string | undefined,
+    error: req.query.error as string | undefined,
+    error_description: req.query.error_description as string | undefined,
+  });
+  res.status(result.status).type('html').send(globalPluginOAuthManager.buildCallbackHtmlResponse(result));
 });
 
 apiRouter.post('/weather/query', (req: Request, res: Response) => {
@@ -1282,6 +1538,109 @@ apiRouter.post('/workflows/:id/publish', (req: Request, res: Response) => {
   res.json({ success: true, version: newVersionStr, snapshot });
 });
 
+apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
+  }
+  if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
+  }
+
+  const validation = DAGValidator.validate(wf.current_draft.nodes, wf.current_draft.edges);
+  if (!validation.is_valid) {
+    return res.status(400).json({
+      error: { code: 'DAG_VALIDATION_FAILED', message: 'Workflow contains DAG errors', details: validation.errors },
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const runId = `run_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const traceId = `tr_wf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const layers = validation.execution_layers || [wf.current_draft.nodes.map(n => n.id)];
+
+  const steps: StepRun[] = [];
+  let totalTokens = 0;
+  let totalCost = 0;
+  for (let layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+    for (const nodeId of layers[layerIdx]) {
+      const node = wf.current_draft.nodes.find(n => n.id === nodeId);
+      if (!node) continue;
+      const tokens = node.type === 'LLM' ? 128 : 24;
+      const cost = node.type === 'LLM' ? 0.0003 : 0.0001;
+      totalTokens += tokens;
+      totalCost += cost;
+      steps.push({
+        step_id: `st_${node.id}_${layerIdx + 1}`,
+        step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+        node_type: node.type,
+        state: 'SUCCEEDED',
+        input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
+        output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
+        duration_ms: 24 + layerIdx * 12,
+        token_usage: { prompt_tokens: tokens / 2, completion_tokens: tokens / 2, total_tokens: tokens, estimated_cost_usd: cost },
+      });
+    }
+  }
+
+  const run: Run = {
+    id: runId,
+    target_type: 'WORKFLOW',
+    target_id: wf.id,
+    target_version: wf.active_version || 'Draft',
+    target_name: wf.name,
+    tenant_id: wf.tenant_id,
+    project_id: wf.project_id,
+    state: 'SUCCEEDED',
+    started_at: nowIso,
+    completed_at: new Date().toISOString(),
+    created_at: nowIso,
+    updated_at: nowIso,
+    initiator: principal,
+    snapshot: wf.published_versions[0]?.snapshot || {
+      definition_id: wf.id,
+      definition_version: wf.active_version || 'Draft',
+      definition_name: wf.name,
+      model_id: 'fake_fast_model',
+      model_version: '2026.11',
+      tool_versions: {},
+      skill_versions: {},
+      policy_version: PolicyEngine.CURRENT_POLICY_VERSION,
+      created_at: nowIso,
+      snapshot_hash: `snap_wf_${Date.now()}`,
+    },
+    steps,
+    input_data: req.body?.input_params || {},
+    final_output: {
+      status: 'COMPLETE',
+      layers_executed: layers.length,
+      nodes_completed: steps.length,
+      summary: `Executed DAG workflow '${wf.name}' across ${layers.length} topological layer(s) (${steps.length} nodes).`,
+    },
+    trace_id: traceId,
+    total_tokens: totalTokens,
+    total_cost_usd: Number(totalCost.toFixed(4)),
+  };
+
+  globalStore.runs.set(runId, run);
+  globalStore.recordAudit({
+    trace_id: traceId,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'RUN_CREATED',
+    target_resource: `Workflow/${wf.id}`,
+    summary: `Executed workflow DAG '${wf.name}' (${steps.length} nodes across ${layers.length} layers)`,
+    payload_redacted: { run_id: runId, layers: layers.length, nodes: steps.length },
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: run });
+});
+
 // 8. Runs & Execution inspection
 apiRouter.get('/runs', (req: Request, res: Response) => {
   const principal = (req as any).principal;
@@ -1292,16 +1651,26 @@ apiRouter.get('/runs', (req: Request, res: Response) => {
 });
 
 apiRouter.get('/runs/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
   const run = globalStore.runs.get(req.params.id);
-  if (!run) {
-    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Run not found' } });
+  if (run) {
+    return res.json({ data: run });
   }
-  res.json({ data: run });
+  const chatRun = globalChatWorkspace.getRun(principal, req.params.id);
+  if (chatRun) {
+    return res.json({ success: true, request_id: chatRun.request_id, data: chatRun });
+  }
+  return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Run not found' } });
 });
 
 apiRouter.post('/runs/:id/cancel', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
   const run = globalStore.runs.get(req.params.id);
   if (!run) {
+    const cancelled = globalChatWorkspace.cancelRun(principal, req.params.id);
+    if (cancelled.run) {
+      return res.json({ success: true, already_terminal: cancelled.already_terminal, data: cancelled.run });
+    }
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Run not found' } });
   }
 
@@ -1395,11 +1764,31 @@ apiRouter.get('/audits', (req: Request, res: Response) => {
   res.json({ data: list });
 });
 
+apiRouter.get('/telemetry/cluster', (req: Request, res: Response) => {
+  const parsedHorizon = Number(req.query.horizon);
+  const horizon = Number.isFinite(parsedHorizon) && parsedHorizon > 0 ? parsedHorizon : 6;
+  const snap = globalTelemetryCollector.getClusterHealthSnapshot(horizon);
+  res.json({ success: true, data: snap });
+});
+
+apiRouter.post('/telemetry/collect', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('CLUSTER_MANAGE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks CLUSTER_MANAGE permission.' } });
+  }
+  const latest = globalTelemetryCollector.collectSample();
+  const snap = globalTelemetryCollector.getClusterHealthSnapshot(6);
+  res.json({ success: true, latest, data: snap });
+});
+
 apiRouter.get('/metrics', (req: Request, res: Response) => {
+  const parsedHorizon = Number(req.query.horizon);
+  const horizon = Number.isFinite(parsedHorizon) && parsedHorizon > 0 ? parsedHorizon : 6;
   const runs = Array.from(globalStore.runs.values());
   const completedRuns = runs.filter(r => r.state === 'SUCCEEDED');
   const failedRuns = runs.filter(r => r.state === 'FAILED');
   const pendingApprovals = Array.from(globalStore.approvals.values()).filter(a => a.status === 'PENDING');
+  const clusterHealth = globalTelemetryCollector.getClusterHealthSnapshot(horizon);
 
   res.json({
     data: {
@@ -1412,6 +1801,7 @@ apiRouter.get('/metrics', (req: Request, res: Response) => {
       total_cost_usd: Number(runs.reduce((acc, r) => acc + (r.total_cost_usd || 0), 0).toFixed(4)),
       p95_latency_ms: 124,
       registered_tools_count: globalStore.tools.size,
+      cluster_health: clusterHealth,
     },
   });
 });

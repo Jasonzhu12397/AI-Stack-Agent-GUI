@@ -94,17 +94,22 @@ type ModelCapabilities struct {
 
 // ModelConfig represents LLM gateway configuration.
 type ModelConfig struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Provider     string            `json:"provider"` // "FAKE" | "OPENAI_COMPATIBLE" | "GOOGLE_GEMINI"
-	ModelString  string            `json:"model_string"`
-	ModelName    string            `json:"model_name"`
-	ContextWin   int               `json:"context_window"`
-	InputCost1K  float64           `json:"cost_per_1k_input"`
-	OutputCost1K float64           `json:"cost_per_1k_output"`
-	Capabilities ModelCapabilities `json:"capabilities"`
-	IsActive     bool              `json:"is_active"`
-	IsFake       bool              `json:"is_fake"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Provider      string            `json:"provider"` // "AUTO" | "OPENAI" | "QWEN" | "DOUBAO" | "DEEPSEEK" | "GOOGLE_GEMINI" | "OPENAI_COMPATIBLE" | "FAKE"
+	ProviderLabel string            `json:"provider_label,omitempty"`
+	ModelString   string            `json:"model_string"`
+	ModelName     string            `json:"model_name"`
+	APIKeyEnv     string            `json:"api_key_env,omitempty"`
+	BaseURL       string            `json:"base_url,omitempty"`
+	Configured    bool              `json:"configured"`
+	Description   string            `json:"description,omitempty"`
+	ContextWin    int               `json:"context_window"`
+	InputCost1K   float64           `json:"cost_per_1k_input"`
+	OutputCost1K  float64           `json:"cost_per_1k_output"`
+	Capabilities  ModelCapabilities `json:"capabilities"`
+	IsActive      bool              `json:"is_active"`
+	IsFake        bool              `json:"is_fake"`
 }
 
 // RetryPolicy controls retry behavior for tool execution.
