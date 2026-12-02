@@ -13,8 +13,23 @@ import { globalMetal3Engine, SUPPORTED_KUBERNETES_VERSIONS } from '../domain/met
 import { globalTelemetryCollector, globalMCPRegistry } from '../domain/telemetryAndMcp';
 import { globalChatWorkspace } from '../domain/chatWorkspace';
 import { enrichModelsWithEnv, resolveModelRoute } from '../domain/modelRouter';
-import { globalPluginOAuthManager } from '../domain/pluginOAuth';
+import { globalPluginOAuthManager, validateExternalHttpsUrl } from '../domain/pluginOAuth';
+import { globalPaymentGateway, PaymentProviderId } from '../domain/paymentGateway';
+import {
+  fetchDifyHubCatalog,
+  fetchDifyHubTemplateYaml,
+  parseDifyDslToWorkflow,
+  exportWorkflowToDifyDsl,
+} from '../domain/difyWorkflowHub';
+import { globalUserAuthService, toPublicUser } from '../domain/userAuth';
+import {
+  listVendoredOfflineArtifacts,
+  getVendoredOfflineArtifactById,
+  verifyOfflineDeploymentReadiness,
+  renderCloudInitForNode,
+} from '../domain/metal3OfflineRepo';
 import { chatRouter } from './chatRoutes';
+import { externalAiRouter } from './externalAiRoutes';
 import {
   Run,
   StepRun,
@@ -35,8 +50,23 @@ const GO_ACTOR_ALIAS: Record<string, string> = {
   usr_marcus_approver: 'usr_security_approver',
 };
 
-// Middleware: Tenant & Principal resolution (Default deny, server-authoritative)
+// Middleware: Tenant & Principal resolution (Bearer session first, dev actor fallback, default deny)
 apiRouter.use((req: Request, res: Response, next) => {
+  const authHeader = req.header('Authorization')?.trim();
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const verified = globalUserAuthService.verifyBearerToken(token);
+    if (!verified) {
+      return res.status(401).json({
+        error: { code: 'INVALID_OR_EXPIRED_SESSION', message: '登录会话已失效，请重新登录。' },
+      });
+    }
+    (req as any).principal = verified.principal;
+    (req as any).authAccount = verified.account;
+    (req as any).bearerToken = token;
+    return next();
+  }
+
   const actorHeader = req.header('X-Actor-ID')?.trim();
   let principal = globalStore.getCurrentPrincipal();
   if (actorHeader) {
@@ -54,7 +84,7 @@ apiRouter.use((req: Request, res: Response, next) => {
   // Role Revocation Invariant Check
   const member = globalStore.members.get(principal.actor_id);
   if (member && member.status === 'REVOKED') {
-    if (req.method !== 'GET' && !req.path.includes('/principals/switch')) {
+    if (req.method !== 'GET' && !req.path.includes('/principals/switch') && !req.path.startsWith('/auth/')) {
       return res.status(403).json({
         error: {
           code: 'ROLE_REVOKED',
@@ -68,6 +98,7 @@ apiRouter.use((req: Request, res: Response, next) => {
 });
 
 apiRouter.use(chatRouter);
+apiRouter.use(externalAiRouter);
 
 // 1. Health check
 apiRouter.get('/health', (req: Request, res: Response) => {
@@ -108,7 +139,12 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/audits': { get: { summary: 'List audit trail events' } },
       '/api/v1/metal3/bmh': { get: { summary: 'List baremetal hosts' } },
       '/api/v1/metal3/alerts': { get: { summary: 'List proactive node alerts' } },
+      '/api/v1/metal3/kubevirt': { get: { summary: 'List KubeVirt 3PP VNF VMs & CDI platform status' } },
       '/api/v1/plugins': { get: { summary: 'List plugins' } },
+      '/api/v1/payments/gateways': { get: { summary: 'List payment gateways with Vault secret masking' } },
+      '/api/v1/payments/orders': { get: { summary: 'List tenant payment orders' }, post: { summary: 'Create idempotent payment order' } },
+      '/api/v1/payments/refunds': { post: { summary: 'Execute plan-hash confirmed bounded refund' } },
+      '/api/v1/payments/reconcile': { post: { summary: 'Reconcile paid, pending, and refunded ledger totals' } },
       '/api/v1/system/backend-overview': { get: { summary: 'Detailed runtime backend overview & architecture stats' } },
       '/api/v1/system/routes': { get: { summary: 'List all registered backend REST routes' } },
       '/api/v1/system/sql-schema': { get: { summary: 'Get PostgreSQL / Cloud SQL schema definition' } },
@@ -262,14 +298,38 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/alerts/:id/remediate', auth: 'OPERATOR', description: 'Trigger AI Agent autonomous out-of-band self-healing' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/alerts/:id/dispatch', auth: 'OPERATOR', description: 'Dispatch signed alert to Feishu/WeCom/DingTalk' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/alerts/:id/dismiss', auth: 'OPERATOR', description: 'Dismiss/resolve proactive alert' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/kubevirt', auth: 'BEARER', description: 'Get KubeVirt + CDI platform status and 3PP VNF VMs (simulation baseline)' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/kubevirt/vms', auth: 'OPERATOR', description: 'Provision 3PP VNF KubeVirt VirtualMachine' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/kubevirt/vms/:name/action', auth: 'OPERATOR', description: 'Execute start/stop/restart/live-migrate on 3PP VNF VM' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/kubevirt/vms/:name/manifest', auth: 'BEARER', description: 'Render VirtualMachine CRD YAML manifest' },
+    { category: 'METAL3', method: 'DELETE', path: '/api/v1/metal3/kubevirt/vms/:name', auth: 'OPERATOR', description: 'Delete 3PP VNF KubeVirt VirtualMachine' },
 
-    // Plugins & Tools
+    // Plugins & Tools & OAuth 2.0
+    { category: 'IDENTITY', method: 'GET', path: '/api/v1/auth/oauth/providers', auth: 'PUBLIC', description: 'List OAuth 2.0 providers available for user SSO login' },
+    { category: 'IDENTITY', method: 'GET', path: '/api/v1/auth/oauth/:pluginId/url', auth: 'PUBLIC', description: 'Initiate PKCE OAuth 2.0 user login authorization URL' },
+    { category: 'IDENTITY', method: 'POST', path: '/api/v1/auth/oauth/exchange', auth: 'PUBLIC', description: 'Redeem single-use OAuth 2.0 login exchange code for session Bearer token' },
     { category: 'PLUGINS', method: 'GET', path: '/api/v1/plugins', auth: 'BEARER', description: 'List all registered plugins' },
     { category: 'PLUGINS', method: 'GET', path: '/api/v1/plugins/presets', auth: 'BEARER', description: 'Get templates for WeChat, QQ, Meituan, 12306, Flights, Alipay' },
     { category: 'PLUGINS', method: 'POST', path: '/api/v1/plugins/create', auth: 'CONNECTOR_ADMIN', description: 'Dynamically register custom connector' },
     { category: 'PLUGINS', method: 'DELETE', path: '/api/v1/plugins/:id', auth: 'CONNECTOR_ADMIN', description: 'Delete custom connector' },
     { category: 'PLUGINS', method: 'POST', path: '/api/v1/plugins/:id/toggle', auth: 'PLATFORM_ADMIN', description: 'Toggle plugin kill switch' },
-    { category: 'PLUGINS', method: 'POST', path: '/api/v1/tools/:id/test', auth: 'BEARER', description: 'Execute tool in process-isolated sandbox' },
+    { category: 'PLUGINS', method: 'GET', path: '/api/v1/plugins/oauth/providers', auth: 'BEARER', description: 'List OAuth 2.0 plugin connectors and authorization status' },
+    { category: 'PLUGINS', method: 'GET', path: '/api/v1/plugins/:id/oauth/url', auth: 'BEARER', description: 'Generate PKCE OAuth 2.0 plugin authorization URL' },
+    { category: 'PLUGINS', method: 'POST', path: '/api/v1/plugins/:id/oauth/client', auth: 'CONNECTOR_ADMIN', description: 'Register non-secret OAuth 2.0 client_id and scopes' },
+    { category: 'PLUGINS', method: 'POST', path: '/api/v1/plugins/:id/oauth/refresh', auth: 'BEARER', description: 'Refresh OAuth 2.0 access token via server-held refresh_token' },
+    { category: 'PLUGINS', method: 'POST', path: '/api/v1/plugins/:id/oauth/revoke', auth: 'BEARER', description: 'Revoke server-vault OAuth 2.0 authorization token' },
+    { category: 'PLUGINS', method: 'POST', path: '/api/v1/tools/:id/test', auth: 'BEARER', description: 'Execute tool in process-isolated sandbox with OAuth 2.0 and plan_hash enforcement' },
+
+    // Payment Gateways & Reconciliation
+    { category: 'PAYMENTS', method: 'GET', path: '/api/v1/payments/gateways', auth: 'BEARER', description: 'List Alipay, WeChat Pay v3, Stripe gateways with Vault masking' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/gateways/:provider/configure', auth: 'CONNECTOR_ADMIN', description: 'Configure payment gateway merchant settings and server Vault secrets' },
+    { category: 'PAYMENTS', method: 'GET', path: '/api/v1/payments/orders', auth: 'PAYMENT_READ', description: 'List tenant payment orders and refund ledgers' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/orders', auth: 'PAYMENT_EXECUTE', description: 'Create idempotent merchant payment order with integer-cents check' },
+    { category: 'PAYMENTS', method: 'GET', path: '/api/v1/payments/orders/:outTradeNo', auth: 'PAYMENT_READ', description: 'Inspect single payment order details' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/refunds', auth: 'PAYMENT_EXECUTE', description: 'Execute SHA-256 plan_hash confirmed bounded refund' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/reconcile', auth: 'PAYMENT_READ', description: 'Generate cents-accurate payment & refund reconciliation report' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/webhooks/:provider/sign-sandbox', auth: 'PAYMENT_EXECUTE', description: 'Generate ephemeral HMAC-SHA256 signature for sandbox notify test' },
+    { category: 'PAYMENTS', method: 'POST', path: '/api/v1/payments/webhooks/:provider/notify', auth: 'HMAC_SHA256', description: 'Verify signed payment notify callback with anti-replay guard' },
 
     // Audits
     { category: 'AUDIT', method: 'GET', path: '/api/v1/audits', auth: 'AUDITOR', description: 'Query immutable security audit events' },
@@ -510,6 +570,7 @@ apiRouter.post('/members/:id/revoke', (req: Request, res: Response) => {
 
   try {
     globalStore.revokeMemberRole(req.params.id, principal.actor_name);
+    globalUserAuthService.revokeAccount(req.params.id);
     globalStore.recordAudit({
       trace_id: `tr_revoke_${Date.now()}`,
       tenant_id: principal.tenant_id,
@@ -598,6 +659,217 @@ apiRouter.post('/auth/oidc/verify', (req: Request, res: Response) => {
   }
 });
 
+// Self-Service User Registration & Login (Mobile Phone Number OR Email + Password / OTP)
+function syncRegisteredPrincipalToStore(accountId: string) {
+  const acc = globalUserAuthService.getAccountById(accountId);
+  if (!acc) return;
+  const principal = globalUserAuthService.toPrincipal(acc, `sess_${Date.now()}`);
+  globalStore.principals.set(acc.id, principal);
+  globalStore.members.set(acc.id, globalUserAuthService.toMember(acc));
+}
+
+apiRouter.post('/auth/otp/send', async (req: Request, res: Response) => {
+  const { identifier } = req.body || {};
+  const result = await globalUserAuthService.sendOtp(String(identifier || ''));
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+  res.json({ success: true, data: result });
+});
+
+apiRouter.post('/auth/register', (req: Request, res: Response) => {
+  const { email, phone, name, password, otp_code } = req.body || {};
+  const result = globalUserAuthService.registerWithPassword({ email, phone, name, password, otp_code });
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+
+  syncRegisteredPrincipalToStore(result.account.id);
+  globalStore.recordAudit({
+    trace_id: `tr_auth_reg_${Date.now()}`,
+    tenant_id: result.principal.tenant_id,
+    project_id: result.principal.active_project_id,
+    actor_id: result.principal.actor_id,
+    actor_name: result.principal.actor_name,
+    actor_role: result.principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `UserAccount/${result.user.id}`,
+    summary: `Self-registered user '${result.user.name}' via ${result.user.email ? 'email' : 'phone'}`,
+    payload_redacted: { actor_id: result.user.id, has_email: Boolean(result.user.email), has_phone: Boolean(result.user.phone) },
+    status: 'SUCCESS',
+  });
+
+  res.status(201).json({
+    success: true,
+    data: {
+      token: result.token,
+      expires_at: result.expires_at,
+      user: result.user,
+      principal: result.principal,
+    },
+  });
+});
+
+apiRouter.post('/auth/login', (req: Request, res: Response) => {
+  const { identifier, password } = req.body || {};
+  const result = globalUserAuthService.loginWithPassword({ identifier, password });
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+
+  syncRegisteredPrincipalToStore(result.account.id);
+  globalStore.recordAudit({
+    trace_id: `tr_auth_login_${Date.now()}`,
+    tenant_id: result.principal.tenant_id,
+    project_id: result.principal.active_project_id,
+    actor_id: result.principal.actor_id,
+    actor_name: result.principal.actor_name,
+    actor_role: result.principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `UserAccount/${result.user.id}`,
+    summary: `User '${result.user.name}' logged in with password`,
+    payload_redacted: { actor_id: result.user.id },
+    status: 'SUCCESS',
+  });
+
+  res.json({
+    success: true,
+    data: {
+      token: result.token,
+      expires_at: result.expires_at,
+      user: result.user,
+      principal: result.principal,
+    },
+  });
+});
+
+apiRouter.post('/auth/otp/login', (req: Request, res: Response) => {
+  const { identifier, code, name } = req.body || {};
+  const result = globalUserAuthService.loginOrRegisterWithOtp({ identifier, code, name });
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+
+  syncRegisteredPrincipalToStore(result.account.id);
+  globalStore.recordAudit({
+    trace_id: `tr_auth_otp_${Date.now()}`,
+    tenant_id: result.principal.tenant_id,
+    project_id: result.principal.active_project_id,
+    actor_id: result.principal.actor_id,
+    actor_name: result.principal.actor_name,
+    actor_role: result.principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `UserAccount/${result.user.id}`,
+    summary: result.is_new_user
+      ? `User '${result.user.name}' auto-registered & signed in via OTP`
+      : `User '${result.user.name}' signed in via OTP`,
+    payload_redacted: { actor_id: result.user.id, is_new_user: result.is_new_user },
+    status: 'SUCCESS',
+  });
+
+  res.json({
+    success: true,
+    data: {
+      is_new_user: result.is_new_user,
+      token: result.token,
+      expires_at: result.expires_at,
+      user: result.user,
+      principal: result.principal,
+    },
+  });
+});
+
+apiRouter.get('/auth/me', (req: Request, res: Response) => {
+  const acc = (req as any).authAccount;
+  const principal = (req as any).principal;
+  res.json({
+    data: {
+      authenticated: Boolean(acc),
+      user: acc ? toPublicUser(acc) : null,
+      principal,
+    },
+  });
+});
+
+apiRouter.post('/auth/logout', (req: Request, res: Response) => {
+  const token = (req as any).bearerToken;
+  if (token) {
+    globalUserAuthService.revokeSession(token);
+  }
+  res.json({ success: true });
+});
+
+// User OAuth 2.0 Single Sign-On (GitHub / Feishu / DingTalk / Slack / Custom OAuth)
+apiRouter.get('/auth/oauth/providers', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const origin = getRequestOrigin(req);
+  const providers = globalPluginOAuthManager.listProviders(principal, origin).map((p) => ({
+    plugin_id: p.plugin_id,
+    provider: p.provider,
+    name: p.name,
+    name_zh: p.name_zh,
+    client_configured: p.client_configured,
+    secret_configured: p.secret_configured,
+    client_id_env: p.client_id_env,
+    client_secret_env: p.client_secret_env,
+    dashboard_url: p.dashboard_url,
+    callback_path: p.callback_path,
+    redirect_uri: p.redirect_uri,
+  }));
+  res.json({ data: providers });
+});
+
+apiRouter.get('/auth/oauth/:pluginId/url', (req: Request, res: Response) => {
+  const origin = getRequestOrigin(req);
+  const result = globalPluginOAuthManager.createUserLoginAuthorizationUrl(req.params.pluginId, origin);
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: {
+        code: result.code,
+        message: result.message,
+        details: result.details,
+        retryable: false,
+      },
+    });
+  }
+  res.json({ data: result });
+});
+
+apiRouter.post('/auth/oauth/exchange', (req: Request, res: Response) => {
+  const { exchange_code } = req.body || {};
+  const result = globalUserAuthService.redeemOAuthExchangeCode(String(exchange_code || ''));
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: { code: result.code, message: result.message },
+    });
+  }
+
+  syncRegisteredPrincipalToStore(result.user.id);
+  globalStore.recordAudit({
+    trace_id: `tr_auth_oauth_${Date.now()}`,
+    tenant_id: result.principal.tenant_id,
+    project_id: result.principal.active_project_id,
+    actor_id: result.principal.actor_id,
+    actor_name: result.principal.actor_name,
+    actor_role: result.principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `UserAccount/${result.user.id}`,
+    summary: `User '${result.user.name}' authenticated via OAuth 2.0 SSO`,
+    payload_redacted: { actor_id: result.user.id, has_email: Boolean(result.user.email) },
+    status: 'SUCCESS',
+  });
+
+  res.json({
+    success: true,
+    data: {
+      token: result.token,
+      expires_at: result.expires_at,
+      user: result.user,
+      principal: result.principal,
+    },
+  });
+});
+
 // 4. Models & Providers (Auto Router + OpenAI / Qwen / Doubao / DeepSeek / Gemini / Sandbox)
 apiRouter.get('/models', (_req: Request, res: Response) => {
   res.json({ data: enrichModelsWithEnv(Array.from(globalStore.models.values())) });
@@ -650,6 +922,11 @@ apiRouter.post('/tools/:id/toggle', (req: Request, res: Response) => {
   res.json({ success: true, data: tool });
 });
 
+const TOOL_TO_OAUTH_PLUGIN: Record<string, string> = {
+  github_list_prs: 'github_repo_connector',
+  slack_post_message: 'slack_workspace',
+};
+
 apiRouter.post('/tools/:id/test', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const tool = globalStore.tools.get(req.params.id);
@@ -674,6 +951,7 @@ apiRouter.post('/tools/:id/test', async (req: Request, res: Response) => {
     agentWhitelist: [tool.id],
     tool,
     args: call.args,
+    consumedApprovalHash: typeof req.body?.confirmed_plan_hash === 'string' ? req.body.confirmed_plan_hash : undefined,
   });
 
   if (decision.decision === 'DENY') {
@@ -682,7 +960,153 @@ apiRouter.post('/tools/:id/test', async (req: Request, res: Response) => {
     });
   }
 
-  const result = await FakeToolExecutor.execute(call, tool);
+  if (decision.decision === 'REQUIRE_APPROVAL') {
+    return res.status(428).json({
+      error: {
+        code: 'CONFIRMATION_REQUIRED',
+        message: decision.reason,
+        details: {
+          tool_id: tool.id,
+          risk_level: decision.risk_level,
+          required_plan_hash: decision.required_plan_hash,
+        },
+        decision,
+      },
+    });
+  }
+
+  const oauthPluginId = TOOL_TO_OAUTH_PLUGIN[tool.id];
+  if (oauthPluginId) {
+    const tokenInfo = await globalPluginOAuthManager.getValidAccessToken(principal, oauthPluginId);
+    if (!tokenInfo) {
+      return res.status(401).json({
+        error: {
+          code: 'OAUTH_AUTHORIZATION_REQUIRED',
+          message: `工具 '${tool.name}' 需要先完成 OAuth 2.0 授权（连接器: ${oauthPluginId}）。请在授权弹窗中完成授权后再试。`,
+          details: { plugin_id: oauthPluginId, tool_id: tool.id },
+          retryable: false,
+        },
+      });
+    }
+
+    const startedAt = Date.now();
+    try {
+      if (tool.id === 'github_list_prs') {
+        const repoRaw = String(call.args?.repo || '').trim();
+        if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repoRaw)) {
+          return res.status(400).json({
+            error: {
+              code: 'INVALID_TOOL_ARGS',
+              message: "Invalid repository format. Expected 'owner/repo' (e.g. 'octocat/Hello-World').",
+            },
+          });
+        }
+        const [owner, repo] = repoRaw.split('/');
+        const ghUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=10`;
+        const ghResp = await fetch(ghUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${tokenInfo.access_token}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'AI-Agent-Stack',
+          },
+          signal: AbortSignal.timeout(tool.timeout_ms || 4000),
+        });
+        const ghData: any = await ghResp.json().catch(() => ({}));
+        if (!ghResp.ok) {
+          return res.status(ghResp.status >= 400 ? ghResp.status : 502).json({
+            error: {
+              code: 'UPSTREAM_OAUTH_API_ERROR',
+              message: ghData?.message || `GitHub API returned HTTP ${ghResp.status}`,
+              details: { plugin_id: oauthPluginId },
+            },
+          });
+        }
+        const prs = Array.isArray(ghData)
+          ? ghData.map((pr: any) => ({
+              number: pr.number,
+              title: pr.title,
+              state: pr.state,
+              author: pr.user?.login,
+              html_url: pr.html_url,
+              updated_at: pr.updated_at,
+            }))
+          : [];
+        return res.json({
+          decision,
+          result: {
+            status: 'SUCCESS',
+            validated_output: DataSanitizer.sanitizeObject({
+              repo: `${owner}/${repo}`,
+              open_count: prs.length,
+              pull_requests: prs,
+              oauth_provider: 'GITHUB',
+            }),
+            elapsed_ms: Date.now() - startedAt,
+            trace_id: call.trace_id,
+          },
+        });
+      }
+
+      if (tool.id === 'slack_post_message') {
+        const channel = String(call.args?.channel || '').trim();
+        const text = DataSanitizer.sanitizeString(String(call.args?.text || '').trim());
+        if (!channel || !text) {
+          return res.status(400).json({
+            error: { code: 'INVALID_TOOL_ARGS', message: 'channel and text are required.' },
+          });
+        }
+        const slackResp = await fetch('https://slack.com/api/chat.postMessage', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tokenInfo.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ channel, text }),
+          signal: AbortSignal.timeout(tool.timeout_ms || 3500),
+        });
+        const slackData: any = await slackResp.json().catch(() => ({}));
+        if (!slackResp.ok || slackData?.ok === false) {
+          return res.status(502).json({
+            error: {
+              code: 'UPSTREAM_OAUTH_API_ERROR',
+              message: slackData?.error || `Slack API returned HTTP ${slackResp.status}`,
+              details: { plugin_id: oauthPluginId },
+            },
+          });
+        }
+        return res.json({
+          decision,
+          result: {
+            status: 'SUCCESS',
+            validated_output: DataSanitizer.sanitizeObject({
+              ok: true,
+              channel: slackData.channel || channel,
+              ts: slackData.ts,
+              oauth_provider: 'SLACK',
+            }),
+            elapsed_ms: Date.now() - startedAt,
+            trace_id: call.trace_id,
+          },
+        });
+      }
+    } catch (err: any) {
+      return res.status(502).json({
+        error: {
+          code: 'OAUTH_TOOL_EXECUTION_ERROR',
+          message: err?.message || 'Failed to invoke external OAuth 2.0 API.',
+          details: { plugin_id: oauthPluginId },
+        },
+      });
+    }
+  }
+
+  const approvedHighRisk = Boolean(
+    decision.decision === 'ALLOW' &&
+      decision.required_plan_hash &&
+      req.body?.confirmed_plan_hash === decision.required_plan_hash,
+  );
+  const result = await FakeToolExecutor.execute(call, tool, { approvedHighRisk });
   res.json({ decision, result });
 });
 
@@ -868,9 +1292,21 @@ apiRouter.post('/plugins/create', (req: Request, res: Response) => {
     });
   }
 
-  const { name, name_zh, category, provider, description, description_zh, auth_type, endpoint, api_key, tool_id, tool_name, tool_description, risk, sample_args } = req.body;
+  const { name, name_zh, category, provider, description, description_zh, auth_type, endpoint, api_key, tool_id, tool_name, tool_description, risk, sample_args } = req.body || {};
   if (!name || !tool_id) {
     return res.status(400).json({ error: { code: 'MISSING_FIELDS', message: 'name and tool_id are required' } });
+  }
+
+  if (typeof endpoint === 'string' && endpoint.trim()) {
+    const endpointCheck = validateExternalHttpsUrl(endpoint.trim());
+    if (endpointCheck.valid === false) {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_ENDPOINT_URL',
+          message: `Plugin endpoint rejected: ${endpointCheck.reason}`,
+        },
+      });
+    }
   }
 
   try {
@@ -912,7 +1348,10 @@ apiRouter.post('/plugins/create', (req: Request, res: Response) => {
 
     res.json({ success: true, data: plugin });
   } catch (err: any) {
-    res.status(500).json({ error: { code: 'CREATE_FAILED', message: err.message } });
+    const isValidation = String(err?.message || '').includes('Invalid plugin endpoint URL');
+    res.status(isValidation ? 400 : 500).json({
+      error: { code: isValidation ? 'INVALID_ENDPOINT_URL' : 'CREATE_FAILED', message: err.message },
+    });
   }
 });
 
@@ -1122,6 +1561,199 @@ apiRouter.post('/domestic/dispatch', async (req: Request, res: Response) => {
     target_resource: `Connector/${platform.toUpperCase()}`,
     summary: `Dispatched test message to ${platform.toUpperCase()} (${message_type})`,
     payload_redacted: result.sanitized_preview,
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: result });
+});
+
+// 5.7 Payment Gateways, Orders, Bounded Refunds, Webhook Verification & Reconciliation
+apiRouter.get('/payments/gateways', (_req: Request, res: Response) => {
+  res.json({ success: true, data: globalPaymentGateway.listGateways() });
+});
+
+apiRouter.post('/payments/gateways/:provider/configure', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const providerId = req.params.provider as PaymentProviderId;
+  const result = globalPaymentGateway.configureGateway(principal, providerId, req.body || {});
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_pay_cfg_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONNECTOR_CONFIG_UPDATE',
+    target_resource: `PaymentGateway/${providerId}`,
+    summary: `Updated payment gateway '${providerId}' (mode=${result.gateway.mode}, enabled=${result.gateway.enabled})`,
+    payload_redacted: DataSanitizer.sanitizeObject({
+      provider_id: providerId,
+      app_id: result.gateway.app_id,
+      mode: result.gateway.mode,
+      enabled: result.gateway.enabled,
+      has_secret: result.gateway.has_secret,
+    }),
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: result.gateway });
+});
+
+apiRouter.get('/payments/orders', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const provider = req.query.provider as PaymentProviderId | undefined;
+  res.json({ success: true, data: globalPaymentGateway.listOrders(principal, provider) });
+});
+
+apiRouter.get('/payments/orders/:outTradeNo', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const order = globalPaymentGateway.getOrder(principal, req.params.outTradeNo);
+  if (!order) {
+    return res.status(404).json({ error: { code: 'ORDER_NOT_FOUND', message: 'Payment order not found.' } });
+  }
+  res.json({ success: true, data: order });
+});
+
+apiRouter.post('/payments/orders', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = globalPaymentGateway.createOrder(principal, req.body || {});
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: {
+        code: result.code,
+        message: result.message,
+        required_plan_hash: result.required_plan_hash,
+      },
+    });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_pay_order_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'TOOL_INVOKED',
+    target_resource: `PaymentOrder/${result.order.out_trade_no}`,
+    summary: `${result.idempotent_replay ? 'Replayed' : 'Created'} ${result.order.provider_id} order ${result.order.out_trade_no} (${result.order.total_amount} ${result.order.currency})`,
+    payload_redacted: DataSanitizer.sanitizeObject({
+      provider_id: result.order.provider_id,
+      out_trade_no: result.order.out_trade_no,
+      total_amount: result.order.total_amount,
+      currency: result.order.currency,
+      status: result.order.status,
+      idempotent_replay: result.idempotent_replay,
+    }),
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: result.order, idempotent_replay: result.idempotent_replay });
+});
+
+apiRouter.post('/payments/refunds', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const result = globalPaymentGateway.refundOrder(principal, req.body || {});
+  if (result.ok === false) {
+    return res.status(result.status).json({
+      error: {
+        code: result.code,
+        message: result.message,
+        required_plan_hash: result.required_plan_hash,
+      },
+    });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_pay_refund_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'TOOL_INVOKED',
+    target_resource: `PaymentOrder/${result.order.out_trade_no}`,
+    summary: `Processed refund ${result.refund.refund_id} (${result.refund.refund_amount} ${result.order.currency})`,
+    payload_redacted: DataSanitizer.sanitizeObject({
+      out_trade_no: result.order.out_trade_no,
+      out_refund_no: result.refund.out_refund_no,
+      refund_amount: result.refund.refund_amount,
+      order_status: result.order.status,
+      idempotent_replay: result.idempotent_replay,
+    }),
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: result });
+});
+
+apiRouter.post('/payments/reconcile', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const providerId = req.body?.provider_id as PaymentProviderId | undefined;
+  const report = globalPaymentGateway.reconcile(principal, providerId);
+  globalStore.recordAudit({
+    trace_id: `tr_pay_rec_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `PaymentLedger/${report.provider_id}`,
+    summary: `Reconciled ${report.total_orders} payment order(s): net=${report.net_settlement}, status=${report.status}`,
+    payload_redacted: { report_id: report.report_id, status: report.status, net_settlement: report.net_settlement },
+    status: 'SUCCESS',
+  });
+  res.json({ success: true, data: report });
+});
+
+apiRouter.post('/payments/webhooks/:provider/sign-sandbox', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const providerId = req.params.provider as PaymentProviderId;
+  const result = globalPaymentGateway.createSandboxSignedWebhook(principal, providerId, req.body || {});
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+  res.json({ success: true, data: result });
+});
+
+apiRouter.post('/payments/webhooks/:provider/notify', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const providerId = req.params.provider as PaymentProviderId;
+  const sigHeader = req.header('x-payment-signature') || req.header('alipay-signature');
+  const result = globalPaymentGateway.verifyAndProcessWebhook(providerId, req.body || {}, sigHeader);
+  if (result.ok === false) {
+    globalStore.recordAudit({
+      trace_id: `tr_pay_wh_fail_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'POLICY_EVALUATION',
+      target_resource: `PaymentWebhook/${providerId}`,
+      summary: `Rejected payment webhook callback: ${result.code}`,
+      payload_redacted: { provider: providerId, code: result.code },
+      status: 'FAILURE',
+    });
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+
+  globalStore.recordAudit({
+    trace_id: `tr_pay_wh_ok_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'EXTERNAL_WEBHOOK_DISPATCH',
+    target_resource: `PaymentWebhook/${providerId}`,
+    summary: `Verified HMAC-SHA256 payment webhook callback -> status=${result.status}`,
+    payload_redacted: { provider: providerId, out_trade_no: req.body?.out_trade_no, status: result.status },
     status: 'SUCCESS',
   });
 
@@ -1483,6 +2115,106 @@ apiRouter.post('/workflows', (req: Request, res: Response) => {
 
   globalStore.workflows.set(newWf.id, newWf);
   res.json({ success: true, data: newWf });
+});
+
+// DifyHub Workflows Library (github.com/difyhub/workflows) & DSL Import/Export
+apiRouter.get('/workflows/difyhub/catalog', async (req: Request, res: Response) => {
+  const liveSync = req.query.sync === 'true' || req.query.live === '1';
+  const catalog = await fetchDifyHubCatalog({ liveSync });
+  res.json({ data: catalog });
+});
+
+apiRouter.post('/workflows/difyhub/import-template', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('WORKFLOW_DRAFT') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks WORKFLOW_DRAFT permission.' } });
+  }
+
+  const { repo_path, custom_name } = req.body || {};
+  try {
+    const fetched = await fetchDifyHubTemplateYaml(String(repo_path || '').trim());
+    const parsed = parseDifyDslToWorkflow(fetched.yamlText, principal, {
+      sourcePath: String(repo_path || '').trim(),
+      customName: custom_name,
+    });
+    globalStore.workflows.set(parsed.workflow.id, parsed.workflow);
+    globalStore.recordAudit({
+      trace_id: `tr_difyhub_import_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'WORKFLOW_PUBLISHED',
+      target_resource: `Workflow/${parsed.workflow.id}`,
+      summary: `Imported DifyHub template '${repo_path}' (${fetched.source}) -> '${parsed.workflow.name}'`,
+      payload_redacted: { repo_path, source: fetched.source, node_count: parsed.workflow.current_draft.nodes.length },
+      status: 'SUCCESS',
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        workflow: parsed.workflow,
+        validation: parsed.validation,
+        metadata: parsed.metadata,
+        fetch_source: fetched.source,
+      },
+    });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'DIFYHUB_IMPORT_FAILED', message: err?.message || 'Failed to import DifyHub template.' },
+    });
+  }
+});
+
+apiRouter.post('/workflows/difyhub/import-dsl', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('WORKFLOW_DRAFT') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks WORKFLOW_DRAFT permission.' } });
+  }
+
+  const { dsl_content, name } = req.body || {};
+  try {
+    const parsed = parseDifyDslToWorkflow(String(dsl_content || ''), principal, { customName: name });
+    globalStore.workflows.set(parsed.workflow.id, parsed.workflow);
+    globalStore.recordAudit({
+      trace_id: `tr_dify_dsl_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'WORKFLOW_PUBLISHED',
+      target_resource: `Workflow/${parsed.workflow.id}`,
+      summary: `Imported custom Dify DSL workflow '${parsed.workflow.name}'`,
+      payload_redacted: { node_count: parsed.workflow.current_draft.nodes.length, dify_version: parsed.metadata.dify_version },
+      status: 'SUCCESS',
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        workflow: parsed.workflow,
+        validation: parsed.validation,
+        metadata: parsed.metadata,
+      },
+    });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'DIFY_DSL_PARSE_ERROR', message: err?.message || 'Failed to parse Dify DSL.' },
+    });
+  }
+});
+
+apiRouter.get('/workflows/:id/dify-dsl', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf || wf.tenant_id !== principal.tenant_id) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
+  }
+  const yamlText = exportWorkflowToDifyDsl(wf);
+  res.json({ success: true, data: { workflow_id: wf.id, filename: `${wf.id}.yml`, dsl: yamlText } });
 });
 
 apiRouter.post('/workflows/:id/validate', (req: Request, res: Response) => {
@@ -2491,13 +3223,18 @@ apiRouter.get('/metal3/agents/pod-daemons', (_req: Request, res: Response) => {
     data: {
       agent_1_eph_node: {
         agent_id: 'agent-bootstrap-eph-01',
-        pod_name: 'metal3-eph-agent-daemon-7b89f4',
+        pod_name: 'metal3-eph-agent-inmem',
         namespace: 'metal3-system',
         node_name: 'eph-bootstrap-node-01',
         role: 'EPH_BOOTSTRAP_AGENT',
         status: 'ONLINE',
         current_phase: 'EPH_BOOTSTRAP',
         is_pivot_completed: true,
+        eph_live_os: 'EPH-Live OS v2.4.0 (tmpfs + overlayfs)',
+        pod_execution_mode: 'IN_MEMORY_STATIC_POD',
+        volume_medium: 'Memory (emptyDir tmpfs)',
+        offline_mode: 'REPO_VENDORED_OFFLINE',
+        git_clone_required: false,
         last_heartbeat: new Date().toISOString(),
         heartbeat_age_sec: 1.2,
         active_tasks: [
@@ -2512,6 +3249,10 @@ apiRouter.get('/metal3/agents/pod-daemons', (_req: Request, res: Response) => {
           dhcp_leases_active: 15,
           cpu_usage_percent: 1.4,
           mem_rss_mb: 28,
+          ram_tmpfs_limit_mb: 512,
+          disk_writes_bytes: 0,
+          runtime_mode: 'RAM_TMPFS',
+          image_pull_policy: 'Never',
         },
         discovered_bmh: 15,
       },
@@ -2728,135 +3469,438 @@ apiRouter.get('/metal3/network/spec', (_req: Request, res: Response) => {
   });
 });
 
-// Multi-CNI Coexistence Specification (Multus + Calico + OVS + SR-IOV)
+// Multi-CNI Coexistence Specification (Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV)
 apiRouter.get('/metal3/cni/spec', (_req: Request, res: Response) => {
+  const kubeOvn = globalMetal3Engine.getKubeOvnOverview();
   res.json({
     success: true,
+    simulation_baseline: true,
     data: {
-      orchestrator: {
-        name: 'Multus CNI',
+      simulation_baseline: true,
+      multus: {
         version: 'v4.1.0',
-        role: 'Meta-plugin directing multi-homed Pod interfaces',
+        config: {
+          delegates: ['calico', 'kube-ovn', 'ovs-dpdk', 'dpdk-sriov-pf0', 'sriov-rocev2-pf1'],
+        },
       },
-      plugins: [
+      calico: {
+        version: 'v3.28.1',
+        latency: '~12µs',
+        config: {
+          ipPools: ['10.244.100.0/24', '172.16.0.0/16'],
+        },
+      },
+      kube_ovn: kubeOvn,
+      ovs: {
+        version: 'v3.3.1',
+        config: {
+          bridge: 'br-data',
+          datapath_type: 'netdev',
+          vhost_mode: 'dpdkvhostuserclient',
+        },
+      },
+      sriov: {
+        version: 'v1.4.0',
+        config: {
+          vfCount: 32,
+          dpdk_driver: 'vfio-pci',
+        },
+      },
+      dpdk_planes: [
         {
-          name: 'Calico CNI (Primary / Default)',
-          interface: 'eth0',
-          network: 'Control VLAN 100',
-          mtu: 1500,
-          ipam: 'Calico Host-Local IPAM (10.244.100.0/24)',
-          features: ['BGP Peering', 'NetworkPolicy Enforce', 'Kube-Proxy replacement via eBPF'],
+          name: 'Plane 1: OVS-DPDK + Kube-OVN vhost-user',
+          version: 'OVS 3.3 + Kube-OVN v1.13.4',
+          interface: 'net1 (br-data / ovn0)',
+          latency: '3.2µs',
+          throughput: '100Gbps Userspace Switch',
+          config: { driver: 'dpdkvhostuserclient' },
+          status: 'ACTIVE',
         },
         {
-          name: 'Open vSwitch (OVS CNI)',
-          interface: 'net1',
-          network: 'Data VLAN 200',
-          mtu: 9000,
-          ipam: 'Static / Whereabouts IPAM (10.250.10.0/24)',
-          features: ['L2 Isolation', 'Zero Packet Drop on East-West East Traffic', 'OVS-DPDK accelerated bridge'],
+          name: 'Plane 2: SR-IOV DPDK vfio-pci PF0',
+          version: 'DPDK 24.11 LTS',
+          interface: 'net2 (dpdk0 / 0000:4b:02.0)',
+          latency: '1.8µs',
+          throughput: '100Gbps Full-Duplex PMD',
+          config: { driver: 'vfio-pci' },
+          status: 'ACTIVE',
         },
         {
-          name: 'Mellanox SR-IOV Device Plugin + RoCEv2 CNI',
-          interface: 'net2',
-          network: 'Ultra-High Speed Data Fabric',
-          mtu: 9000,
-          ipam: 'RDMA Direct MacVLAN IPAM (10.250.200.0/24)',
-          features: ['Hardware Bypass', 'NVIDIA GPUDirect RDMA', 'Wire-speed 200Gbps Line Rate (<1.2us latency)'],
+          name: 'Plane 3: Mellanox ConnectX-7 RoCEv2 PF1',
+          version: 'mlx5_core / OFED 24.10',
+          interface: 'net3 (mlx5_vf1 / 0000:98:04.0)',
+          latency: '1.15µs',
+          throughput: '200Gbps Line-Rate RDMA',
+          config: { driver: 'mlx5_ib' },
+          status: 'ACTIVE',
         },
+      ],
+      network_attachment_definitions: [
+        { name: 'calico-primary', type: 'calico', cni: 'Default eth0 (BGP Routed + NetworkPolicy)' },
+        { name: 'kube-ovn-underlay-vlan200', type: 'kube-ovn', cni: 'Secondary ovn0/net1 (VPC + Underlay VLAN 200 + KubeVirt VMI)' },
+        { name: 'ovs-dpdk-vlan200', type: 'ovs-dpdk', cni: 'Secondary net1 (OVS-DPDK br-data + vhost-user, VLAN 200)' },
+        { name: 'dpdk-sriov-vfio-pf0', type: 'sriov-dpdk', cni: 'DPDK Plane net2 (vfio-pci Userspace PMD + 1Gi HugePages)' },
+        { name: 'sriov-rocev2-mlx5-pf1', type: 'sriov-rdma', cni: 'RDMA Plane net3 (ConnectX-7 VF RoCEv2, GPU Direct)' },
       ],
     },
   });
 });
 
 apiRouter.post('/metal3/cni/test', (_req: Request, res: Response) => {
+  const ovn = globalMetal3Engine.getKubeOvnOverview();
   res.json({
     success: true,
-    results: [
-      {
-        channel: 'Control Plane (Calico - eth0)',
-        source: 'bmh-master-k8s-01',
-        destination: 'bmh-worker-k8s-01',
-        packet_type: 'TCP/6443 (TLS)',
+    simulation_baseline: true,
+    results: {
+      multus: {
+        dispatch_time: '0.08µs',
+        injected_nics: 4,
+      },
+      calico: {
         latency_ms: 0.28,
-        status: 'PASSED',
-        mtu_verified: 1500,
+        bgp_peers: '10/10 BGP Established',
       },
-      {
-        channel: 'Pod Data Mesh (OVS - net1)',
-        source: 'pod-tenant-app-a',
-        destination: 'pod-tenant-app-b',
-        packet_type: 'VXLAN / L2 Geneve',
-        latency_ms: 0.12,
-        status: 'PASSED',
-        mtu_verified: 9000,
+      kube_ovn: {
+        latency_ms: 0.09,
+        ovn_mode: 'Geneve + VLAN200 U2O',
+        active_subnets: ovn.summary.total_subnets,
+        qos_enforcement: 'OVN HTB + ACL Verified',
       },
-      {
-        channel: 'GPU RoCEv2 Fabric (SR-IOV - net2)',
-        source: 'h100-worker-01 (GPU-0)',
-        destination: 'h100-worker-02 (GPU-0)',
-        packet_type: 'InfiniBand / RoCEv2 RC',
+      ovs: {
+        throughput: '98.6 Gbps',
+        vlan_tag: 200,
+        datapath: 'netdev (DPDK)',
+      },
+      dpdk: {
+        throughput: '100 Gbps (148.8 Mpps)',
+        pmd_driver: 'vfio-pci',
+        hugepages: '1Gi HugePages',
+      },
+      sriov: {
         latency_ms: 0.0018,
-        status: 'PASSED',
-        mtu_verified: 9000,
-        throughput_gbps: 198.4,
+        gpu_direct: 'GPUDirect RDMA RoCEv2 Ready',
       },
-    ],
+    },
   });
 });
 
 apiRouter.post('/metal3/cni/simulate-packet', (req: Request, res: Response) => {
-  const { flow_type = 'GPU_RDMA_ROCEV2' } = req.body;
+  const trafficType = req.body?.traffic_type || req.body?.flow_type || 'GPU_RDMA_ROCEV2';
   const traces: Record<string, any> = {
     GPU_RDMA_ROCEV2: {
-      profile: 'GPU Direct RDMA (RoCEv2) Ultra-Low Latency Flow',
-      interface: 'net2 (Mellanox ConnectX-7 VF)',
-      network: 'Data Network (VLAN 200)',
-      mtu: 9000,
-      total_latency_us: 1.15,
-      lossless_qos: 'PFC Priority 3 Enabled, ECN Mark threshold 64KB',
+      selected_path: 'GPU Direct RDMA (RoCEv2) · net3 (ConnectX-7 VF)',
+      total_latency: '1.15µs',
+      throughput_wire: '200 Gbps Line-Rate',
+      jumbo_frames: true,
       hops: [
-        { hop: 1, layer: 'NVIDIA H100 GPU Memory', latency_us: 0.12, action: 'GPUDirect P2P DMA Transfer initiated via PCIe Gen5 x16' },
-        { hop: 2, layer: 'Mellanox ConnectX-7 HCA', latency_us: 0.35, action: 'Hardware packetization with RoCEv2 IB BTH header (QP: 0x4a12)' },
-        { hop: 3, layer: 'TOR Leaf Switch (Lossless)', latency_us: 0.32, action: 'Cut-Through Wire Switch forwarding via PFC Priority 3 buffer' },
-        { hop: 4, layer: 'Target Worker NIC VF', latency_us: 0.24, action: 'Zero-copy DMA directly into Target H100 VRAM address space' },
-        { hop: 5, layer: 'NCCL Ring Convergence', latency_us: 0.12, action: 'AllReduce collective synchronization acknowledged' },
+        {
+          order: 1,
+          device: 'NVIDIA H100 GPU Memory',
+          layer: 'PCIe Gen5 x16',
+          latency: '0.12µs',
+          action: 'GPUDirect P2P DMA Transfer initiated directly from HBM3 VRAM',
+          action_zh: 'GPUDirect P2P DMA 从 H100 HBM3 显存直通触发零拷贝传输',
+          headers: 'SRC_GPU=0 | BAR1=0x7f800000 | MTU=9000',
+        },
+        {
+          order: 2,
+          device: 'Mellanox ConnectX-7 VF (net3)',
+          layer: 'Hardware RDMA HCA',
+          latency: '0.35µs',
+          action: 'Hardware packetization with RoCEv2 IB BTH header (QP: 0x4a12)',
+          action_zh: 'ConnectX-7 硬件网卡卸载封装 RoCEv2 IB BTH 报头（绕过内核协议栈）',
+          headers: 'RoCEv2 UDP:4791 | DSCP=26 (PFC Prio 3) | VLAN=200',
+        },
+        {
+          order: 3,
+          device: 'TOR Leaf Switch (Lossless)',
+          layer: 'L2 Cut-Through',
+          latency: '0.32µs',
+          action: 'Cut-Through Wire Switch forwarding via PFC Priority 3 buffer',
+          action_zh: '无损交换机基于 PFC 优先级 3 与 ECN 拥塞标记直通转发',
+          headers: 'VLAN=200 | ECN=ECT(0) | Cut-Through <320ns',
+        },
+        {
+          order: 4,
+          device: 'Target Worker ConnectX-7 VF',
+          layer: 'Target H100 VRAM',
+          latency: '0.36µs',
+          action: 'Zero-copy DMA directly into Target H100 VRAM & NCCL Ring Ack',
+          action_zh: '零拷贝 DMA 直写目标节点 H100 显存并完成 NCCL AllReduce 同步',
+          headers: 'RDMA_WRITE_ONLY | Ack=0x4a12 | Zero CPU Copy',
+        },
+      ],
+    },
+    DPDK_USERSPACE_PMD: {
+      selected_path: 'DPDK Userspace PMD (vfio-pci) · net2',
+      total_latency: '1.80µs',
+      throughput_wire: '100 Gbps (148.8 Mpps)',
+      jumbo_frames: true,
+      hops: [
+        {
+          order: 1,
+          device: 'Pod / KubeVirt VNF HugePage Ring',
+          layer: '1Gi HugePages',
+          latency: '0.30µs',
+          action: 'Zero-copy mbuf allocation from 1Gi HugePage mempool',
+          action_zh: '从 1Gi 大页内存池分配 rte_mbuf 零拷贝报文缓冲区',
+          headers: 'mempool=1Gi_hugepages | lcore=4..11 (Isolated)',
+        },
+        {
+          order: 2,
+          device: 'DPDK vfio-pci Poll-Mode Driver',
+          layer: 'Userspace PMD',
+          latency: '0.50µs',
+          action: 'Direct PCIe VF TX descriptor ring push bypassing Linux kernel',
+          action_zh: '用户态 PMD 轮询驱动直接写入 VF 发送环，完全旁路 Linux 内核',
+          headers: 'PCI=0000:4b:02.0 | driver=vfio-pci | RSS=16 queues',
+        },
+        {
+          order: 3,
+          device: '100G Top-of-Rack Switch',
+          layer: 'Underlay L2',
+          latency: '0.55µs',
+          action: 'Hardware L2 VLAN 201 switching across baremetal fabric',
+          action_zh: '100G 交换机完成 VLAN 201 硬件二层线速转发',
+          headers: 'VLAN=201 | MTU=9000 | Pause=Off',
+        },
+        {
+          order: 4,
+          device: 'Peer VNF RX Burst Queue',
+          layer: 'Userspace RX',
+          latency: '0.45µs',
+          action: 'rte_eth_rx_burst() consumes packet in polling loop',
+          action_zh: '对端 3PP VNF 通过 rte_eth_rx_burst() 在独占核上即时取包',
+          headers: 'burst=32 | Zero Interrupt Overhead',
+        },
+      ],
+    },
+    KUBE_OVN_VNF_UNDERLAY: {
+      selected_path: 'Kube-OVN VPC / Underlay VLAN 200 -> KubeVirt 3PP VNF',
+      total_latency: '4.60µs',
+      throughput_wire: '100 Gbps OVN + OVS-DPDK',
+      jumbo_frames: true,
+      hops: [
+        {
+          order: 1,
+          device: 'KubeVirt 3PP VNF (virtio / vhost-user)',
+          layer: 'ovn.kubernetes.io/logical_switch',
+          latency: '0.80µs',
+          action: 'VNF Pod emits frame with fixed IP/MAC allocated by Kube-OVN IPAM',
+          action_zh: 'KubeVirt 3PP VNF 虚机使用 Kube-OVN 分配的固定 IP/MAC 发出业务报文',
+          headers: 'VPC=vpc-vnf-3pp-core | Subnet=vnf-underlay-vlan200 | IP=10.250.10.41',
+        },
+        {
+          order: 2,
+          device: 'OVS br-int / OVN Logical Router',
+          layer: 'OVN OpenFlow Pipeline',
+          latency: '1.40µs',
+          action: 'OVN distributed logical router evaluates ACL, QoS & U2O policy',
+          action_zh: 'OVN 分布式逻辑路由器完成 SecurityGroup ACL、HTB 限速与 U2O 路由匹配',
+          headers: 'table=ls_in_acl -> lr_in_ip_routing | Geneve/Underlay U2O=true',
+        },
+        {
+          order: 3,
+          device: 'Kube-OVN Underlay Provider Bridge',
+          layer: 'VLAN 200 Tagged Uplink',
+          latency: '1.30µs',
+          action: 'Direct localnet port tags VLAN 200 onto physical NIC without tunnel overhead',
+          action_zh: '通过 OVN localnet 端口直接打标 VLAN 200 上物理口（免 Geneve 隧道封装开销）',
+          headers: 'provider=kube-ovn-underlay-vlan200 | dl_vlan=200 | MTU=9000',
+        },
+        {
+          order: 4,
+          device: 'Target Node OVS / Peer KubeVirt VMI',
+          layer: 'Target VNF Ingress',
+          latency: '1.10µs',
+          action: 'Delivered to peer 3PP VNF or external UPF/SBC gateway via OVN BGP Speaker',
+          action_zh: '送达对端 VNF 或经 kube-ovn-speaker BGP 路由转发至外部核心网元',
+          headers: 'ECMP=Active | BFD=Up (30ms)',
+        },
       ],
     },
     POD_L2_VLAN200: {
-      profile: 'Pod-to-Pod L2 Data Mesh (OVS CNI Jumbo Frames)',
-      interface: 'net1 (br-data OVS Port)',
-      network: 'Data Network (VLAN 200)',
-      mtu: 9000,
-      total_latency_us: 110.0,
-      lossless_qos: 'DiffServ Standard Fast-Forward',
+      selected_path: 'OVS-DPDK netdev L2 Bridge · net1 (VLAN 200)',
+      total_latency: '8.40µs',
+      throughput_wire: '100 Gbps OVS-DPDK',
+      jumbo_frames: true,
       hops: [
-        { hop: 1, layer: 'Pod veth pair (net1)', latency_us: 12.0, action: 'Kernel veth packet forward to host br-data Open vSwitch bridge' },
-        { hop: 2, layer: 'Open vSwitch DPDK Flow', latency_us: 25.0, action: 'Flow match: in_port=2,dl_vlan=200 -> actions=output:bond0.200' },
-        { hop: 3, layer: 'Physical Uplink (VLAN 200)', latency_us: 45.0, action: 'Jumbo frame 9000 bytes transmission across 100G Leaf-Spine' },
-        { hop: 4, layer: 'Target Host OVS Bridge', latency_us: 18.0, action: 'MAC learning table lookup and egress to target container namespace' },
-        { hop: 5, layer: 'Target Pod Ingress', latency_us: 10.0, action: 'TCP socket payload delivered with zero IP fragmentation' },
+        {
+          order: 1,
+          device: 'Pod vhost-user / veth (net1)',
+          layer: 'Multus net1',
+          latency: '1.90µs',
+          action: 'Packet queued to OVS-DPDK vhostuserclient socket',
+          action_zh: '容器或虚机数据包经 Multus net1 写入 OVS-DPDK vhostuserclient 队列',
+          headers: 'interface=net1 | MTU=9000 | vhost=dpdkvhostuserclient',
+        },
+        {
+          order: 2,
+          device: 'Open vSwitch br-data (netdev)',
+          layer: 'OVS EMC + Megaflow',
+          latency: '2.60µs',
+          action: 'Flow match: in_port=2,dl_vlan=200 -> actions=output:bond0.200',
+          action_zh: 'OVS-DPDK Exact Match Cache 命中流表并转发至 bond0.200',
+          headers: 'datapath=netdev | EMC_hit=true | dl_vlan=200',
+        },
+        {
+          order: 3,
+          device: 'Physical Uplink (100G Leaf-Spine)',
+          layer: 'VLAN 200 Trunk',
+          latency: '2.40µs',
+          action: 'Jumbo frame 9000 bytes forwarded without fragmentation',
+          action_zh: '9000 字节巨型帧经 100G 物理骨干无分片透传',
+          headers: 'MTU=9000 | DF=1 | QoS=DiffServ',
+        },
+        {
+          order: 4,
+          device: 'Target Host OVS Ingress',
+          layer: 'Target Pod net1',
+          latency: '1.50µs',
+          action: 'MAC learning table lookup and delivery to target namespace',
+          action_zh: '目标节点 OVS 桥接查表投递至对端工作负载',
+          headers: 'status=DELIVERED | drops=0',
+        },
       ],
     },
     APISERVER_MGMT: {
-      profile: 'Control Plane Apiserver & Etcd Raft Replication (Calico CNI)',
-      interface: 'eth0 (Management Interface)',
-      network: 'Control Network (VLAN 100)',
-      mtu: 1500,
-      total_latency_us: 280.0,
-      lossless_qos: 'Standard Best-Effort (DSCP CS6 for K8s Traffic)',
+      selected_path: 'Control Plane Calico BGP / eBPF · eth0 (VLAN 100)',
+      total_latency: '82.0µs',
+      throughput_wire: '10 Gbps Bonded Control Plane',
+      jumbo_frames: false,
       hops: [
-        { hop: 1, layer: 'Kubelet / Agent Pod', latency_us: 30.0, action: 'TLS 1.3 mutual handshake packet dispatched to Apiserver VIP' },
-        { hop: 2, layer: 'Calico eBPF Conntrack', latency_us: 40.0, action: 'eBPF sockops program routes directly to local/remote endpoint' },
-        { hop: 3, layer: 'Control Network Spine', latency_us: 120.0, action: 'L3 routed packet traversal through VLAN 100 gateway 10.244.100.1' },
-        { hop: 4, layer: 'HAProxy / Keepalived VIP', latency_us: 50.0, action: 'Load balancing to healthy Control Plane node bmh-master-k8s-01' },
-        { hop: 5, layer: 'Kube-Apiserver Ingress', latency_us: 40.0, action: 'Etcd Raft quorum write (1.3ms commit latency)' },
+        {
+          order: 1,
+          device: 'Kubelet / Target-Agent Pod',
+          layer: 'Calico eth0',
+          latency: '18.0µs',
+          action: 'TLS 1.3 mutual handshake dispatched toward Apiserver VIP',
+          action_zh: '控制面组件通过 Calico 主网卡 eth0 发起 mTLS 1.3 请求',
+          headers: 'iface=eth0 | MTU=1500 | DSCP=CS6',
+        },
+        {
+          order: 2,
+          device: 'Calico eBPF Dataplane',
+          layer: 'Linux eBPF sockops',
+          latency: '16.0µs',
+          action: 'eBPF conntrack bypasses iptables and enforces NetworkPolicy',
+          action_zh: 'Calico eBPF 数据面绕过 iptables 并执行零信任 NetworkPolicy 校验',
+          headers: 'mode=eBPF | NetworkPolicy=PASS',
+        },
+        {
+          order: 3,
+          device: 'Control Spine VLAN 100',
+          layer: 'BGP AS 64512',
+          latency: '28.0µs',
+          action: 'L3 routed traversal across management VLAN 100 gateway',
+          action_zh: '通过管理面 BGP 路由直达控制平面高可用 VIP',
+          headers: 'VLAN=100 | GW=10.244.100.1',
+        },
+        {
+          order: 4,
+          device: 'Kube-Apiserver & Etcd Quorum',
+          layer: 'Control Plane API',
+          latency: '20.0µs',
+          action: 'API request authenticated and committed by Raft quorum',
+          action_zh: 'Kube-Apiserver 完成鉴权并返回控制面状态',
+          headers: 'TLS=1.3 | Etcd_Quorum=3/3',
+        },
       ],
     },
   };
   res.json({
     success: true,
-    data: traces[flow_type] || traces.GPU_RDMA_ROCEV2,
+    simulation_baseline: true,
+    data: traces[trafficType] || traces.GPU_RDMA_ROCEV2,
   });
+});
+
+// CNI Fleet State Machine (Calico + Kube-OVN + Multus + OVS-DPDK + SR-IOV)
+apiRouter.get('/metal3/cni/fleet', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getCniFleetSnapshot(),
+  });
+});
+
+apiRouter.post('/metal3/cni/reconcile', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to reconcile fleet CNI state.' },
+    });
+  }
+  const convergeAll = req.body?.converge_all !== false;
+  const snapshot = globalMetal3Engine.reconcileCniFleet(convergeAll);
+  res.json({ success: true, simulation_baseline: true, data: snapshot });
+});
+
+apiRouter.post('/metal3/cni/drift', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to inject CNI drift.' },
+    });
+  }
+  const { host_name = 'bmh-worker-k8s-01', plugin = 'kube-ovn', degraded = false } = req.body || {};
+  const snapshot = globalMetal3Engine.injectCniDrift(String(host_name), String(plugin), Boolean(degraded));
+  res.json({ success: true, simulation_baseline: true, data: snapshot });
+});
+
+// Kube-OVN VPC, Underlay/Overlay Subnets & OVN-Central Control Plane
+apiRouter.get('/metal3/kube-ovn', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getKubeOvnOverview(),
+  });
+});
+
+apiRouter.post('/metal3/kube-ovn/subnets', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to create Kube-OVN Subnets.' },
+    });
+  }
+  try {
+    const subnet = globalMetal3Engine.createKubeOvnSubnet(req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_ovn_sub_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `KubeOVN/Subnet/${subnet.name}`,
+      summary: `Created Kube-OVN ${subnet.network_type} Subnet '${subnet.name}' (${subnet.cidr})`,
+      payload_redacted: { name: subnet.name, vpc: subnet.vpc, cidr: subnet.cidr, network_type: subnet.network_type },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data: subnet });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'KUBE_OVN_SUBNET_ERROR', message: err?.message || 'Invalid subnet specification.' } });
+  }
+});
+
+apiRouter.delete('/metal3/kube-ovn/subnets/:name', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to delete Kube-OVN Subnets.' },
+    });
+  }
+  try {
+    const deleted = globalMetal3Engine.deleteKubeOvnSubnet(req.params.name);
+    if (!deleted) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: `Kube-OVN Subnet '${req.params.name}' not found.` } });
+    }
+    res.json({ success: true, simulation_baseline: true, deleted_name: req.params.name });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'KUBE_OVN_DELETE_ERROR', message: err?.message || 'Cannot delete subnet.' } });
+  }
 });
 
 // Talos Omni Rapid Deployment Endpoints
@@ -3011,6 +4055,234 @@ apiRouter.get('/metal3/omni/manifests', (req: Request, res: Response) => {
       },
     ],
   });
+});
+
+// Metal3 Offline Repo-Vendored Deployment & EPH-Live OS In-Memory Pod Inspection
+apiRouter.get('/metal3/deploy/offline-repo', (_req: Request, res: Response) => {
+  const catalog = listVendoredOfflineArtifacts(process.cwd());
+  res.json({
+    success: true,
+    data: catalog,
+  });
+});
+
+apiRouter.get('/metal3/deploy/offline-repo/file', (req: Request, res: Response) => {
+  const fileId = String(req.query.id || '').trim();
+  if (!fileId) {
+    return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Missing artifact id.' } });
+  }
+  const artifact = getVendoredOfflineArtifactById(fileId, process.cwd());
+  if (!artifact) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: `Offline artifact '${fileId}' not found.` } });
+  }
+  res.json({ success: true, data: artifact });
+});
+
+apiRouter.post('/metal3/deploy/verify-offline', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const report = verifyOfflineDeploymentReadiness(process.cwd());
+  globalStore.recordAudit({
+    trace_id: `tr_m3_offline_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONFIG_UPDATED',
+    target_resource: 'Metal3/OfflineDeployBundle',
+    summary: `Verified Metal3 offline deploy bundle & EPH-Live OS (${report.total_files} files, git_clone=${report.git_clone_found})`,
+    payload_redacted: {
+      verified: report.verified,
+      total_files: report.total_files,
+      in_memory_pod_tmpfs_verified: report.in_memory_pod_tmpfs_verified,
+      eph_live_os_ready: report.eph_live_os_ready,
+    },
+    status: report.verified ? 'SUCCESS' : 'FAILURE',
+  });
+  res.json({ success: true, data: report });
+});
+
+apiRouter.post('/metal3/deploy/cloud-init/render', (req: Request, res: Response) => {
+  const { node_name = 'eph-bootstrap-node-01', role = 'eph-node', manifest_ids } = req.body || {};
+  try {
+    const bundle = renderCloudInitForNode(
+      {
+        node_name: String(node_name || 'eph-bootstrap-node-01'),
+        role: String(role || 'eph-node'),
+        manifest_ids: Array.isArray(manifest_ids) ? manifest_ids.map(String) : undefined,
+      },
+      process.cwd(),
+    );
+    res.json({ success: true, data: bundle });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'CLOUD_INIT_RENDER_ERROR', message: err?.message || 'Failed to render cloud-init user-data.' },
+    });
+  }
+});
+
+apiRouter.post('/metal3/deploy/cloud-init/push', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission.' } });
+  }
+
+  const { node_names, role = 'eph-node', manifest_ids } = req.body || {};
+  const targets: string[] =
+    Array.isArray(node_names) && node_names.length > 0
+      ? node_names.slice(0, 20).map((n: any) => String(n).trim()).filter(Boolean)
+      : [role === 'eph-node' ? 'eph-bootstrap-node-01' : 'bmh-worker-k8s-01'];
+
+  try {
+    const dispatched = targets.map((nodeName) => {
+      const rendered = renderCloudInitForNode(
+        {
+          node_name: nodeName,
+          role: String(role || 'eph-node'),
+          manifest_ids: Array.isArray(manifest_ids) ? manifest_ids.map(String) : undefined,
+        },
+        process.cwd(),
+      );
+      return {
+        node_name: rendered.node_name,
+        role: rendered.role,
+        delivery_channel: rendered.delivery_channel,
+        configdrive_sha256: rendered.sha256,
+        pushed_paths: rendered.pushed_paths,
+        size_bytes: rendered.size_bytes,
+        status: 'STAGED_ON_CONFIGDRIVE',
+      };
+    });
+
+    globalStore.recordAudit({
+      trace_id: `tr_m3_cloudinit_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `Metal3/CloudInit/${targets.join(',')}`,
+      summary: `Pushed cloud-init YAML (${dispatched[0]?.pushed_paths.length || 0} files) via ${dispatched[0]?.delivery_channel} to ${targets.length} node(s)`,
+      payload_redacted: { targets, role, count: dispatched.length },
+      status: 'SUCCESS',
+    });
+
+    res.json({
+      success: true,
+      data: {
+        dispatched_at: new Date().toISOString(),
+        targets: dispatched,
+      },
+    });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'CLOUD_INIT_PUSH_ERROR', message: err?.message || 'Failed to push cloud-init configdrive.' },
+    });
+  }
+});
+
+// KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20 Simulation Baseline)
+apiRouter.get('/metal3/kubevirt', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getKubeVirtOverview(),
+  });
+});
+
+apiRouter.post('/metal3/kubevirt/vms', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission for KubeVirt VM provisioning.' },
+    });
+  }
+  try {
+    const vm = globalMetal3Engine.createKubeVirtVm(req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_kv_create_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `KubeVirt/VirtualMachine/${vm.name}`,
+      summary: `Provisioned KubeVirt 3PP VNF '${vm.name}' (${vm.cpu_cores} vCPU, ${vm.memory_gi}Gi) on ${vm.node_name}`,
+      payload_redacted: { name: vm.name, namespace: vm.namespace, node_name: vm.node_name, vnf_role: vm.vnf_role },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data: vm });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'KUBEVIRT_PROVISION_ERROR', message: err?.message || 'Invalid VM specification.' } });
+  }
+});
+
+apiRouter.post('/metal3/kubevirt/vms/:name/action', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission for KubeVirt lifecycle operations.' },
+    });
+  }
+  const { action, target_node } = req.body || {};
+  try {
+    const vm = globalMetal3Engine.performKubeVirtVmAction(req.params.name, action, target_node);
+    globalStore.recordAudit({
+      trace_id: `tr_kv_act_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `KubeVirt/VirtualMachine/${vm.name}`,
+      summary: `Executed KubeVirt action '${action}' on '${vm.name}' -> status=${vm.status} (node=${vm.node_name})`,
+      payload_redacted: { name: vm.name, action, node_name: vm.node_name, status: vm.status },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data: vm });
+  } catch (err: any) {
+    const notFound = String(err?.message || '').includes('not found');
+    res.status(notFound ? 404 : 400).json({ error: { code: notFound ? 'NOT_FOUND' : 'KUBEVIRT_ACTION_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.get('/metal3/kubevirt/vms/:name/manifest', (req: Request, res: Response) => {
+  try {
+    const yaml = globalMetal3Engine.getKubeVirtYamlManifest(req.params.name);
+    res.json({ success: true, simulation_baseline: true, data: { name: req.params.name, yaml } });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err?.message || 'VM not found' } });
+  }
+});
+
+apiRouter.delete('/metal3/kubevirt/vms/:name', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to delete KubeVirt VirtualMachines.' },
+    });
+  }
+  const deleted = globalMetal3Engine.deleteKubeVirtVm(req.params.name);
+  if (!deleted) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: `VirtualMachine '${req.params.name}' not found.` } });
+  }
+  globalStore.recordAudit({
+    trace_id: `tr_kv_del_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONFIG_UPDATED',
+    target_resource: `KubeVirt/VirtualMachine/${req.params.name}`,
+    summary: `Deleted KubeVirt 3PP VNF '${req.params.name}'`,
+    payload_redacted: { name: req.params.name },
+    status: 'SUCCESS',
+  });
+  res.json({ success: true, simulation_baseline: true, deleted_name: req.params.name });
 });
 
 

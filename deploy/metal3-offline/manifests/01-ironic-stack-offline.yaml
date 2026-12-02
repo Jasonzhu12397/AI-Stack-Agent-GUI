@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ironic-offline-config
+  namespace: metal3-system
+data:
+  PROVISIONING_INTERFACE: "eth1"
+  DHCP_RANGE: "172.22.0.100,172.22.0.250"
+  HTTP_PORT: "6180"
+  IRONIC_HTTP_URL: "http://172.22.0.10:6180"
+  OFFLINE_AIRGAP: "true"
+  DEPLOY_KERNEL_URL: "http://172.22.0.10:6180/images/ironic-python-agent.kernel"
+  DEPLOY_RAMDISK_URL: "http://172.22.0.10:6180/images/ironic-python-agent.initramfs"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metal3-ironic-offline
+  namespace: metal3-system
+  labels:
+    app.kubernetes.io/name: metal3-ironic
+    metal3.io/offline: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: metal3-ironic
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: metal3-ironic
+        eph-live-os/runtime: ram-tmpfs
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        node-role.kubernetes.io/bootstrap: "true"
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: ironic
+          image: registry.enterprise.internal/metal3/ironic:26.1.0-offline
+          imagePullPolicy: Never
+          envFrom:
+            - configMapRef:
+                name: ironic-offline-config
+          ports:
+            - name: ironic-api
+              containerPort: 6385
+            - name: ironic-ins
+              containerPort: 5050
+            - name: ironic-http
+              containerPort: 6180
+          volumeMounts:
+            - name: ironic-ram-state
+              mountPath: /shared
+            - name: offline-boot-images
+              mountPath: /shared/html/images
+              readOnly: true
+            - name: tftp-ram
+              mountPath: /tftpboot
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW"]
+      volumes:
+        - name: ironic-ram-state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+        - name: tftp-ram
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: offline-boot-images
+          hostPath:
+            path: /opt/metal3-offline/artifacts
+            type: DirectoryOrCreate

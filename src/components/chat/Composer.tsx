@@ -324,7 +324,11 @@ export const Composer: React.FC<ComposerProps> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             rows={2}
-            placeholder="输入问答内容、资料分析请求，或下发 EPH / Target-Agent 集群与工作流任务… (Enter 发送，Shift+Enter 换行)"
+            placeholder={
+              activeTargetId === 'external-ai'
+                ? '向外部 AI 发送任何问题、编程与修 Bug 请求或文档分析… (Enter 发送，Shift+Enter 换行)'
+                : '输入问答内容、资料分析请求，或下发 EPH / Target-Agent 集群与工作流任务… (Enter 发送，Shift+Enter 换行)'
+            }
             className="w-full resize-none bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none leading-relaxed max-h-40"
           />
 
@@ -429,7 +433,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     <optgroup key={group.key} label={group.label}>
                       {items.map((m) => (
                         <option key={m.id} value={`balanced::${m.id}`} disabled={!m.is_active}>
-                          {m.name} {m.is_fake ? '' : m.configured ? '(直连已配)' : '(沙箱回退)'}
+                          {m.name} {m.is_fake ? '' : m.configured ? '(直连已配)' : '(需配置Key)'}
                         </option>
                       ))}
                     </optgroup>

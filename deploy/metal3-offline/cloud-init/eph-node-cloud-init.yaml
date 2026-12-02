@@ -1,0 +1,86 @@
+#cloud-config
+# EPH-Live OS 引导节点全离线 cloud-init 配置
+# 直接通过 Ironic ConfigDrive / NoCloud 推送到 eph-node，将内存态 AI Agent Pod YAML 写入 tmpfs 并启动
+
+hostname: eph-bootstrap-node-01
+manage_etc_hosts: true
+
+write_files:
+  - path: /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: metal3-eph-agent-inmem
+        namespace: metal3-system
+        labels:
+          app.kubernetes.io/name: metal3-eph-agent
+          eph-live-os/runtime: ram-tmpfs
+          eph-live-os/pod-mode: in-memory-static-pod
+          metal3.io/offline: "true"
+      spec:
+        hostNetwork: true
+        dnsPolicy: ClusterFirstWithHostNet
+        restartPolicy: Always
+        nodeSelector:
+          node-role.kubernetes.io/bootstrap: "true"
+        tolerations:
+          - operator: Exists
+            effect: NoSchedule
+        containers:
+          - name: eph-agent
+            image: registry.enterprise.internal/metal3/eph-agent:v2.4.0-go
+            imagePullPolicy: Never
+            command: ["/bin/eph-agent"]
+            env:
+              - name: EPH_LIVE_OS
+                value: "true"
+              - name: EPH_RUNTIME_MODE
+                value: "RAM_TMPFS"
+              - name: OFFLINE_AIRGAP
+                value: "true"
+            securityContext:
+              privileged: true
+              readOnlyRootFilesystem: true
+            volumeMounts:
+              - name: ram-eph-state
+                mountPath: /run/eph-agent
+              - name: ram-dnsmasq-leases
+                mountPath: /var/lib/dnsmasq
+              - name: ram-tftp-boot
+                mountPath: /tftpboot
+              - name: ram-tmp
+                mountPath: /tmp
+        volumes:
+          - name: ram-eph-state
+            emptyDir:
+              medium: Memory
+              sizeLimit: 128Mi
+          - name: ram-dnsmasq-leases
+            emptyDir:
+              medium: Memory
+              sizeLimit: 64Mi
+          - name: ram-tftp-boot
+            emptyDir:
+              medium: Memory
+              sizeLimit: 256Mi
+          - name: ram-tmp
+            emptyDir:
+              medium: Memory
+              sizeLimit: 64Mi
+
+  - path: /etc/metal3-offline/runtime.env
+    owner: root:root
+    permissions: "0644"
+    content: |
+      EPH_LIVE_OS=true
+      EPH_RUNTIME_MODE=RAM_TMPFS
+      OFFLINE_AIRGAP=true
+      GIT_CLONE_REQUIRED=false
+
+runcmd:
+  - [ bash, -c, "mkdir -p /run/eph-agent /var/lib/dnsmasq /tftpboot && mountpoint -q /run/eph-agent || mount -t tmpfs -o size=128M tmpfs /run/eph-agent" ]
+  - [ bash, -c, "if [ -d /opt/metal3-offline/images ]; then for t in /opt/metal3-offline/images/*.tar; do [ -e \"$t\" ] && ctr -n k8s.io images import \"$t\"; done; fi" ]
+  - [ bash, -c, "systemctl daemon-reload && systemctl restart kubelet || true" ]

@@ -11,10 +11,11 @@ import {
   AlertCircle,
   Edit3,
   RefreshCw,
+  Square,
 } from 'lucide-react';
 import { ChatMessage, ChatRunDetails } from '../../contracts/chat';
 import { MarkdownRenderer } from './MarkdownRenderer';
-import { ExecutionCard } from './ExecutionCard';
+import { ExecutionCard, shouldShowExecutionCard } from './ExecutionCard';
 import { getActiveActorHeader } from '../../utils/apiClient';
 
 interface MessageItemProps {
@@ -144,6 +145,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
   }
 
+  const showExecutionCard = shouldShowExecutionCard(message.run_details);
+
   return (
     <div className="flex justify-start group">
       <div className="max-w-4xl w-full space-y-2">
@@ -162,6 +165,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             <>
               <span aria-hidden="true">·</span>
               <span className="text-cyan-400 font-medium">正在流式生成</span>
+              {!showExecutionCard && message.run_id && onCancelRun && (
+                <button
+                  type="button"
+                  onClick={() => onCancelRun(message.run_id!)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-800/70 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 text-[11px] font-medium transition-colors"
+                >
+                  <Square className="w-2.5 h-2.5" />
+                  <span>停止</span>
+                </button>
+              )}
             </>
           )}
           {message.status === 'cancelled' && (
@@ -216,12 +229,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         ) : message.status === 'streaming' ? (
           <div className="rounded-2xl border border-slate-800/90 bg-slate-900/40 px-4 py-3 text-xs text-slate-400">
-            正在调用后端编排引擎并建立增量事件流…
+            正在思考并生成回复…
           </div>
         ) : null}
 
-        {/* Inline Execution Card */}
-        {message.run_details && (
+        {/* Inline Execution Card (only shown for EPH/Target-Agent infra runs, tool invocations, or plan_hash confirmations) */}
+        {showExecutionCard && message.run_details && (
           <ExecutionCard
             run={message.run_details}
             onOpenDetails={onOpenTaskDetails}

@@ -19,7 +19,14 @@ import { DataSanitizer } from './sanitizer';
 import { globalMCPRegistry } from './telemetryAndMcp';
 import { globalMetal3Engine } from './metal3';
 import { PluginRegistry } from './plugins';
-import { ModelRouteDecision, resolveModelRoute, SEEDED_MODELS } from './modelRouter';
+import {
+  getFallbackCandidateDecisions,
+  ModelRouteDecision,
+  resolveModelRoute,
+  SEEDED_MODELS,
+  streamUnifiedModelCompletion,
+  UnifiedChatMessage,
+} from './modelRouter';
 
 export const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   'text/plain',
@@ -95,7 +102,95 @@ interface RunStreamState {
   cancelled: boolean;
   completed: boolean;
   timers: ReturnType<typeof setTimeout>[];
+  abortController?: AbortController;
   listeners: Set<(evt: SSEEventEnvelope) => void>;
+}
+
+export function classifyExecutionIntent(
+  targetId: string,
+  content: string,
+  tools: string[] = [],
+): {
+  isInfraEnvMode: boolean;
+  isExplicitEnvCommand: boolean;
+  isDestructive: boolean;
+} {
+  const isDestructive =
+    /(delete cluster|destroy|wipe|reinstall|重装|删除集群|清理\s*bmh|reset bmc|power off|force restart|断电)/i.test(content) ||
+    tools.includes('redfish_bmc_power_reset');
+
+  if (targetId === 'external-ai') {
+    return {
+      isInfraEnvMode: false,
+      isExplicitEnvCommand: false,
+      isDestructive: tools.includes('redfish_bmc_power_reset'),
+    };
+  }
+
+  const isExplicitEnvCommand =
+    /(eph[- ]?agent|target[- ]?agent|eph[- ]?node|eph[- ]?live|metal3|baremetalhost|\bbmh\b|capm3|ironic|chronyd|sriov|sr-iov|multus|redfish|kubevirt|virt-handler|cdi-operator|virtualmachine|\bvmi\b|3pp\s*vnf|live\s*migrate|kube-?ovn|ovn-central|logical_switch|underlay\s*vlan|清理\s*bmh|重装节点)/i.test(
+      content,
+    ) ||
+    tools.some((t) =>
+      ['cni_verify_sriov_vfs', 'redfish_bmc_power_reset', 'kubevirt_list_vmis', 'kube_ovn_list_subnets'].includes(t),
+    );
+
+  const isInfraEnvMode =
+    targetId === 'eph-bootstrap' ||
+    targetId === 'target-control-plane' ||
+    isExplicitEnvCommand;
+
+  return { isInfraEnvMode, isExplicitEnvCommand, isDestructive };
+}
+
+export function isStandaloneGreeting(text: string): boolean {
+  const normalized = (text || '').trim();
+  if (!normalized || normalized.length > 40) return false;
+  return /^(你好|你好啊|您好|哈喽|嗨|在吗|有人吗|hi|hello|hey|yo|good\s*(morning|afternoon|evening)|早上好|上午好|中午好|下午好|晚上好)[!！。.~～?？,\s]*$/i.test(
+    normalized,
+  );
+}
+
+export function filterHistoryForExecutionContext(
+  includedMessages: ChatMessage[],
+  targetId: string,
+  isInfraDeploy: boolean,
+  currentPrompt: string,
+): ChatMessage[] {
+  if (includedMessages.length === 0) return [];
+  const lastMsg = includedMessages[includedMessages.length - 1];
+
+  // For general External AI / Cloud Sandbox greetings, never drag unrelated prior turns into LLM context
+  if ((targetId === 'external-ai' || !isInfraDeploy) && isStandaloneGreeting(currentPrompt)) {
+    return [lastMsg];
+  }
+
+  let filtered: ChatMessage[];
+  if (targetId === 'external-ai') {
+    // Isolate External AI turns from internal EPH-Agent / Target-Agent / Cloud Sandbox infra turns
+    filtered = includedMessages.filter((msg, idx) => {
+      if (idx === includedMessages.length - 1) return true;
+      return msg.execution_target === 'external-ai';
+    });
+  } else if (!isInfraDeploy) {
+    // General Cloud Sandbox turns must not inherit Target-Agent / EPH-Agent infra turns
+    filtered = includedMessages.filter((msg, idx) => {
+      if (idx === includedMessages.length - 1) return true;
+      const target = msg.execution_target;
+      const role = msg.run_details?.agent_role;
+      if (target === 'target-control-plane' || target === 'eph-bootstrap') return false;
+      if (role === 'Target-Agent' || role === 'EPH-Agent' || role === 'Cloud Agent -> EPH/Target-Agent') return false;
+      return true;
+    });
+  } else {
+    filtered = [...includedMessages];
+  }
+
+  // Ensure valid alternating role structure (never start history with an orphaned assistant turn)
+  while (filtered.length > 1 && filtered[0].role === 'assistant') {
+    filtered.shift();
+  }
+  return filtered;
 }
 
 export class ChatWorkspaceEngine {
@@ -119,10 +214,11 @@ export class ChatWorkspaceEngine {
       id: 'kb_metal3_runbooks',
       tenant_id: 'tenant_acme_corp',
       project_id: 'proj_infra_ops',
-      name: 'Metal3 & Multi-CNI 运维知识库',
-      description: '单节点 eph-node 引导、Target-Agent 接管迁移、chronyd 时钟同步及 Multus/OVS/Calico/SR-IOV 架构基线。',
+      name: 'Metal3, KubeVirt, Kube-OVN & Multi-CNI 运维知识库',
+      description:
+        '单节点 eph-node 引导、Target-Agent 接管迁移、chronyd 时钟同步、Multus/Calico/Kube-OVN/OVS/SR-IOV 及 KubeVirt 3PP VNF 基线。',
       index_status: 'INDEXED',
-      document_count: 3,
+      document_count: 5,
       last_synced_at: tMinus(18),
       acl_roles: ['PLATFORM_ADMIN', 'ORG_ADMIN', 'APP_DEVELOPER', 'OPERATOR', 'APPROVER'],
       documents: [
@@ -137,12 +233,12 @@ export class ChatWorkspaceEngine {
         },
         {
           id: 'doc_acme_cni_01',
-          title: 'Metal3 Dual-Network Multus + Calico + OVS + SR-IOV Architecture',
+          title: 'Metal3 Dual-Network Multus + Calico + Kube-OVN + OVS + SR-IOV Architecture',
           source_uri: 'docs/metal3-cni-runbook.md#L12',
-          tags: ['cni', 'calico', 'multus', 'sriov', 'dpdk'],
+          tags: ['cni', 'calico', 'kube-ovn', 'multus', 'sriov', 'dpdk'],
           updated_at: tMinus(90),
           excerpt:
-            'Control plane uses eth0 via Calico BGP AS 65001 (MTU 1500). High-speed data plane binds OVS br-data on net1 (MTU 9000) and SR-IOV vfio-pci/mlx5_core on net2/net3.',
+            'Control plane uses eth0 via Calico BGP AS 65001 (MTU 1500). High-speed data plane combines Kube-OVN Underlay VLAN/VPC logical switches, OVS br-data on net1 (MTU 9000), and SR-IOV vfio-pci/mlx5_core on net2/net3.',
         },
         {
           id: 'doc_acme_upgrade_02',
@@ -152,6 +248,24 @@ export class ChatWorkspaceEngine {
           updated_at: tMinus(120),
           excerpt:
             'Control-plane nodes upgrade before GPU/compute workers via cordon, drain, and RoCEv2 verification. Downgrades and unsupported targets are blocked.',
+        },
+        {
+          id: 'doc_kubevirt_3pp_vnf',
+          title: 'KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20) & CDI/SR-IOV 编排规范',
+          source_uri: 'docs/architecture-v2.md#L270',
+          tags: ['kubevirt', 'cdi', '3pp-vnf', 'multus', 'sriov', 'ovs-dpdk', 'kube-ovn'],
+          updated_at: tMinus(15),
+          excerpt:
+            'CNIS 26 Oct (1.20) Platform Evolution 引入 KubeVirt v1.4.0 与 CDI v1.60.3 承载 3PP 电信 VNF（UPF/SBC/NGFW）虚机；控制面经 eth0 Calico 管理，数据面通过 Multus NAD 挂载 Kube-OVN Underlay/VPC LogicalSwitch、OVS-DPDK 与 SR-IOV VF，支持 Dedicated CPU Pinning、1Gi HugePages 与固定 IP 实时热迁移（当前控制面运行于模拟基线）。',
+        },
+        {
+          id: 'doc_kube_ovn_sdn',
+          title: 'Kube-OVN v1.13.4 Underlay VLAN / VPC & LogicalSwitch 编排规范',
+          source_uri: 'docs/architecture-v2.md#L285',
+          tags: ['kube-ovn', 'ovn', 'vpc', 'underlay', 'vlan', 'logical-switch'],
+          updated_at: tMinus(10),
+          excerpt:
+            'Metal3 Multi-CNI 协同层内置 Kube-OVN v1.13.4 (OVN 24.09)，提供多租户 VPC 隔离（ovn-default 与 vpc-vnf-3pp-core）、Underlay VLAN 200 子网（vnf-underlay-vlan200, U2O 互通）及 ovn.kubernetes.io/logical_switch 注解驱动的 KubeVirt 虚机跨宿主机固定 IP 热迁移（当前运行于模拟基线）。',
         },
       ],
     });
@@ -253,14 +367,14 @@ export class ChatWorkspaceEngine {
         request_id: 'req_seed_001',
         run_id: 'run_seed_chat_01',
         execution_target: 'target-control-plane',
-        model_id: 'fake_gpt4o_mini',
+        model_id: 'auto',
         status: 'completed',
         run_details: {
           run_id: 'run_seed_chat_01',
           request_id: 'req_seed_001',
           status: 'SUCCEEDED',
           agent_role: 'Target-Agent',
-          model_id: 'fake_gpt4o_mini',
+          model_id: 'auto',
           execution_target: 'target-control-plane',
           started_at: tMinus(22),
           completed_at: tMinus(21),
@@ -320,7 +434,7 @@ export class ChatWorkspaceEngine {
         created_at: tMinus(119),
         request_id: 'req_seed_002',
         execution_target: 'cloud-sandbox',
-        model_id: 'fake_gpt4o_mini',
+        model_id: 'auto',
         status: 'completed',
       },
     ];
@@ -332,7 +446,7 @@ export class ChatWorkspaceEngine {
       tenant_id: 'tenant_acme_corp',
       project_id: 'proj_infra_ops',
       execution_target: 'target-control-plane',
-      model_id: 'fake_gpt4o_mini',
+      model_id: 'auto',
       execution_mode: 'auto',
       archived: false,
       created_by: 'usr_platform_admin',
@@ -355,7 +469,7 @@ export class ChatWorkspaceEngine {
       tenant_id: 'tenant_acme_corp',
       project_id: 'proj_sec_compliance',
       execution_target: 'cloud-sandbox',
-      model_id: 'fake_gpt4o_mini',
+      model_id: 'auto',
       execution_mode: 'auto',
       archived: false,
       created_by: 'usr_app_dev',
@@ -391,47 +505,61 @@ export class ChatWorkspaceEngine {
     const canManageCluster = principal.grants.includes('*') || principal.grants.includes('CLUSTER_MANAGE') || principal.role === 'OPERATOR' || principal.role === 'APP_DEVELOPER';
     return [
       {
+        id: 'external-ai',
+        name: 'External AI',
+        name_zh: 'External AI (外部 AI Agent)',
+        kind: 'EXTERNAL_AI',
+        available: true,
+        status: 'CONNECTED',
+        endpoint: 'external-gateway://v2/agents',
+        description: 'Connect third-party AI Agents, A2A/MCP/OpenAPI platforms & remote AI services (independent from Model Providers).',
+        description_zh: '独立执行环境：连接第三方 AI Agent、A2A/MCP/OpenAPI 平台与远程 AI 服务（与模型供应商独立管理）。',
+      },
+      {
         id: 'cloud-sandbox',
-        name: 'Cloud Control Sandbox',
-        name_zh: '云电脑 · 控制面沙箱',
+        name: 'Cloud Sandbox',
+        name_zh: 'Cloud Sandbox (云端隔离执行)',
         kind: 'CLOUD',
         available: true,
         status: 'CONNECTED',
         endpoint: 'control-plane://cloud-sandbox-01',
+        description_zh: '云端隔离执行环境：通用 AI 对话与编程，或显式下发 EPH / Target-Agent 协同任务。',
       },
       {
         id: 'eph-bootstrap',
-        name: 'EPH Bootstrap Node (eph-node)',
-        name_zh: 'EPH-Agent 单节点引导环境',
+        name: 'EPH-Agent',
+        name_zh: 'EPH-Agent (Bootstrap 集群执行)',
         kind: 'INFRA_BOOTSTRAP',
         available: canManageCluster,
         status: canManageCluster ? 'CONNECTED' : 'PERMISSION_DENIED',
         unavailable_reason: canManageCluster ? undefined : 'Requires CLUSTER_MANAGE or OPERATOR role to target eph-node.',
         unavailable_reason_zh: canManageCluster ? undefined : '当前角色缺少 CLUSTER_MANAGE 权限，无法调度 eph-node。',
         endpoint: 'https://10.240.10.1:6443 (chronyd -> External NTP)',
+        description_zh: '单节点 eph-live OS Bootstrap 集群引导环境（Redfish / Ironic / BMH 首次引导）。',
         required_permission: 'CLUSTER_MANAGE',
       },
       {
         id: 'target-control-plane',
-        name: 'Target K8s Control-Plane (Target-Agent)',
-        name_zh: '目标集群控制面 (Target-Agent)',
+        name: 'Target-Agent',
+        name_zh: 'Target-Agent (目标 Kubernetes 集群)',
         kind: 'INFRA_TARGET',
         available: canManageCluster,
         status: canManageCluster ? 'CONNECTED' : 'PERMISSION_DENIED',
         unavailable_reason: canManageCluster ? undefined : 'Requires CLUSTER_MANAGE or OPERATOR role to invoke Target-Agent.',
         unavailable_reason_zh: canManageCluster ? undefined : '当前角色缺少 CLUSTER_MANAGE 权限，无法操作 Target-Agent。',
         endpoint: 'https://10.240.10.10:6443 (chronyd + BMH Master Custodian)',
+        description_zh: '目标 Kubernetes 集群控制面、BMH 清单接管、Multi-CNI 与故障自愈执行环境。',
         required_permission: 'CLUSTER_MANAGE',
       },
       {
         id: 'local-desktop',
-        name: 'Local Computer (Workstation Agent)',
-        name_zh: '本地电脑 · 本地代理',
+        name: 'Local Runner',
+        name_zh: 'Local Runner (本地执行环境)',
         kind: 'LOCAL',
         available: false,
         status: 'UNPAIRED',
         unavailable_reason: 'Local workstation daemon is not paired with this browser session. Install & pair local runner CLI first.',
-        unavailable_reason_zh: '当前浏览器沙箱未配对本地电脑执行代理（Local Runner 未在线），请先在本地终端完成配对或切换至云电脑/集群环境。',
+        unavailable_reason_zh: '当前浏览器会话未配对本地执行代理（Local Runner 离线），请先完成本地配对或切换至其他在线执行环境。',
       },
     ];
   }
@@ -473,7 +601,7 @@ export class ChatWorkspaceEngine {
       mode,
       tenant_id: principal.tenant_id,
       project_id: projectId,
-      execution_target: params.execution_target || (mode === 'task' ? 'target-control-plane' : 'cloud-sandbox'),
+      execution_target: params.execution_target || (mode === 'task' ? 'target-control-plane' : 'external-ai'),
       model_id: 'auto',
       execution_mode: 'auto',
       archived: false,
@@ -797,15 +925,11 @@ export class ChatWorkspaceEngine {
       summary_version: contextTrim.summaryVersion,
     };
 
-    // Determine risk & plan hash for destructive/infra mutation intents
-    const lower = cleanContent.toLowerCase();
-    const isDestructive =
-      /(delete cluster|destroy|wipe|reinstall|重装|删除集群|清理\s*bmh|reset bmc|power off|force restart|断电)/i.test(cleanContent) ||
-      requestedTools.includes('redfish_bmc_power_reset');
-    const isInfraDeploy =
-      targetId === 'eph-bootstrap' ||
-      targetId === 'target-control-plane' ||
-      /(eph|target-agent|metal3|worker|bmh|chronyd|cni|multus|sriov|ov[s]?|deploy|扩容|部署)/i.test(lower);
+    // Classify whether this turn should enter Infrastructure/Environment mode (EPH/Target-Agent)
+    // vs general-purpose Cloud AI Assistant & Coding mode
+    const intent = classifyExecutionIntent(targetId, cleanContent, requestedTools);
+    const isInfraDeploy = intent.isInfraEnvMode;
+    const isDestructive = intent.isDestructive;
 
     const planPayload = {
       conversation_id: conversationId,
@@ -820,18 +944,28 @@ export class ChatWorkspaceEngine {
     const runId = `run_chat_${crypto.randomBytes(5).toString('hex')}`;
     const assistantMsgId = `msg_a_${crypto.randomBytes(5).toString('hex')}`;
 
-    const steps = buildPlanSteps(cleanContent, targetId, isInfraDeploy, isDestructive, confirmationMissing);
+    const steps = buildPlanSteps(cleanContent, targetId, isInfraDeploy, isDestructive, confirmationMissing, routeDecision);
     if (steps[0]) {
       steps[0].output_summary = routeDecision.routingReason;
     }
     const toolCards = buildToolCards(cleanContent, requestedTools, skillsUsed, isDestructive, confirmationMissing, planHash);
+
+    const agentRole = isInfraDeploy
+      ? targetId === 'eph-bootstrap'
+        ? 'EPH-Agent'
+        : targetId === 'target-control-plane'
+          ? 'Target-Agent'
+          : 'Cloud Agent -> EPH/Target-Agent'
+      : targetId === 'external-ai'
+        ? 'External AI'
+        : 'Cloud Control Agent';
 
     const promptTokens = contextTrim.usedTokens + estimateTokenCount(cleanContent);
     const runDetails: ChatRunDetails = {
       run_id: runId,
       request_id: requestId,
       status: confirmationMissing ? 'WAITING_CONFIRMATION' : 'RUNNING',
-      agent_role: isInfraDeploy ? (targetId === 'eph-bootstrap' ? 'EPH-Agent' : 'Target-Agent') : 'Cloud Control Agent',
+      agent_role: agentRole,
       model_id: modelId,
       execution_target: targetId,
       started_at: now,
@@ -846,7 +980,7 @@ export class ChatWorkspaceEngine {
       tool_calls: toolCards,
       logs: [
         `[${now}] [Model Router] ${routeDecision.routingReason}`,
-        `[${now}] [Model Router] request_id=${requestId} requested=${requestedModelId} routed=${routeDecision.selectedModelString} provider=${routeDecision.selectedProvider} mode=${conv.execution_mode} context_tokens=${contextTrim.usedTokens}/${contextTrim.maxTokens}`,
+        `[${now}] [Model Router] request_id=${requestId} requested=${requestedModelId} routed=${routeDecision.selectedModelString} provider=${routeDecision.selectedProvider} mode=${conv.execution_mode} env_mode=${isInfraDeploy}`,
         `[${now}] [Target] execution_target=${targetId} project=${projectId}`,
       ],
       artifacts: [],
@@ -865,30 +999,20 @@ export class ChatWorkspaceEngine {
         : undefined,
     };
 
-    const finalResponseMarkdown = buildAssistantMarkdown({
-      content: cleanContent,
-      principal,
-      projectId,
-      targetInfo,
-      attachments,
-      knowledgeRefs,
-      skillsUsed,
-      toolsUsed: requestedTools,
-      isInfraDeploy,
-      isDestructive,
-      confirmationMissing,
-      planHash,
-      contextTrim,
-      routeDecision,
-      runId,
-      requestId,
-    });
+    const confirmationText = confirmationMissing
+      ? buildConfirmationPromptMarkdown({
+          content: cleanContent,
+          projectId,
+          targetInfo,
+          planHash,
+        })
+      : '';
 
     const assistantMsg: ChatMessage = {
       id: assistantMsgId,
       conversation_id: conversationId,
       role: 'assistant',
-      content: confirmationMissing ? finalResponseMarkdown : '',
+      content: confirmationText,
       created_at: now,
       request_id: requestId,
       run_id: runId,
@@ -905,6 +1029,7 @@ export class ChatWorkspaceEngine {
     conv.updated_at = now;
     conv.last_message_preview = cleanContent.slice(0, 60);
 
+    const abortController = new AbortController();
     const streamState: RunStreamState = {
       run: runDetails,
       conversationId,
@@ -914,6 +1039,7 @@ export class ChatWorkspaceEngine {
       cancelled: false,
       completed: confirmationMissing,
       timers: [],
+      abortController,
       listeners: new Set(),
     };
     this.runs.set(runId, streamState);
@@ -921,13 +1047,43 @@ export class ChatWorkspaceEngine {
     if (confirmationMissing) {
       this.emitEvent(streamState, 'message.started', { message_id: assistantMsgId, run_id: runId, model: modelId });
       this.emitEvent(streamState, 'agent.plan', { steps: runDetails.steps, confirmation: runDetails.confirmation });
-      this.emitEvent(streamState, 'message.delta', { delta: finalResponseMarkdown });
+      this.emitEvent(streamState, 'message.delta', { delta: confirmationText });
       this.emitEvent(streamState, 'message.completed', {
         finish_reason: 'waiting_confirmation',
         usage: runDetails.token_usage,
       });
     } else {
-      this.scheduleStreamingProgression(streamState, assistantMsg, conv, finalResponseMarkdown);
+      const scopedMessages = filterHistoryForExecutionContext(
+        contextTrim.includedMessages,
+        targetId,
+        isInfraDeploy,
+        cleanContent,
+      );
+      const historyMessages = this.buildUnifiedHistory(principal, scopedMessages);
+      const systemPrompt = this.buildSystemPrompt({
+        principal,
+        projectId,
+        targetInfo,
+        isInfraDeploy,
+        knowledgeRefs,
+        skillsUsed,
+        toolsUsed: requestedTools,
+      });
+      void this.executeRealLLMRun({
+        state: streamState,
+        assistantMsg,
+        conv,
+        prompt: cleanContent,
+        systemPrompt,
+        history: historyMessages,
+        routeDecision,
+        isInfraDeploy,
+        targetInfo,
+        attachments,
+        knowledgeRefs,
+        skillsUsed,
+        toolsUsed: requestedTools,
+      });
     }
 
     return {
@@ -956,12 +1112,159 @@ export class ChatWorkspaceEngine {
     }
   }
 
-  private scheduleStreamingProgression(
-    state: RunStreamState,
-    assistantMsg: ChatMessage,
-    conv: ConversationRecord,
-    fullText: string,
-  ) {
+  private buildUnifiedHistory(principal: Principal, included: ChatMessage[]): UnifiedChatMessage[] {
+    const out: UnifiedChatMessage[] = [];
+    for (const msg of included) {
+      if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+      if (msg.status === 'failed' || !msg.content.trim()) continue;
+      const inlineAttachments: UnifiedChatMessage['inlineAttachments'] = [];
+      if (msg.role === 'user' && msg.attachments && msg.attachments.length > 0) {
+        for (const att of msg.attachments) {
+          const rec = this.getAuthorizedFile(principal, att.file_id);
+          if (rec) {
+            inlineAttachments.push({
+              name: rec.name,
+              mimeType: rec.mime_type,
+              dataBase64: rec.content_base64,
+            });
+          }
+        }
+      }
+      out.push({
+        role: msg.role,
+        text: msg.content,
+        inlineAttachments: inlineAttachments.length > 0 ? inlineAttachments : undefined,
+      });
+    }
+    return out;
+  }
+
+  private buildSystemPrompt(ctx: {
+    principal: Principal;
+    projectId: string;
+    targetInfo: ExecutionTargetInfo;
+    isInfraDeploy: boolean;
+    knowledgeRefs: KnowledgeReference[];
+    skillsUsed: string[];
+    toolsUsed: string[];
+  }): string {
+    const kbContextParts: string[] = [];
+    if (ctx.knowledgeRefs.length > 0) {
+      for (const ref of ctx.knowledgeRefs) {
+        const col = this.knowledgeCollections.get(ref.collection_id);
+        const doc = col?.documents.find((d) => d.id === ref.document_id);
+        kbContextParts.push(
+          `- [${ref.title}](${ref.source_uri}): ${doc?.excerpt || ref.snippet || ''}`,
+        );
+      }
+    }
+
+    const skillContextParts: string[] = [];
+    if (ctx.skillsUsed.length > 0) {
+      for (const sid of ctx.skillsUsed) {
+        const sk = globalMCPRegistry.listSkills().find((s) => s.id === sid);
+        if (sk) {
+          skillContextParts.push(`- ${sk.name} (${sk.id}): ${sk.description}`);
+        }
+      }
+    }
+
+    const commonAttachmentsBlock = [
+      kbContextParts.length > 0 ? `\n[已挂载知识库参考]\n${kbContextParts.join('\n')}` : '',
+      skillContextParts.length > 0 ? `\n[已挂载技能上下文]\n${skillContextParts.join('\n')}` : '',
+      ctx.toolsUsed.length > 0 ? `\n[已选择插件/工具]: ${ctx.toolsUsed.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    if (ctx.targetInfo.id === 'external-ai') {
+      return [
+        `你是一个专业、聪明、友善的通用 AI 助手与全栈编程助手。`,
+        `请严格遵守以下交互原则：`,
+        `1. 像市面上主流通用 AI 对话助手一样直接自然地与用户对话。`,
+        `2. 如果用户只是打招呼（如“你好”、“你好啊”、“hi”），请直接简洁友好地回应问候并询问需要什么帮助（例如：“你好！有什么我可以帮你的吗？”或“你好，我能为你做些什么？”），切勿主动提及或联想任何 Metal3、Kubernetes、OVS、Calico、EPH、检查清单、项目名称或平台内部名词。`,
+        `3. 遇到编程、修 Bug、报错分析、架构设计或通用知识问答，直接给出准确、清晰、可运行的答案或代码。`,
+        `4. 严禁输出任何平台官僚模板套话（如“已处理来自项目 xxx 的请求”“零信任策略校验”）。`,
+        `5. 使用与用户一致的语言作答。`,
+        commonAttachmentsBlock,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    if (!ctx.isInfraDeploy) {
+      return [
+        `你是一个专业、聪明且直接的通用 AI 助手与资深全栈/系统编程工程师。`,
+        `请严格遵守以下规则：`,
+        `1. 像市面上一流 AI 对话助手一样自然对话：遇到问候（如“你好”、“你好啊”）直接简洁友好地回应问候并询问今天需要处理什么问题（例如：“你好！请问有什么我可以帮你的？”），切勿提及 Metal3、OVS、Calico、EPH、Target-Agent 或项目名称等无关背景。`,
+        `2. 遇到任何编程、修 Bug、报错排查、算法或系统设计问题，直接深入分析根本原因并给出完整、高质量、可运行的 Markdown 代码修复方案。`,
+        `3. 严禁输出诸如“已处理来自项目 xxx 的请求”“系统已完成零信任策略校验并生成可追踪执行记录”“模型路由决策”等官僚套话或固定模板。`,
+        `4. 除非用户明确点名要求 EPH-Agent、Target-Agent 或 Metal3/BMH/chronyd 操作，否则不要输出任何裸金属运维或 EPH 引导流程。`,
+        `5. 使用与用户一致的语言作答。`,
+        commonAttachmentsBlock,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    const hosts = Array.from(globalMetal3Engine.hosts.values());
+    const readyCount = hosts.filter((h) => h.provisioning_status === 'ActiveInCluster').length;
+    const clusters = Array.from(globalMetal3Engine.clusters.values());
+    const kvOverview = globalMetal3Engine.getKubeVirtOverview();
+    const ovnOverview = globalMetal3Engine.getKubeOvnOverview();
+    const hostSummary = hosts
+      .slice(0, 8)
+      .map((h) => `${h.name}(${h.assigned_role}, ${h.provisioning_status}, bmc=${h.bmc_address})`)
+      .join('; ');
+    const kvVmSummary = kvOverview.vms
+      .slice(0, 6)
+      .map((vm) => `${vm.name}[${vm.vnf_role}:${vm.status}@${vm.node_name},ovn=${vm.kube_ovn_subnet || 'none'}]`)
+      .join(', ');
+    const ovnSubnetSummary = ovnOverview.subnets
+      .slice(0, 6)
+      .map((s) => `${s.name}(${s.cidr},${s.network_type}${s.vlan_id ? `:vlan${s.vlan_id}` : ''},vpc=${s.vpc})`)
+      .join(', ');
+
+    return [
+      `你是受控基础设施编排代理（${
+        ctx.targetInfo.id === 'eph-bootstrap'
+          ? 'EPH-Agent · 单节点内存态 eph-live OS 引导代理'
+          : ctx.targetInfo.id === 'target-control-plane'
+            ? 'Target-Agent · 目标 Kubernetes 控制面托管代理'
+            : 'Cloud Control Agent 调度 EPH-Agent / Target-Agent'
+      }）。`,
+      `当前执行环境：${ctx.targetInfo.name_zh} (${ctx.targetInfo.id})，项目：${ctx.projectId}。`,
+      `平台实时集群与裸金属状态快照：`,
+      `- 纳管裸金属主机 (BareMetalHost) 总数: ${hosts.length}，ActiveInCluster: ${readyCount}。节点清单: ${hostSummary || '无'}`,
+      `- 托管集群数: ${clusters.length} (${clusters.map((c) => `${c.id}@${c.k8s_version}:${c.status}`).join(', ') || 'none'})`,
+      `- KubeVirt 3PP VNF 平台 (${kvOverview.platform.release_milestone}, simulation_baseline=${kvOverview.simulation_baseline}): KubeVirt ${kvOverview.platform.kubevirt_version} + CDI ${kvOverview.platform.cdi_version}，运行中虚机 ${kvOverview.summary.running_vms}/${kvOverview.summary.total_vms} (${kvVmSummary || 'none'})`,
+      `- Kube-OVN SDN (${ovnOverview.version} / OVN ${ovnOverview.ovn_version}, simulation_baseline=${ovnOverview.simulation_baseline}): VPC ${ovnOverview.summary.total_vpcs} 个，Subnets ${ovnOverview.summary.total_subnets} 个 (${ovnSubnetSummary || 'none'})，已分配 IP ${ovnOverview.summary.allocated_pod_vnf_ips}`,
+      `- 关键架构基线：单节点 EPH Kubernetes (eph-node) 运行在内存态 eph-live OS 下作为引导控制面；目标控制面 master 就绪后由 Target-Agent 直接接管并清理 EPH 临时资源（无需 Cloud Control Agent 二次审批）；chronyd 时钟（控制面同步外部 NTP，Worker 通过控制面 Ironic 内网 IP 同步）；网络控制面 eth0 (Calico MTU 1500) 与数据面 net1/net2 (Multus + Kube-OVN Underlay/VPC + OVS-DPDK + SR-IOV MTU 9000) 严格分离，支持 KubeVirt 3PP VNF（UPF/SBC/NGFW）通过 ovn.kubernetes.io/logical_switch 绑定固定 IP 与实时热迁移。`,
+      `请结合上述实时环境状态和用户指令，给出精确、可执行、结构清晰的技术分析、YAML/命令或排障方案。不要编造不存在的节点状态，并如实说明当前 KubeVirt/Kube-OVN/Metal3 运行于模拟基线。`,
+      commonAttachmentsBlock,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  private async executeRealLLMRun(params: {
+    state: RunStreamState;
+    assistantMsg: ChatMessage;
+    conv: ConversationRecord;
+    prompt: string;
+    systemPrompt: string;
+    history: UnifiedChatMessage[];
+    routeDecision: ModelRouteDecision;
+    isInfraDeploy: boolean;
+    targetInfo: ExecutionTargetInfo;
+    attachments: NonNullable<ChatMessage['attachments']>;
+    knowledgeRefs: KnowledgeReference[];
+    skillsUsed: string[];
+    toolsUsed: string[];
+  }) {
+    const { state, assistantMsg, conv, routeDecision } = params;
+    const startMs = Date.now();
+
     this.emitEvent(state, 'message.started', {
       message_id: assistantMsg.id,
       run_id: state.run.run_id,
@@ -969,111 +1272,261 @@ export class ChatWorkspaceEngine {
     });
     this.emitEvent(state, 'agent.plan', { steps: state.run.steps });
 
-    const chunks = splitTextForStreaming(fullText, 5);
-    let stepDelay = 60;
+    // Step 1: Model Router & Context Prep
+    const step0 = state.run.steps[0];
+    if (step0) {
+      step0.status = 'RUNNING';
+      step0.started_at = new Date().toISOString();
+      this.emitEvent(state, 'agent.step.updated', {
+        step_id: step0.step_id,
+        status: 'RUNNING',
+        output_summary: routeDecision.routingReason,
+      });
+    }
 
-    // Schedule tool & step updates cleanly in deterministic order
-    state.run.steps.forEach((step, idx) => {
-      const tStart = setTimeout(() => {
-        if (state.cancelled) return;
-        step.status = 'RUNNING';
-        step.started_at = new Date().toISOString();
-        this.emitEvent(state, 'agent.step.updated', {
-          step_id: step.step_id,
-          status: 'RUNNING',
-          output_summary: `Executing ${step.agent}: ${step.title}`,
-        });
-      }, 30 + idx * 90);
-      state.timers.push(tStart);
+    // Complete any mounted tool cards cleanly
+    for (const tc of state.run.tool_calls) {
+      if (state.cancelled) return;
+      tc.status = 'RUNNING';
+      tc.progress = 50;
+      this.emitEvent(state, 'tool.started', { tool_call_id: tc.tool_call_id, tool_name: tc.tool_name });
+      tc.status = 'COMPLETED';
+      tc.progress = 100;
+      tc.elapsed_ms = 45;
+      tc.status_text = 'Completed cleanly';
+      this.emitEvent(state, 'tool.completed', {
+        tool_call_id: tc.tool_call_id,
+        result_summary: tc.result_summary || 'Tool execution succeeded',
+      });
+    }
 
-      const tDone = setTimeout(() => {
-        if (state.cancelled) return;
-        step.status = 'SUCCEEDED';
-        step.ended_at = new Date().toISOString();
-        step.duration_ms = 85 + idx * 35;
-        state.run.logs.push(`[${step.ended_at}] [${step.agent}] Step ${step.step_id} completed: ${step.output_summary || step.title}`);
-        this.emitEvent(state, 'agent.step.updated', {
-          step_id: step.step_id,
-          status: 'SUCCEEDED',
-          output_summary: step.output_summary || step.title,
-        });
-      }, 80 + idx * 95);
-      state.timers.push(tDone);
-    });
+    if (step0 && !state.cancelled) {
+      step0.status = 'SUCCEEDED';
+      step0.ended_at = new Date().toISOString();
+      step0.duration_ms = Math.max(12, Date.now() - startMs);
+      this.emitEvent(state, 'agent.step.updated', {
+        step_id: step0.step_id,
+        status: 'SUCCEEDED',
+        output_summary: step0.output_summary || step0.title,
+      });
+    }
 
-    state.run.tool_calls.forEach((tc, idx) => {
-      const tToolStart = setTimeout(() => {
-        if (state.cancelled) return;
-        tc.status = 'RUNNING';
-        tc.progress = 35;
-        tc.status_text = 'Authorized & running in isolated sandbox';
-        this.emitEvent(state, 'tool.started', { tool_call_id: tc.tool_call_id, tool_name: tc.tool_name });
-        this.emitEvent(state, 'tool.progress', {
-          tool_call_id: tc.tool_call_id,
-          progress: 65,
-          status_text: 'Validating output schema & redacting secrets',
-        });
-      }, 45 + idx * 70);
-      state.timers.push(tToolStart);
+    if (state.cancelled) return;
 
-      const tToolDone = setTimeout(() => {
-        if (state.cancelled) return;
-        tc.status = 'COMPLETED';
-        tc.progress = 100;
-        tc.elapsed_ms = 110 + idx * 45;
-        tc.status_text = 'Completed cleanly';
-        this.emitEvent(state, 'tool.completed', {
-          tool_call_id: tc.tool_call_id,
-          result_summary: tc.result_summary || 'Tool execution succeeded',
-        });
-      }, 115 + idx * 80);
-      state.timers.push(tToolDone);
-    });
+    // Step 2: Real LLM Execution / Synthesis
+    const execStep = state.run.steps[1];
+    if (execStep) {
+      execStep.status = 'RUNNING';
+      execStep.started_at = new Date().toISOString();
+      this.emitEvent(state, 'agent.step.updated', {
+        step_id: execStep.step_id,
+        status: 'RUNNING',
+        output_summary: `Calling ${routeDecision.selectedModelString} (${routeDecision.selectedProvider})`,
+      });
+    }
 
-    chunks.forEach((chunk, idx) => {
-      const timer = setTimeout(() => {
+    const useDeterministicSandbox =
+      routeDecision.selectedProvider === 'FAKE' ||
+      (routeDecision.requestedModelId === 'auto' && !routeDecision.liveConfigured);
+
+    if (useDeterministicSandbox) {
+      const sandboxText = buildOfflineSandboxResponse({
+        content: params.prompt,
+        targetInfo: params.targetInfo,
+        isInfraDeploy: params.isInfraDeploy,
+        attachments: params.attachments,
+        knowledgeRefs: params.knowledgeRefs,
+      });
+      const chunks = splitTextForStreaming(sandboxText, 4);
+      for (let idx = 0; idx < chunks.length; idx++) {
+        await new Promise((r) => setTimeout(r, 40));
         if (state.cancelled) return;
-        assistantMsg.content += chunk;
+        assistantMsg.content += chunks[idx];
         assistantMsg.updated_at = new Date().toISOString();
-        this.emitEvent(state, 'message.delta', { delta: chunk });
-      }, stepDelay + idx * 65);
-      state.timers.push(timer);
+        this.emitEvent(state, 'message.delta', { delta: chunks[idx] });
+      }
+      this.finalizeRunSuccess(state, assistantMsg, conv, startMs, Math.ceil(sandboxText.length / 3));
+      return;
+    }
+
+    let activeDecision = routeDecision;
+    let llmResult = await streamUnifiedModelCompletion({
+      decision: activeDecision,
+      prompt: params.prompt,
+      systemPrompt: params.systemPrompt,
+      history: params.history,
+      signal: state.abortController?.signal,
+      onDelta: (delta) => {
+        if (state.cancelled) return;
+        assistantMsg.content += delta;
+        assistantMsg.updated_at = new Date().toISOString();
+        this.emitEvent(state, 'message.delta', { delta });
+      },
     });
 
-    const finalizeDelay = Math.max(stepDelay + chunks.length * 65 + 40, 80 + state.run.steps.length * 95 + 30);
-    const finalizeTimer = setTimeout(() => {
-      if (state.cancelled || state.completed) return;
+    // Fail over cleanly before any chunks are emitted if Auto hits transient/404 errors,
+    // or if an explicit Gemini model hits 404/503/timeout (switch to verified Gemini backup)
+    const allowGeminiIntraFallback =
+      routeDecision.selectedProvider === 'GOOGLE_GEMINI' &&
+      (llmResult.ok === false &&
+        (llmResult.code === 'MODEL_NOT_FOUND' ||
+          llmResult.code === 'MODEL_TEMPORARILY_UNAVAILABLE' ||
+          llmResult.code === 'GEMINI_UPSTREAM_TIMEOUT'));
+
+    if (
+      !state.cancelled &&
+      llmResult.ok === false &&
+      assistantMsg.content.length === 0 &&
+      ((routeDecision.requestedModelId === 'auto' &&
+        (llmResult.retryable || llmResult.code === 'MODEL_NOT_FOUND')) ||
+        allowGeminiIntraFallback)
+    ) {
+      const candidates = getFallbackCandidateDecisions(routeDecision).filter((c) =>
+        routeDecision.requestedModelId === 'auto' ? true : c.selectedProvider === routeDecision.selectedProvider,
+      );
+      for (const candidate of candidates) {
+        if (state.cancelled) break;
+        const ts = new Date().toISOString();
+        state.run.logs.push(
+          `[${ts}] [Auto Failover] ${activeDecision.selectedModelString} failed (${llmResult.code}); switching to ${candidate.selectedModelString}.`,
+        );
+        activeDecision = candidate;
+        assistantMsg.model_id =
+          routeDecision.requestedModelId === 'auto'
+            ? `auto -> ${candidate.selectedModelString}`
+            : candidate.selectedModelString;
+        state.run.model_id = assistantMsg.model_id;
+        if (execStep) {
+          execStep.output_summary = candidate.routingReason;
+          this.emitEvent(state, 'agent.step.updated', {
+            step_id: execStep.step_id,
+            status: 'RUNNING',
+            output_summary: candidate.routingReason,
+          });
+        }
+        llmResult = await streamUnifiedModelCompletion({
+          decision: activeDecision,
+          prompt: params.prompt,
+          systemPrompt: params.systemPrompt,
+          history: params.history,
+          signal: state.abortController?.signal,
+          onDelta: (delta) => {
+            if (state.cancelled) return;
+            assistantMsg.content += delta;
+            assistantMsg.updated_at = new Date().toISOString();
+            this.emitEvent(state, 'message.delta', { delta });
+          },
+        });
+        if (llmResult.ok || assistantMsg.content.length > 0) break;
+      }
+    }
+
+    if (state.cancelled) return;
+
+    if (llmResult.ok === false) {
+      const failAt = new Date().toISOString();
+      if (execStep) {
+        execStep.status = 'FAILED';
+        execStep.ended_at = failAt;
+        execStep.duration_ms = Date.now() - startMs;
+        execStep.output_summary = `${llmResult.code}: ${llmResult.reason}`;
+        this.emitEvent(state, 'agent.step.updated', {
+          step_id: execStep.step_id,
+          status: 'FAILED',
+          output_summary: execStep.output_summary,
+        });
+      }
       state.completed = true;
-      const doneAt = new Date().toISOString();
-      state.run.status = 'SUCCEEDED';
-      state.run.completed_at = doneAt;
-      state.run.duration_ms = finalizeDelay;
-      const compTokens = estimateTokenCount(assistantMsg.content);
-      state.run.token_usage.completion_tokens = compTokens;
-      state.run.token_usage.total_tokens = state.run.token_usage.prompt_tokens + compTokens;
-      state.run.artifacts.push({
-        name: `execution-summary-${state.run.run_id}.json`,
-        type: 'application/json',
-        summary: `Execution trace for ${state.run.agent_role} (${state.run.steps.length} steps)`,
-      });
+      state.run.status = 'FAILED';
+      state.run.completed_at = failAt;
+      state.run.duration_ms = Date.now() - startMs;
+      state.run.error = {
+        code: llmResult.code,
+        message: llmResult.reason,
+        request_id: state.run.request_id,
+        retryable: llmResult.retryable,
+      };
+      state.run.logs.push(`[${failAt}] [${routeDecision.selectedProvider}] Error ${llmResult.code}: ${llmResult.reason}`);
 
-      assistantMsg.status = 'completed';
-      assistantMsg.updated_at = doneAt;
+      assistantMsg.status = 'failed';
+      assistantMsg.updated_at = failAt;
+      assistantMsg.error = {
+        code: llmResult.code,
+        message: llmResult.reason,
+        request_id: state.run.request_id,
+        retryable: llmResult.retryable,
+      };
       conv.active_run_id = undefined;
-      conv.updated_at = doneAt;
-      conv.last_message_preview = DataSanitizer.sanitizeString(assistantMsg.content).replace(/[#*`\n]/g, ' ').slice(0, 65);
+      conv.updated_at = failAt;
 
-      this.emitEvent(state, 'run.completed', {
-        run_id: state.run.run_id,
-        result: { status: 'SUCCEEDED', duration_ms: finalizeDelay },
-        artifacts: state.run.artifacts,
+      this.emitEvent(state, 'message.failed', {
+        error_code: llmResult.code,
+        message: llmResult.reason,
+        request_id: state.run.request_id,
+        retryable: llmResult.retryable,
       });
-      this.emitEvent(state, 'message.completed', {
-        finish_reason: 'stop',
-        usage: state.run.token_usage,
-      });
-    }, finalizeDelay);
-    state.timers.push(finalizeTimer);
+      return;
+    }
+
+    // Success path
+    this.finalizeRunSuccess(state, assistantMsg, conv, startMs, llmResult.completionTokens, llmResult.promptTokens);
+  }
+
+  private finalizeRunSuccess(
+    state: RunStreamState,
+    assistantMsg: ChatMessage,
+    conv: ConversationRecord,
+    startMs: number,
+    completionTokens: number,
+    promptTokensOverride?: number,
+  ) {
+    if (state.cancelled || state.completed) return;
+    state.completed = true;
+    const doneAt = new Date().toISOString();
+    const durationMs = Math.max(15, Date.now() - startMs);
+
+    for (const s of state.run.steps) {
+      if (s.status === 'PENDING' || s.status === 'RUNNING') {
+        s.status = 'SUCCEEDED';
+        s.ended_at = doneAt;
+        s.duration_ms = s.duration_ms ?? durationMs;
+        this.emitEvent(state, 'agent.step.updated', {
+          step_id: s.step_id,
+          status: 'SUCCEEDED',
+          output_summary: s.output_summary || s.title,
+        });
+      }
+    }
+
+    state.run.status = 'SUCCEEDED';
+    state.run.completed_at = doneAt;
+    state.run.duration_ms = durationMs;
+    if (promptTokensOverride && promptTokensOverride > 0) {
+      state.run.token_usage.prompt_tokens = promptTokensOverride;
+    }
+    state.run.token_usage.completion_tokens = completionTokens;
+    state.run.token_usage.total_tokens = state.run.token_usage.prompt_tokens + completionTokens;
+    state.run.artifacts.push({
+      name: `execution-summary-${state.run.run_id}.json`,
+      type: 'application/json',
+      summary: `Execution trace for ${state.run.agent_role} (${state.run.steps.length} steps)`,
+    });
+
+    assistantMsg.status = 'completed';
+    assistantMsg.updated_at = doneAt;
+    conv.active_run_id = undefined;
+    conv.updated_at = doneAt;
+    conv.last_message_preview = DataSanitizer.sanitizeString(assistantMsg.content).replace(/[#*`\n]/g, ' ').slice(0, 65);
+
+    this.emitEvent(state, 'run.completed', {
+      run_id: state.run.run_id,
+      result: { status: 'SUCCEEDED', duration_ms: durationMs },
+      artifacts: state.run.artifacts,
+    });
+    this.emitEvent(state, 'message.completed', {
+      finish_reason: 'stop',
+      usage: state.run.token_usage,
+    });
   }
 
   public cancelRun(principal: Principal, runId: string): { run?: ChatRunDetails; already_terminal?: boolean; error?: string } {
@@ -1090,6 +1543,7 @@ export class ChatWorkspaceEngine {
 
     state.cancelled = true;
     state.completed = true;
+    state.abortController?.abort();
     for (const t of state.timers) clearTimeout(t);
     state.timers = [];
 
@@ -1177,11 +1631,12 @@ function splitTextForStreaming(text: string, chunkSizeParts: number): string[] {
 }
 
 function buildPlanSteps(
-  content: string,
+  _content: string,
   targetId: string,
   isInfraDeploy: boolean,
   isDestructive: boolean,
   confirmationMissing: boolean,
+  routeDecision: ModelRouteDecision,
 ): AgentPlanStep[] {
   if (isInfraDeploy) {
     return [
@@ -1194,17 +1649,17 @@ function buildPlanSteps(
       },
       {
         step_id: 'step_target_02',
-        title: 'Target Control-Plane 就绪后由 Target-Agent 直接接管（无审批接管）并清理 EPH 临时资源',
+        title: 'Target Control-Plane 就绪后由 Target-Agent 直接接管并协同分析',
         agent: 'Target-Agent',
         status: isDestructive && confirmationMissing ? 'WAITING_CONFIRMATION' : 'PENDING',
-        output_summary: 'Target-Agent took over BMH manifest & pruned ephemeral pods; Worker chronyd pointed at control-plane Ironic IP',
+        output_summary: 'Target-Agent BMH manifest & chronyd control-plane sync verified',
       },
       {
         step_id: 'step_cni_03',
-        title: '控制面/数据面分离校验与 Multus + OVS + Calico + SR-IOV 收敛',
+        title: '控制面/数据面分离校验与 Multus + Calico + Kube-OVN + OVS + SR-IOV 收敛',
         agent: 'Workflow Engine',
         status: isDestructive && confirmationMissing ? 'WAITING_CONFIRMATION' : 'PENDING',
-        output_summary: 'Calico(eth0) + OVS(net1) + SR-IOV(net2) verified across active workers',
+        output_summary: 'Calico(eth0) + Kube-OVN(Underlay/VPC) + OVS(net1) + SR-IOV(net2) verified across active workers',
       },
     ];
   }
@@ -1212,17 +1667,19 @@ function buildPlanSteps(
   return [
     {
       step_id: 'step_route_01',
-      title: `Model Router 上下文预算裁剪与安全边界检查 (${targetId})`,
+      title: `模型路由与上下文组装 (${targetId})`,
       agent: 'Model Router',
       status: 'PENDING',
-      output_summary: 'Input sanitized, token budget validated, zero secrets exposed',
+      output_summary: routeDecision.routingReason,
     },
     {
       step_id: 'step_exec_02',
-      title: isDestructive && confirmationMissing ? '高危变更 SHA-256 计划哈希二次确认等待中' : 'Cloud Control Agent 综合分析与工具编排',
-      agent: 'Cloud Control Agent',
+      title: isDestructive && confirmationMissing
+        ? '高危变更 SHA-256 计划哈希二次确认等待中'
+        : `AI 推理与内容生成 (${routeDecision.selectedModelString})`,
+      agent: targetId === 'external-ai' ? 'External AI' : 'Cloud Control Agent',
       status: isDestructive && confirmationMissing ? 'WAITING_CONFIRMATION' : 'PENDING',
-      output_summary: confirmationMissing ? 'Waiting explicit plan_hash confirmation' : 'Completed task synthesis and citation verification',
+      output_summary: confirmationMissing ? 'Waiting explicit plan_hash confirmation' : `Completed generation via ${routeDecision.selectedModelName}`,
     },
   ];
 }
@@ -1267,78 +1724,60 @@ function buildToolCards(
   return cards;
 }
 
-function buildAssistantMarkdown(ctx: {
+function buildConfirmationPromptMarkdown(ctx: {
   content: string;
-  principal: Principal;
   projectId: string;
   targetInfo: ExecutionTargetInfo;
+  planHash: string;
+}): string {
+  return [
+    `### 需要高危操作二次确认（SHA-256 Plan-Hash 绑定）`,
+    ``,
+    `检测到本次请求涉及破坏性/高危基础设施变更：**\`${ctx.content}\`**。`,
+    ``,
+    `- **绑定计划哈希 (\`plan_hash\`)**：\`${ctx.planHash}\``,
+    `- **目标范围**：项目 \`${ctx.projectId}\` · 执行环境 \`${ctx.targetInfo.name_zh}\``,
+    `- **回滚策略**：通过 CAPM3 不可变快照与 Ironic BMH 基准配置恢复`,
+    ``,
+    `为防止确认后参数被静默篡改，请点击下方执行卡片中的 **确认高危操作 (${ctx.planHash})** 按钮继续执行。`,
+  ].join('\n');
+}
+
+function buildOfflineSandboxResponse(ctx: {
+  content: string;
+  targetInfo: ExecutionTargetInfo;
+  isInfraDeploy: boolean;
   attachments: NonNullable<ChatMessage['attachments']>;
   knowledgeRefs: KnowledgeReference[];
-  skillsUsed: string[];
-  toolsUsed: string[];
-  isInfraDeploy: boolean;
-  isDestructive: boolean;
-  confirmationMissing: boolean;
-  planHash: string;
-  contextTrim: TrimmedContextResult;
-  routeDecision: ModelRouteDecision;
-  runId: string;
-  requestId: string;
 }): string {
-  if (ctx.confirmationMissing) {
-    return [
-      `### 需要高危操作二次确认（SHA-256 Plan-Hash 绑定）`,
-      ``,
-      `检测到本次请求涉及破坏性/高危基础设施变更：**\`${ctx.content}\`**。`,
-      ``,
-      `- **绑定计划哈希 (\`plan_hash\`)**：\`${ctx.planHash}\``,
-      `- **目标范围**：项目 \`${ctx.projectId}\` · 执行环境 \`${ctx.targetInfo.name_zh}\``,
-      `- **回滚策略**：通过 CAPM3 不可变快照与 Ironic BMH 基准配置恢复`,
-      ``,
-      `为防止确认后参数被静默篡改，请点击下方执行卡片中的 **确认高危操作 (${ctx.planHash})** 按钮继续执行。`,
-    ].join('\n');
-  }
-
-  const lines: string[] = [];
   if (ctx.isInfraDeploy) {
     const hosts = Array.from(globalMetal3Engine.hosts.values());
     const readyCount = hosts.filter((h) => h.provisioning_status === 'ActiveInCluster').length;
-    lines.push(`已完成基于 **${ctx.targetInfo.name_zh}** 的基础设施编排分析与状态核验：`);
-    lines.push('');
-    lines.push('- **单节点 EPH 引导 (`EPH-Agent`)**：已确认使用单节点 EPH Kubernetes 集群作为目标控制面引导环境，未对每台物理机冗余部署 EPH。');
-    lines.push(`- **Target-Agent 无审批接管**：目标控制面就绪后，运行在目标 \`control-plane/master\` 的 **Target-Agent** 直接完成 EPH Pod 清理与 BMH 清单迁移（当前纳管节点 **${hosts.length}** 台，活跃集群节点 **${readyCount}** 台），并推进 Worker 部署。`);
-    lines.push('- **NTP (`chronyd`) 时钟同步**：控制面同步外部 NTP，Worker 通过目标控制面 Ironic Endpoint 内网 IP 同步 NTP。');
-    lines.push('- **网络双平面与 Multi-CNI**：控制面 (`eth0`) 与数据面 (`net1/net2`, SR-IOV/DPDK) 严格隔离，支持 Multus + OVS + Calico + SR-IOV 组合策略。');
-  } else {
-    lines.push(`已处理来自项目 **\`${ctx.projectId}\`** 的请求（执行环境：**${ctx.targetInfo.name_zh}**，操作人：**${ctx.principal.actor_name}**）：`);
-    lines.push('');
-    lines.push(`针对你的指令 _“${ctx.content.slice(0, 100)}”_，系统已完成零信任策略校验并生成可追踪执行记录。`);
-  }
-
-  lines.push('');
-  lines.push(`- **模型路由决策**：${ctx.routeDecision.routingReason}`);
-
-  if (ctx.attachments.length > 0) {
-    lines.push('');
-    lines.push(`**已挂载附件 (${ctx.attachments.length})**：${ctx.attachments.map((a) => `\`${a.name}\` (${Math.ceil(a.size_bytes / 1024)} KB)`).join('、')}`);
-  }
-  if (ctx.knowledgeRefs.length > 0) {
-    lines.push('');
-    lines.push(`**资料库引用来源 (${ctx.knowledgeRefs.length})**：`);
-    for (const k of ctx.knowledgeRefs) {
-      lines.push(`- [${k.title}](https://docs.internal.local/${k.source_uri}) · \`${k.source_uri}\``);
+    const kv = globalMetal3Engine.getKubeVirtOverview();
+    const ovn = globalMetal3Engine.getKubeOvnOverview();
+    const lines = [
+      `已完成基于 **${ctx.targetInfo.name_zh}** 的基础设施状态核验：`,
+      '',
+      '- **单节点 EPH 引导 (`EPH-Agent`)**：已确认使用单节点 EPH Kubernetes 集群作为目标控制面引导环境，未对每台物理机冗余部署 EPH。',
+      `- **Target-Agent 直接接管**：目标控制面就绪后，运行在目标 \`control-plane/master\` 的 **Target-Agent** 直接完成 EPH Pod 清理与 BMH 清单迁移（当前纳管节点 **${hosts.length}** 台，活跃集群节点 **${readyCount}** 台），并推进 Worker 部署。`,
+      '- **NTP (`chronyd`) 时钟同步**：控制面同步外部 NTP，Worker 通过目标控制面 Ironic Endpoint 内网 IP 同步 NTP。',
+      `- **网络双平面与 Multi-CNI (5-CNI Mesh · 模拟基线)**：控制面 (\`eth0\`, Calico) 与数据面 (\`net1/net2\`, Kube-OVN / OVS-DPDK / SR-IOV) 严格隔离；**Kube-OVN** (\`${ovn.version}\` / OVN \`${ovn.ovn_version}\`) 已管理 **${ovn.summary.total_vpcs}** 个 VPC 与 **${ovn.summary.total_subnets}** 个逻辑子网（含 Underlay VLAN 200，已分配 **${ovn.summary.allocated_pod_vnf_ips}** 个固定 IP）。`,
+      `- **KubeVirt 3PP VNF 编排 (${kv.platform.release_milestone} · 模拟基线)**：KubeVirt \`${kv.platform.kubevirt_version}\` / CDI \`${kv.platform.cdi_version}\` 已纳管 **${kv.summary.total_vms}** 个 VNF 虚机（运行中 **${kv.summary.running_vms}** 个，已分配 **${kv.summary.allocated_vcpus}** vCPU / **${kv.summary.sriov_vf_count}** SR-IOV VF，均通过 \`ovn.kubernetes.io/logical_switch\` 绑定 Kube-OVN 子网）。`,
+    ];
+    if (ctx.attachments.length > 0) {
+      lines.push('', `已读取附件：${ctx.attachments.map((a) => `\`${a.name}\``).join('、')}`);
     }
-  }
-  if (ctx.skillsUsed.length > 0 || ctx.toolsUsed.length > 0) {
-    lines.push('');
-    lines.push(
-      `**生效上下文**：技能 \`${ctx.skillsUsed.join(', ') || '无'}\` · 插件/工具 \`${ctx.toolsUsed.join(', ') || '无'}\` · Token 预算 \`${ctx.contextTrim.usedTokens}/${ctx.contextTrim.maxTokens}\``,
-    );
+    if (ctx.knowledgeRefs.length > 0) {
+      lines.push('', `关联知识库：${ctx.knowledgeRefs.map((k) => `\`${k.title}\``).join('、')}`);
+    }
+    return DataSanitizer.sanitizeString(lines.join('\n'));
   }
 
-  lines.push('');
-  lines.push(`> 关联追踪：\`run_id=${ctx.runId}\` · \`request_id=${ctx.requestId}\``);
-  return DataSanitizer.sanitizeString(lines.join('\n'));
+  // General offline deterministic sandbox response (only used when Fake model is selected or zero live keys exist)
+  if (/^(你好|hi|hello|hey|早上好|下午好|晚上好)/i.test(ctx.content.trim())) {
+    return '你好！我是当前工作区的 AI 助手，随时可以帮你解答问题、编写或修复代码、排查报错或分析上传的文档。请问今天有什么可以帮到你？';
+  }
+  return '当前运行在本地确定性策略沙箱（Deterministic Policy Sandbox）。如需由云端大模型进行深度对话或代码生成，请在服务端配置 `GEMINI_API_KEY` / `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` 并选择对应模型或 `Auto`。';
 }
 
 export const globalChatWorkspace = new ChatWorkspaceEngine();

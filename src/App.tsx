@@ -6,12 +6,14 @@ import { ChatHeader } from './components/chat/ChatHeader';
 import { MessageTimeline } from './components/chat/MessageTimeline';
 import { Composer, DraftAttachment } from './components/chat/Composer';
 import { TaskDetailsDrawer } from './components/chat/TaskDetailsDrawer';
+import { shouldShowExecutionCard } from './components/chat/ExecutionCard';
 import { SkillItem } from './components/chat/SkillPicker';
 import { WorkspaceControlPlaneView } from './components/WorkspaceControlPlaneView';
 import { SchedulesView } from './components/SchedulesView';
 import { KnowledgeLibraryView } from './components/KnowledgeLibraryView';
 import { IntegrationHubView } from './components/IntegrationHubView';
 import { OAuthProviderDetail } from './components/PluginOAuthPanel';
+import { AuthModal, AuthenticatedUserProfile } from './components/AuthModal';
 import {
   Principal,
   TenantInfo,
@@ -36,7 +38,12 @@ import {
   KnowledgeReference,
   SSEEventEnvelope,
 } from './contracts/chat';
-import { apiFetch, setActiveActorHeader, subscribeRunSSE } from './utils/apiClient';
+import {
+  apiFetch,
+  setActiveActorHeader,
+  setAuthSessionToken,
+  subscribeRunSSE,
+} from './utils/apiClient';
 
 interface ParsedLocation {
   section: WorkspaceSection;
@@ -117,7 +124,7 @@ function AppContent() {
   const [knowledgeRefs, setKnowledgeRefs] = useState<KnowledgeReference[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
   const [selectedToolIds, setSelectedToolIds] = useState<string[]>([]);
-  const [activeTargetId, setActiveTargetId] = useState<string>('cloud-sandbox');
+  const [activeTargetId, setActiveTargetId] = useState<string>('external-ai');
   const [selectedModelId, setSelectedModelId] = useState<string>('auto');
   const [executionMode, setExecutionMode] = useState<'auto' | 'fast' | 'balanced' | 'deep'>('auto');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -131,7 +138,9 @@ function AppContent() {
     requiredEnv?: string[];
     dashboardUrl?: string;
   } | null>(null);
-  const [requestedCapSubTab, setRequestedCapSubTab] = useState<'catalog' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp' | null>(null);
+  const [requestedCapSubTab, setRequestedCapSubTab] = useState<'catalog' | 'external_ai' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp' | null>(null);
+  const [authUser, setAuthUser] = useState<AuthenticatedUserProfile | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   // Streaming & Task Drawer State
   const [activeChatRunId, setActiveChatRunId] = useState<string | null>(null);
@@ -478,6 +487,53 @@ function AppContent() {
     }
   }, [fetchConversations]);
 
+  const activeConvIdRef = useRef<string | null>(activeConversationId);
+  activeConvIdRef.current = activeConversationId;
+
+  const reconcileConversationRun = useCallback(async (conversationId: string, runId: string) => {
+    try {
+      const res = await apiFetch<{
+        data: { conversation: ConversationRecord; messages: ChatMessage[]; active_run: ChatRunDetails | null };
+      }>(`/conversations/${encodeURIComponent(conversationId)}`);
+      if (!res?.data?.messages) return;
+
+      const targetMsg = res.data.messages.find((m) => m.run_id === runId);
+      const isTerminal =
+        !targetMsg ||
+        targetMsg.status === 'completed' ||
+        targetMsg.status === 'failed' ||
+        targetMsg.status === 'cancelled' ||
+        targetMsg.status === 'waiting_confirmation' ||
+        (targetMsg.run_details && targetMsg.run_details.status !== 'RUNNING');
+
+      if (activeConvIdRef.current === conversationId) {
+        setMessages(res.data.messages);
+        setActiveConversation(res.data.conversation);
+        if (targetMsg?.run_details) {
+          setDrawerRun((cur) => (cur?.run_id === runId ? targetMsg.run_details! : cur));
+        }
+      }
+
+      if (isTerminal) {
+        setActiveChatRunId((cur) => (cur === runId ? null : cur));
+        setDisconnectedRunId((cur) => (cur === runId ? null : cur));
+        void fetchConversations();
+      }
+    } catch {
+      // non-fatal background reconcile
+    }
+  }, [fetchConversations]);
+
+  useEffect(() => {
+    if (!activeChatRunId || !activeConversationId) return;
+    const convId = activeConversationId;
+    const runId = activeChatRunId;
+    const timer = setInterval(() => {
+      void reconcileConversationRun(convId, runId);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [activeChatRunId, activeConversationId, reconcileConversationRun]);
+
   const attachRunStream = useCallback((runId: string, conversationId: string, cursor = 0) => {
     sseUnsubRef.current?.();
     lastSeqRef.current = cursor;
@@ -494,28 +550,14 @@ function AppContent() {
       },
       onError: () => {
         setDisconnectedRunId(runId);
+        void reconcileConversationRun(conversationId, runId);
       },
       onClose: () => {
-        setActiveChatRunId((cur) => {
-          if (cur === runId && conversationId) {
-            // Re-sync final conversation state cleanly when stream closes
-            void apiFetch<{ data: { conversation: ConversationRecord; messages: ChatMessage[]; active_run: ChatRunDetails | null } }>(
-              `/conversations/${encodeURIComponent(conversationId)}`,
-            )
-              .then((res) => {
-                if (res?.data?.messages) {
-                  setMessages(res.data.messages);
-                  setActiveConversation(res.data.conversation);
-                }
-              })
-              .catch(() => {});
-          }
-          return cur;
-        });
+        void reconcileConversationRun(conversationId, runId);
       },
     });
     sseUnsubRef.current = unsub;
-  }, [applySSEEvent]);
+  }, [applySSEEvent, reconcileConversationRun]);
 
   const loadConversationDetail = useCallback(async (conversationId: string) => {
     sseUnsubRef.current?.();
@@ -534,8 +576,15 @@ function AppContent() {
       setActiveConversation(conversation);
       setMessages(loadedMsgs || []);
       setActiveProjectId(conversation.project_id);
-      setActiveTargetId(conversation.execution_target || 'cloud-sandbox');
-      setSelectedModelId(conversation.model_id || 'auto');
+      setActiveTargetId(conversation.execution_target || 'external-ai');
+      setSelectedModelId(
+        !conversation.model_id ||
+          conversation.model_id === 'fake_gpt4o_mini' ||
+          conversation.model_id === 'model_gemini_2_5_pro' ||
+          conversation.model_id === 'gemini-2.5-pro'
+          ? 'auto'
+          : conversation.model_id,
+      );
       setExecutionMode(conversation.execution_mode || 'auto');
 
       if (active_run && active_run.status === 'RUNNING') {
@@ -557,11 +606,10 @@ function AppContent() {
     void (async () => {
       await fetchAllPlatformData();
       const list = await fetchConversations('');
-      if (initialRoute.section === 'chat') {
-        const targetId =
-          (initialRoute.conversationId && list.some((c) => c.id === initialRoute.conversationId)
-            ? initialRoute.conversationId
-            : list[0]?.id) || null;
+      if (initialRoute.section === 'chat' && initialRoute.conversationId) {
+        const targetId = list.some((c) => c.id === initialRoute.conversationId)
+          ? initialRoute.conversationId
+          : null;
         if (targetId) {
           setActiveConversationId(targetId);
           await loadConversationDetail(targetId);
@@ -590,7 +638,7 @@ function AppContent() {
         body: {
           mode,
           project_id: activeProjectId,
-          execution_target: mode === 'task' ? 'target-control-plane' : 'cloud-sandbox',
+          execution_target: mode === 'task' ? 'target-control-plane' : 'external-ai',
         },
       });
       await fetchConversations(conversationSearch);
@@ -824,6 +872,31 @@ function AppContent() {
     }
   };
 
+  const handleAuthSuccess = async (payload: {
+    token: string;
+    user: AuthenticatedUserProfile;
+    principal: Principal;
+  }) => {
+    setAuthSessionToken(payload.token);
+    setActiveActorHeader(null);
+    setAuthUser(payload.user);
+    setCurrentPrincipal(payload.principal);
+    await fetchAllPlatformData();
+    await fetchConversations(conversationSearch);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/auth/logout', { method: 'POST' });
+    } catch {
+      // non-fatal
+    }
+    setAuthSessionToken(null);
+    setAuthUser(null);
+    await fetchAllPlatformData();
+    await fetchConversations(conversationSearch);
+  };
+
   const handleInviteMember = async (data: { name: string; email: string; role: UserRole; project_ids: string[] }) => {
     await apiFetch('/members', { method: 'POST', body: data });
     await fetchAllPlatformData();
@@ -923,10 +996,10 @@ function AppContent() {
     }
   };
 
-  const handleTestTool = async (id: string, args: Record<string, any>) => {
+  const handleTestTool = async (id: string, args: Record<string, any>, confirmedPlanHash?: string) => {
     return apiFetch(`/tools/${encodeURIComponent(id)}/test`, {
       method: 'POST',
-      body: { args },
+      body: confirmedPlanHash ? { args, confirmed_plan_hash: confirmedPlanHash } : { args },
     });
   };
 
@@ -978,8 +1051,11 @@ function AppContent() {
         activeProjectId={activeProjectId}
         onSelectProject={(pid) => setActiveProjectId(pid)}
         currentPrincipal={currentPrincipal}
+        authUser={authUser}
         principals={principals}
         onSwitchPrincipal={(aid) => void handleSwitchPrincipal(aid)}
+        onOpenAuthModal={() => setShowAuthModal(true)}
+        onLogout={() => void handleLogout()}
         language={language}
         onSetLanguage={setLanguage}
         mobileOpen={mobileNavOpen}
@@ -990,7 +1066,7 @@ function AppContent() {
       <main className="flex-1 min-w-0 h-full flex flex-col bg-slate-950">
         <ChatHeader
           conversation={activeSection === 'chat' ? activeConversation : null}
-          activeRun={activeSection === 'chat' ? activeRunObj : null}
+          activeRun={activeSection === 'chat' && shouldShowExecutionCard(activeRunObj) ? activeRunObj : null}
           projectName={activeProjectName}
           onToggleMobileNav={() => setMobileNavOpen(true)}
           onRenameConversation={handleRenameConversation}
@@ -1106,7 +1182,7 @@ function AppContent() {
               audits={audits}
               latestRun={latestRun}
               loadingRun={loadingRun}
-              onRefresh={() => void fetchAllPlatformData()}
+              onRefresh={fetchAllPlatformData}
               onTriggerQuickRun={handleTriggerQuickRun}
               onUpdateAgent={handleUpdateAgent}
               onPublishAgent={handlePublishAgent}
@@ -1135,6 +1211,7 @@ function AppContent() {
                 <IntegrationHubView
                   tools={tools}
                   currentPrincipal={currentPrincipal}
+                  projects={projects}
                   requestedSubTab={requestedCapSubTab}
                   oauthProviders={oauthProviders}
                   oauthNotice={oauthNotice}
@@ -1160,6 +1237,13 @@ function AppContent() {
         run={drawerRun}
         onClose={() => setDrawerRun(null)}
         onCancelRun={(rid) => void handleStopRun(rid)}
+      />
+
+      {/* Self-Registration & Login Modal (Mobile Phone / Email) */}
+      <AuthModal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onAuthSuccess={(payload) => void handleAuthSuccess(payload)}
       />
     </div>
   );

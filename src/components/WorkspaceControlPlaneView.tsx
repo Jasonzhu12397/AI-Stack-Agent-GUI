@@ -158,6 +158,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
               onPublishWorkflow={onPublishWorkflow}
               onRunWorkflow={onRunWorkflow}
               onTriggerRun={onTriggerQuickRun}
+              onRefreshWorkflows={onRefresh}
             />
           )}
 

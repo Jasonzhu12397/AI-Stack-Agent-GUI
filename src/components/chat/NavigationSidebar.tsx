@@ -16,9 +16,13 @@ import {
   ScrollText,
   Check,
   X,
+  LogIn,
+  LogOut,
+  GitBranch,
 } from 'lucide-react';
 import { ConversationRecord } from '../../contracts/chat';
 import { Principal, ProjectInfo } from '../../contracts/types';
+import { AuthenticatedUserProfile } from '../AuthModal';
 import { ConversationList } from './ConversationList';
 
 export type WorkspaceSection =
@@ -46,8 +50,11 @@ interface NavigationSidebarProps {
   activeProjectId: string;
   onSelectProject: (id: string) => void;
   currentPrincipal: Principal | null;
+  authUser?: AuthenticatedUserProfile | null;
   principals: Principal[];
   onSwitchPrincipal: (actorId: string) => void;
+  onOpenAuthModal: () => void;
+  onLogout: () => void;
   language: 'zh' | 'en';
   onSetLanguage: (lang: 'zh' | 'en') => void;
   mobileOpen: boolean;
@@ -72,8 +79,11 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
   activeProjectId,
   onSelectProject,
   currentPrincipal,
+  authUser,
   principals,
   onSwitchPrincipal,
+  onOpenAuthModal,
+  onLogout,
   language,
   onSetLanguage,
   mobileOpen,
@@ -199,6 +209,22 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
           <span>资料库</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            onSelectSection('workspace', 'workflows');
+            onCloseMobile();
+          }}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+            activeSection === 'workspace' && activeWorkspaceSubtab === 'workflows'
+              ? 'bg-slate-800 text-white'
+              : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+          }`}
+        >
+          <GitBranch className="w-4 h-4 text-violet-400 shrink-0" />
+          <span>工作流 · DifyHub</span>
+        </button>
+
         {/* More Entry Accordion */}
         <div>
           <button
@@ -281,12 +307,42 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
         />
       </div>
 
-      {/* Bottom Principal & Language Controls */}
-      <div className="border-t border-slate-800/80 p-2.5 shrink-0 relative">
-        {showPrincipals && (
-          <div className="absolute bottom-14 left-2.5 right-2.5 z-50 rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-2 space-y-1">
+      {/* Bottom Principal, Self-Auth & Language Controls */}
+      <div className="border-t border-slate-800/80 p-2.5 shrink-0 relative space-y-2">
+        {authUser ? (
+          <div className="px-2.5 py-1.5 rounded-lg border border-emerald-800/60 bg-emerald-950/25 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-emerald-200 truncate">
+                已登录: {authUser.name}
+              </div>
+              <div className="text-[10px] font-mono text-emerald-400/90 truncate">
+                {authUser.phone || authUser.email}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="退出当前账号"
+              className="p-1.5 rounded-md text-slate-300 hover:text-rose-300 hover:bg-rose-950/40 shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAuthModal}
+            className="w-full py-1.5 px-2.5 rounded-lg border border-indigo-500/40 bg-indigo-950/30 hover:bg-indigo-900/40 text-indigo-200 text-xs font-medium flex items-center justify-center gap-1.5 transition"
+          >
+            <LogIn className="w-3.5 h-3.5 text-indigo-400" />
+            <span>注册 / 登录 (手机 · 邮箱)</span>
+          </button>
+        )}
+
+        {showPrincipals && !authUser && (
+          <div className="absolute bottom-24 left-2.5 right-2.5 z-50 rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-2 space-y-1">
             <div className="px-2 py-1 text-[11px] font-semibold text-slate-400">
-              切换执行身份 (服务端鉴权)
+              切换预置演示身份 (服务端鉴权)
             </div>
             {principals.map((p) => {
               const current = p.actor_id === currentPrincipal?.actor_id;
@@ -316,7 +372,10 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setShowPrincipals((v) => !v)}
+            onClick={() => {
+              if (!authUser) setShowPrincipals((v) => !v);
+              else onOpenAuthModal();
+            }}
             className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-900 text-left transition-colors"
           >
             <div className="w-7 h-7 rounded-full bg-indigo-950 border border-indigo-700/70 flex items-center justify-center text-xs font-bold text-indigo-300 shrink-0">

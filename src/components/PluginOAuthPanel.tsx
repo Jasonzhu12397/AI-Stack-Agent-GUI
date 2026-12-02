@@ -65,6 +65,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   const [scopesInput, setScopesInput] = useState('');
   const [authUrlInput, setAuthUrlInput] = useState('');
   const [tokenUrlInput, setTokenUrlInput] = useState('');
+  const [userinfoUrlInput, setUserinfoUrlInput] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
 
@@ -74,6 +75,8 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   const runtimeOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const currentCallbackUrl = providers[0]?.redirect_uri || `${runtimeOrigin}/auth/callback`;
+  const sharedCallbackUrl =
+    'https://ais-pre-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback';
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -101,6 +104,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
             .filter(Boolean),
           auth_url: authUrlInput.trim() || undefined,
           token_url: tokenUrlInput.trim() || undefined,
+          userinfo_url: userinfoUrlInput.trim() || undefined,
         },
       });
       setEditingPluginId(null);
@@ -162,19 +166,74 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
           </button>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="min-w-0">
-            <div className="text-[11px] text-slate-400">标准 OAuth 2.0 Redirect / Callback URI（支持 `/auth/callback`）</div>
-            <div className="font-mono text-cyan-300 truncate mt-0.5">{currentCallbackUrl}</div>
+        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-400">开发环境 OAuth 2.0 Callback URI（Development）</div>
+              <div className="font-mono text-cyan-300 truncate mt-0.5">{currentCallbackUrl}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyText('cb', currentCallbackUrl)}
+              className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200 inline-flex items-center gap-1 shrink-0"
+            >
+              {copiedKey === 'cb' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedKey === 'cb' ? '已复制' : '复制开发回调地址'}</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void copyText('cb', currentCallbackUrl)}
-            className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200 inline-flex items-center gap-1 shrink-0"
-          >
-            {copiedKey === 'cb' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedKey === 'cb' ? '已复制' : '复制回调地址'}</span>
-          </button>
+          {currentCallbackUrl !== sharedCallbackUrl && (
+            <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] text-slate-400">分享预览环境 OAuth 2.0 Callback URI（Shared Preview）</div>
+                <div className="font-mono text-indigo-300 truncate mt-0.5">{sharedCallbackUrl}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyText('cb_shared', sharedCallbackUrl)}
+                className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200 inline-flex items-center gap-1 shrink-0"
+              >
+                {copiedKey === 'cb_shared' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'cb_shared' ? '已复制' : '复制共享回调地址'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 p-3 text-[11px] text-slate-300 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-slate-200">
+              AI Studio Secrets 变量名参考（点击复制键名，Secret 仅填写在服务端环境变量，勿在浏览器提交）
+            </span>
+            {!isAdmin && (
+              <span className="text-[10px] font-mono text-amber-300">
+                当前角色 {currentPrincipal?.role || 'GUEST'}（仅 PLATFORM_ADMIN / CONNECTOR_ADMIN 可登记公开 Client ID）
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+            {[
+              'GITHUB_OAUTH_CLIENT_ID',
+              'GITHUB_OAUTH_CLIENT_SECRET',
+              'FEISHU_OAUTH_CLIENT_ID',
+              'FEISHU_OAUTH_CLIENT_SECRET',
+              'DINGTALK_OAUTH_CLIENT_ID',
+              'DINGTALK_OAUTH_CLIENT_SECRET',
+              'SLACK_OAUTH_CLIENT_ID',
+              'SLACK_OAUTH_CLIENT_SECRET',
+              'OAUTH_CLIENT_ID',
+              'OAUTH_CLIENT_SECRET',
+            ].map((envName) => (
+              <button
+                key={envName}
+                type="button"
+                onClick={() => void copyText(envName, envName)}
+                className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 inline-flex items-center gap-1"
+              >
+                <span>{envName}</span>
+                {copiedKey === envName && <Check className="w-2.5 h-2.5 text-emerald-400" />}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -323,6 +382,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                       setScopesInput(prov.scopes.join(' '));
                       setAuthUrlInput(prov.auth_url);
                       setTokenUrlInput(prov.token_url);
+                      setUserinfoUrlInput('');
                     }}
                     className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap"
                   >
@@ -373,6 +433,13 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                         value={tokenUrlInput}
                         onChange={(e) => setTokenUrlInput(e.target.value)}
                         placeholder="https://provider.example.com/oauth/token"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={userinfoUrlInput}
+                        onChange={(e) => setUserinfoUrlInput(e.target.value)}
+                        placeholder="https://provider.example.com/oauth/userinfo (可选)"
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
                       />
                     </div>

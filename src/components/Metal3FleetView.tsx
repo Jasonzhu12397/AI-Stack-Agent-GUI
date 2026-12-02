@@ -5,6 +5,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { Metal3OfflineRepoPanel } from './Metal3OfflineRepoPanel';
+import { getActiveActorHeader, getAuthSessionToken } from '../utils/apiClient';
 import {
   Server,
   Cpu,
@@ -52,6 +54,7 @@ import {
   BellRing,
   ShieldAlert,
   Wrench,
+  Plus,
 } from 'lucide-react';
 import {
   BareMetalHost,
@@ -65,6 +68,8 @@ import {
   HostAlert,
   SupportedK8sVersion,
   SUPPORTED_K8S_VERSIONS,
+  KubeVirtOverview,
+  KubeOvnOverview,
 } from '../domain/metal3';
 
 interface Metal3FleetViewProps {
@@ -83,7 +88,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   // Active Main SubTab
-  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'dualagent' | 'multicni' | 'omni' | 'versions' | 'terminal' | 'cluster' | 'fleet' | 'ephnode'>('dashboard');
+  const [activeSubTab, setActiveSubTab] = useState<'dashboard' | 'dualagent' | 'multicni' | 'kubevirt' | 'omni' | 'versions' | 'terminal' | 'cluster' | 'fleet' | 'ephnode'>('dashboard');
 
   // Kubernetes Supported Versions & Fleet Upgrade State (v1.33 ~ v1.36)
   const [k8sVersions, setK8sVersions] = useState<SupportedK8sVersion[]>(SUPPORTED_K8S_VERSIONS);
@@ -111,6 +116,14 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   const [cniFleet, setCniFleet] = useState<any>(null);
   const [reconcilingCNI, setReconcilingCNI] = useState<boolean>(false);
   const [activeCniArtifact, setActiveCniArtifact] = useState<string>('00-multus.conf');
+  const [kubeOvnOverview, setKubeOvnOverview] = useState<KubeOvnOverview | null>(null);
+  const [kubeOvnNotice, setKubeOvnNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [ovnBusy, setOvnBusy] = useState<boolean>(false);
+  const [ovnFormName, setOvnFormName] = useState<string>('vnf-edge-vlan210');
+  const [ovnFormCidr, setOvnFormCidr] = useState<string>('10.252.210.0/24');
+  const [ovnFormType, setOvnFormType] = useState<'vlan' | 'geneve'>('vlan');
+  const [ovnFormVlan, setOvnFormVlan] = useState<number>(210);
+  const [ovnFormVpc, setOvnFormVpc] = useState<string>('vpc-vnf-3pp-core');
 
   // Talos Omni Rapid Deployment State
   const [omniProgress, setOmniProgress] = useState<any>(null);
@@ -124,7 +137,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   const [copiedManifest, setCopiedManifest] = useState<boolean>(false);
 
   // Packet Flow Simulator State
-  const [packetTrafficType, setPacketTrafficType] = useState<'GPU_RDMA_ROCEV2' | 'DPDK_USERSPACE_PMD' | 'POD_L2_VLAN200' | 'APISERVER_MGMT'>('GPU_RDMA_ROCEV2');
+  const [packetTrafficType, setPacketTrafficType] = useState<'GPU_RDMA_ROCEV2' | 'DPDK_USERSPACE_PMD' | 'KUBE_OVN_VNF_UNDERLAY' | 'POD_L2_VLAN200' | 'APISERVER_MGMT'>('GPU_RDMA_ROCEV2');
   const [packetSimResult, setPacketSimResult] = useState<any>(null);
   const [simulatingPacket, setSimulatingPacket] = useState<boolean>(false);
 
@@ -207,10 +220,38 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   const [simulatingAlert, setSimulatingAlert] = useState<boolean>(false);
   const [alertFeedback, setAlertFeedback] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
 
+  // KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20) State
+  const [kubevirtOverview, setKubevirtOverview] = useState<KubeVirtOverview | null>(null);
+  const [kubevirtNotice, setKubevirtNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [kvBusyVm, setKvBusyVm] = useState<string | null>(null);
+  const [showKvDeployModal, setShowKvDeployModal] = useState<boolean>(false);
+  const [kvFormName, setKvFormName] = useState<string>('vnf-3pp-upf-edge-04');
+  const [kvFormVendor, setKvFormVendor] = useState<string>('Ericsson / 3PP UPF');
+  const [kvFormRole, setKvFormRole] = useState<'3PP_UPF' | '3PP_SBC' | '3PP_NGFW' | '3PP_BNG' | '3PP_IMS'>('3PP_UPF');
+  const [kvFormNode, setKvFormNode] = useState<string>('bmh-worker-gpu-01');
+  const [kvFormCpu, setKvFormCpu] = useState<number>(8);
+  const [kvFormMem, setKvFormMem] = useState<number>(16);
+  const [kvFormHugepages, setKvFormHugepages] = useState<number>(8);
+  const [kvFormDisk, setKvFormDisk] = useState<number>(80);
+  const [kvFormSriov, setKvFormSriov] = useState<boolean>(true);
+  const [kvFormOvsDpdk, setKvFormOvsDpdk] = useState<boolean>(true);
+  const [kvFormOvnSubnet, setKvFormOvnSubnet] = useState<string>('vnf-underlay-vlan200');
+  const [kvYamlModal, setKvYamlModal] = useState<{ name: string; yaml: string } | null>(null);
+
   // Safe JSON Fetch utility to prevent JSON.parse syntax errors on non-JSON/HTML/corrupted network responses
   const safeJsonFetch = async (url: string, options?: RequestInit) => {
     try {
-      const res = await fetch(url, options);
+      const token = getAuthSessionToken();
+      const actorId = getActiveActorHeader();
+      const authHeaders: Record<string, string> = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(!token && actorId ? { 'X-Actor-ID': actorId } : {}),
+      };
+      const mergedHeaders = {
+        ...authHeaders,
+        ...(options?.headers as Record<string, string> | undefined),
+      };
+      const res = await fetch(url, { ...options, headers: mergedHeaders });
       const text = await res.text();
       if (!text || text.trim() === '') return { ok: res.ok, status: res.status, data: null };
       try {
@@ -227,7 +268,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   // Fetch Metal3 data from API
   const fetchMetal3Data = async () => {
     try {
-      const [ephRes, bmhRes, clRes, logsRes, agentRes, alertsRes, daRes, netRes, cniRes, cniFleetRes, omniRes, manRes, podDaemonsRes, podCodeRes, k8sVerRes] = await Promise.all([
+      const [ephRes, bmhRes, clRes, logsRes, agentRes, alertsRes, daRes, netRes, cniRes, cniFleetRes, omniRes, manRes, podDaemonsRes, podCodeRes, k8sVerRes, kvRes, ovnRes] = await Promise.all([
         safeJsonFetch('/api/v1/metal3/eph-node'),
         safeJsonFetch('/api/v1/metal3/bmh'),
         safeJsonFetch('/api/v1/metal3/clusters'),
@@ -243,6 +284,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
         safeJsonFetch('/api/v1/metal3/agents/pod-daemons'),
         safeJsonFetch('/api/v1/metal3/agents/pod-code'),
         safeJsonFetch('/api/v1/metal3/k8s-versions'),
+        safeJsonFetch('/api/v1/metal3/kubevirt'),
+        safeJsonFetch('/api/v1/metal3/kube-ovn'),
       ]);
 
       if (k8sVerRes?.data && Array.isArray(k8sVerRes.data)) {
@@ -332,11 +375,154 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
       if (podCodeRes?.files) {
         setPodFiles(podCodeRes.files);
       }
+      if (kvRes?.data) {
+        setKubevirtOverview(kvRes.data);
+      }
+      if (ovnRes?.data) {
+        setKubeOvnOverview(ovnRes.data);
+      }
     } catch (err) {
       console.error('Failed to fetch metal3 data:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleCreateKubeOvnSubnet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOvnBusy(true);
+    setKubeOvnNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/kube-ovn/subnets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: ovnFormName,
+          vpc: ovnFormVpc,
+          cidr: ovnFormCidr,
+          network_type: ovnFormType,
+          vlan_id: ovnFormType === 'vlan' ? ovnFormVlan : undefined,
+        }),
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || res.error || '创建 Kube-OVN 子网失败');
+      }
+      setKubeOvnNotice({ type: 'success', message: `已创建 Kube-OVN 子网 ${ovnFormName} (${ovnFormCidr})` });
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setKubeOvnNotice({ type: 'error', message: err?.message || '创建 Kube-OVN 子网失败' });
+    } finally {
+      setOvnBusy(false);
+    }
+  };
+
+  const handleDeleteKubeOvnSubnet = async (name: string) => {
+    setOvnBusy(true);
+    setKubeOvnNotice(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/kube-ovn/subnets/${encodeURIComponent(name)}`, {
+        method: 'DELETE',
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || res.error || '删除 Kube-OVN 子网失败');
+      }
+      setKubeOvnNotice({ type: 'success', message: `已删除 Kube-OVN 子网 ${name}` });
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setKubeOvnNotice({ type: 'error', message: err?.message || '删除 Kube-OVN 子网失败' });
+    } finally {
+      setOvnBusy(false);
+    }
+  };
+
+  const handleCreateKubeVirtVm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setKvBusyVm('__creating__');
+    setKubevirtNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/kubevirt/vms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: kvFormName,
+          vnf_vendor: kvFormVendor,
+          vnf_role: kvFormRole,
+          node_name: kvFormNode,
+          cpu_cores: kvFormCpu,
+          cpu_pinning: true,
+          memory_gi: kvFormMem,
+          hugepages_1gi: kvFormHugepages,
+          disk_gi: kvFormDisk,
+          attach_sriov: kvFormSriov,
+          attach_ovs_dpdk: kvFormOvsDpdk,
+          kube_ovn_subnet: kvFormOvnSubnet,
+        }),
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || res.error || '创建 VNF 虚拟机失败');
+      }
+      setKubevirtNotice({ type: 'success', message: `已创建 KubeVirt 3PP VNF 虚拟机 ${kvFormName}` });
+      setShowKvDeployModal(false);
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setKubevirtNotice({ type: 'error', message: err?.message || '创建 KubeVirt 虚拟机失败' });
+    } finally {
+      setKvBusyVm(null);
+    }
+  };
+
+  const handleKubeVirtAction = async (name: string, action: 'start' | 'stop' | 'restart' | 'live-migrate') => {
+    setKvBusyVm(name);
+    setKubevirtNotice(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/kubevirt/vms/${encodeURIComponent(name)}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || res.error || `操作 ${action} 失败`);
+      }
+      setKubevirtNotice({
+        type: 'success',
+        message: `虚拟机 ${name} 已执行 ${action}（当前节点: ${res.data?.node_name}，状态: ${res.data?.status}）`,
+      });
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setKubevirtNotice({ type: 'error', message: err?.message || 'KubeVirt 生命周期操作失败' });
+    } finally {
+      setKvBusyVm(null);
+    }
+  };
+
+  const handleInspectKvYaml = async (name: string) => {
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/kubevirt/vms/${encodeURIComponent(name)}/manifest`);
+      if (res?.data?.yaml) {
+        setKvYamlModal({ name, yaml: res.data.yaml });
+      }
+    } catch (err) {
+      console.error('Failed to fetch KubeVirt YAML:', err);
+    }
+  };
+
+  const handleDeleteKvVm = async (name: string) => {
+    setKvBusyVm(name);
+    setKubevirtNotice(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/kubevirt/vms/${encodeURIComponent(name)}`, {
+        method: 'DELETE',
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || res.error || '删除失败');
+      }
+      setKubevirtNotice({ type: 'success', message: `已下线并移除 KubeVirt VirtualMachine ${name}` });
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setKubevirtNotice({ type: 'error', message: err?.message || '删除 KubeVirt 虚拟机失败' });
+    } finally {
+      setKvBusyVm(null);
     }
   };
 
@@ -549,7 +735,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
   };
 
   // Packet Flow Simulation (Multi-CNI & Dual Network)
-  const handleSimulatePacketFlow = async (trafficType?: 'GPU_RDMA_ROCEV2' | 'DPDK_USERSPACE_PMD' | 'POD_L2_VLAN200' | 'APISERVER_MGMT') => {
+  const handleSimulatePacketFlow = async (trafficType?: 'GPU_RDMA_ROCEV2' | 'DPDK_USERSPACE_PMD' | 'KUBE_OVN_VNF_UNDERLAY' | 'POD_L2_VLAN200' | 'APISERVER_MGMT') => {
     const tType = trafficType || packetTrafficType;
     try {
       setSimulatingPacket(true);
@@ -1545,7 +1731,23 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
           <Network className="w-4 h-4 text-emerald-300" />
           <span>{t.tabMetal3MultiCNI}</span>
           <span className="px-1.5 py-0.2 rounded bg-emerald-950 border border-emerald-800 text-emerald-300 text-[10px] font-mono font-bold">
-            4-CNI Mesh
+            5-CNI Mesh
+          </span>
+        </button>
+
+        {/* Tab: KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20) */}
+        <button
+          onClick={() => setActiveSubTab('kubevirt')}
+          className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
+            activeSubTab === 'kubevirt'
+              ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-md shadow-sky-600/30'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+          }`}
+        >
+          <Monitor className="w-4 h-4 text-sky-300" />
+          <span>{language === 'zh' ? 'KubeVirt (3PP VNFs)' : 'KubeVirt (3PP VNFs)'}</span>
+          <span className="px-1.5 py-0.2 rounded bg-sky-950 border border-sky-800 text-sky-300 text-[10px] font-mono font-bold">
+            CNIS 1.20 · VNF
           </span>
         </button>
 
@@ -1612,7 +1814,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
           <span>{language === 'zh' ? 'BareMetalHost 资产台账' : 'BMH Asset Spec Table'}</span>
         </button>
 
-        {/* Tab 5: Ephemeral Node Architecture */}
+        {/* Tab 5: Ephemeral Node Architecture & EPH-Live OS Offline Repo */}
         <button
           onClick={() => setActiveSubTab('ephnode')}
           className={`px-3.5 py-2 text-xs font-medium rounded-lg flex items-center gap-2 transition cursor-pointer ${
@@ -1621,8 +1823,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
           }`}
         >
-          <Cpu className="w-4 h-4" />
-          <span>{language === 'zh' ? '引导节点 (eph-node) 架构' : 'Eph-Node Architecture'}</span>
+          <Cpu className="w-4 h-4 text-cyan-300" />
+          <span>{language === 'zh' ? 'EPH-Live OS · 离线部署' : 'EPH-Live OS & Offline Deploy'}</span>
+          <span className="px-1.5 py-0.2 rounded bg-cyan-950 border border-cyan-800 text-cyan-300 text-[10px] font-mono font-bold">
+            RAM Pod
+          </span>
         </button>
 
         {/* Tab 2: Terminal & Multi-Stream Output */}
@@ -2959,6 +3164,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
               </div>
             </div>
           </div>
+
+          <Metal3OfflineRepoPanel ephLiveOs={ephNode?.eph_live_os} />
         </div>
       )}
 
@@ -3609,9 +3816,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     DUAL-NETWORK & MULTI-CNI MESH OPERATIONAL
                   </span>
-                  <span className="text-slate-500 text-xs">|</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-800 text-amber-300 text-[10px] font-mono">
+                    Simulation Baseline · 非直连物理 OVN/DPDK
+                  </span>
                   <span className="text-xs text-emerald-300 font-mono">
-                    Multus v4.1 + Calico v3.28 + OVS-DPDK v2.17 + Multi-DPDK/SR-IOV
+                    Multus v4.1 + Calico v3.28 + Kube-OVN {kubeOvnOverview?.version || 'v1.13.4'} + OVS-DPDK + SR-IOV
                   </span>
                 </div>
                 <h2 className="text-xl font-bold text-white tracking-tight">{t.multiCNITitle}</h2>
@@ -3730,23 +3939,23 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
             </div>
           </div>
 
-          {/* 4-CNI Coexistence Architecture Matrix */}
+          {/* 5-CNI Coexistence Architecture Matrix */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <h3 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">
                 <Network className="w-4 h-4 text-emerald-400" />
                 <span>
                   {language === 'zh'
-                    ? '多 CNI 融合协同工作矩阵 (Multus + Calico + OVS-DPDK + 多路 DPDK / SR-IOV)'
-                    : 'Multi-CNI Coexistence Operational Matrix (Multus + Calico + OVS-DPDK + Multi-DPDK/SR-IOV)'}
+                    ? '多 CNI 融合协同工作矩阵 (Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV)'
+                    : 'Multi-CNI Coexistence Operational Matrix (Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV)'}
                 </span>
               </h3>
               <span className="text-xs text-slate-400 font-mono">
-                {multiCNI?.multus?.config?.delegates?.length || 4} Delegates Running Simultaneously
+                {multiCNI?.multus?.config?.delegates?.length || 5} Delegates Running Simultaneously
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 pt-2">
               {/* 1. Multus */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
@@ -3761,12 +3970,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                   <div className="text-xs font-bold text-white">Meta-Plugin Multi-NIC</div>
                   <div className="text-[11px] text-slate-400 mt-1">
                     {language === 'zh'
-                      ? '多网卡附着调度器，为单 Pod 同步注入 Calico 主网卡、OVS-DPDK 与多路 DPDK/SR-IOV 网卡'
-                      : 'Meta-plugin attaching primary Calico eth0 plus OVS-DPDK & multiple DPDK/SR-IOV NICs'}
+                      ? '多网卡附着调度器，为 Pod/VMI 同步注入 Calico、Kube-OVN、OVS-DPDK 与 SR-IOV 网卡'
+                      : 'Meta-plugin attaching primary Calico eth0 plus Kube-OVN, OVS-DPDK & SR-IOV NICs'}
                   </div>
                 </div>
                 <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono text-slate-400">
-                  <div>Delegates: {(multiCNI?.multus?.config?.delegates || ['calico', 'ovs-dpdk', 'dpdk-sriov-pf0', 'sriov-rocev2-pf1']).join(', ')}</div>
+                  <div>Delegates: {(multiCNI?.multus?.config?.delegates || ['calico', 'kube-ovn', 'ovs-dpdk', 'sriov-pf0']).join(', ')}</div>
                   <div className="text-purple-300">CRD: NetworkAttachmentDefinition</div>
                 </div>
               </div>
@@ -3791,11 +4000,35 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 </div>
                 <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono text-slate-400">
                   <div>Version: {multiCNI?.calico?.version || 'v3.28.1'} • Latency {multiCNI?.calico?.latency || '~12µs'}</div>
-                  <div className="text-indigo-300">IP Pool: {multiCNI?.calico?.config?.ipPools?.[0] || '172.16.0.0/16'}</div>
+                  <div className="text-indigo-300">IP Pool: {multiCNI?.calico?.config?.ipPools?.[0] || '10.244.100.0/24'}</div>
                 </div>
               </div>
 
-              {/* 3. OVS-DPDK */}
+              {/* 3. Kube-OVN */}
+              <div className="bg-slate-950 border border-sky-800/80 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-bold font-mono text-sky-300 px-2 py-0.5 rounded bg-sky-950 border border-sky-700">
+                      KUBE-OVN
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-400">
+                      {kubeOvnOverview?.version || 'v1.13.4'} ACTIVE
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-white">OVN VPC + Underlay VLAN</div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    {language === 'zh'
+                      ? 'OVN 分布式 SDN：多租户 VPC、Underlay VLAN 200 (U2O)、固定 IP 与 KubeVirt 热迁移'
+                      : 'OVN SDN fabric: Multi-tenant VPC, Underlay VLAN 200 (U2O) & KubeVirt fixed IPAM'}
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono text-slate-400">
+                  <div>VPCs: {kubeOvnOverview?.summary.total_vpcs ?? 2} • Subnets: {kubeOvnOverview?.summary.total_subnets ?? 4}</div>
+                  <div className="text-sky-300">OVN {kubeOvnOverview?.ovn_version || '24.09'} • Geneve + VLAN</div>
+                </div>
+              </div>
+
+              {/* 4. OVS-DPDK */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -3819,7 +4052,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 </div>
               </div>
 
-              {/* 4. Multi-DPDK & SR-IOV */}
+              {/* 5. Multi-DPDK & SR-IOV */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -3906,6 +4139,212 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
             </div>
           </div>
 
+          {/* Kube-OVN VPC, Underlay VLAN & Subnet Governance Panel */}
+          <div className="bg-slate-900 border border-sky-800/60 rounded-2xl p-6 shadow-xl space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="px-2 py-0.5 rounded bg-sky-950 border border-sky-700 text-sky-300 text-[10px] font-mono font-bold">
+                    KUBE-OVN {kubeOvnOverview?.version || 'v1.13.4'} · OVN {kubeOvnOverview?.ovn_version || '24.09'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-800 text-amber-300 text-[10px] font-mono">
+                    Simulation Baseline · U2O + KubeVirt IPAM
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-white">
+                  {language === 'zh'
+                    ? 'Kube-OVN VPC 多租户隔离、Underlay VLAN 与 KubeVirt 虚机固定 IP 编排'
+                    : 'Kube-OVN VPC, Underlay VLAN & KubeVirt Fixed-IP Orchestration'}
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-300">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
+                  VPC: <strong className="text-sky-300">{kubeOvnOverview?.summary.total_vpcs ?? 2}</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
+                  Underlay VLAN: <strong className="text-emerald-300">{kubeOvnOverview?.summary.underlay_vlan_subnets ?? 1}</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
+                  已分配 IP: <strong className="text-cyan-300">{kubeOvnOverview?.summary.allocated_pod_vnf_ips ?? 88}</strong>
+                </span>
+              </div>
+            </div>
+
+            {kubeOvnNotice && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
+                  kubeOvnNotice.type === 'success'
+                    ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200'
+                    : 'bg-rose-950/50 border-rose-800 text-rose-200'
+                }`}
+              >
+                <span>{kubeOvnNotice.message}</span>
+                <button type="button" onClick={() => setKubeOvnNotice(null)} className="text-slate-400 hover:text-white">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* OVN Control Plane Components */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {(kubeOvnOverview?.components || []).map((c) => (
+                <div key={c.name} className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono font-bold text-white truncate">{c.name}</span>
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[10px] font-mono shrink-0">
+                      {c.ready_replicas}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-1 line-clamp-2">{c.role}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Subnets Table */}
+              <div className="lg:col-span-8 overflow-x-auto border border-slate-800 rounded-xl bg-slate-950/70">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-950 text-slate-400 border-b border-slate-800 text-[11px] font-mono">
+                    <tr>
+                      <th className="px-3 py-2">Subnet / LogicalSwitch</th>
+                      <th className="px-3 py-2">VPC</th>
+                      <th className="px-3 py-2">CIDR / Gateway</th>
+                      <th className="px-3 py-2">模式 (Type / U2O)</th>
+                      <th className="px-3 py-2">已用 IP</th>
+                      <th className="px-3 py-2 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 font-mono">
+                    {(kubeOvnOverview?.subnets || []).map((sub) => (
+                      <tr key={sub.name} className="hover:bg-slate-900/50">
+                        <td className="px-3 py-2.5 text-white font-semibold">{sub.name}</td>
+                        <td className="px-3 py-2.5 text-sky-300">{sub.vpc}</td>
+                        <td className="px-3 py-2.5">
+                          <div className="text-slate-200">{sub.cidr}</div>
+                          <div className="text-[10px] text-slate-500">GW {sub.gateway}</div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                              sub.network_type === 'vlan'
+                                ? 'bg-amber-950/60 text-amber-300 border-amber-800'
+                                : 'bg-indigo-950/60 text-indigo-300 border-indigo-800'
+                            }`}
+                          >
+                            {sub.network_type === 'vlan' ? `VLAN ${sub.vlan_id}` : 'Geneve'}
+                          </span>
+                          {sub.u2o_interconnection && (
+                            <span className="ml-1 px-1 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800 text-[10px]">
+                              U2O
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-cyan-300">
+                          {sub.used_ips} / {sub.used_ips + sub.available_ips}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          {sub.name !== 'ovn-default' && sub.name !== 'join' ? (
+                            <button
+                              type="button"
+                              disabled={ovnBusy}
+                              onClick={() => void handleDeleteKubeOvnSubnet(sub.name)}
+                              className="p-1 rounded bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700 cursor-pointer"
+                              title={`删除子网 ${sub.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">System</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Create Kube-OVN Subnet Form */}
+              <form
+                onSubmit={(e) => void handleCreateKubeOvnSubnet(e)}
+                className="lg:col-span-4 p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-xs"
+              >
+                <div className="font-bold text-white flex items-center justify-between">
+                  <span>新建 Kube-OVN Subnet</span>
+                  <span className="text-[10px] font-mono text-sky-300">kubeovn.io/v1</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">子网名称</label>
+                    <input
+                      type="text"
+                      required
+                      value={ovnFormName}
+                      onChange={(e) => setOvnFormName(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">所属 VPC</label>
+                    <select
+                      value={ovnFormVpc}
+                      onChange={(e) => setOvnFormVpc(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    >
+                      {(kubeOvnOverview?.vpcs || [{ name: 'vpc-vnf-3pp-core' }, { name: 'ovn-default' }]).map((v) => (
+                        <option key={v.name} value={v.name}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[10px] text-slate-400 mb-1">CIDR 网段</label>
+                    <input
+                      type="text"
+                      required
+                      value={ovnFormCidr}
+                      onChange={(e) => setOvnFormCidr(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">网络模式</label>
+                    <select
+                      value={ovnFormType}
+                      onChange={(e) => setOvnFormType(e.target.value as 'vlan' | 'geneve')}
+                      className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    >
+                      <option value="vlan">Underlay VLAN</option>
+                      <option value="geneve">Geneve Overlay</option>
+                    </select>
+                  </div>
+                </div>
+                {ovnFormType === 'vlan' && (
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">VLAN Tag ID (1-4094)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4094}
+                      value={ovnFormVlan}
+                      onChange={(e) => setOvnFormVlan(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono"
+                    />
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={ovnBusy}
+                  className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition cursor-pointer"
+                >
+                  {ovnBusy ? '下发中...' : '下发 Kube-OVN 子网 CRD'}
+                </button>
+              </form>
+            </div>
+          </div>
+
           {/* Live Packet Flow Test Feedback Card */}
           {cniTestResults && (
             <div className="bg-emerald-950/30 border border-emerald-800/80 rounded-2xl p-6 shadow-xl space-y-4">
@@ -3918,10 +4357,10 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                       : 'Multi-CNI Real-Time Packet Benchmark Report'}
                   </span>
                 </div>
-                <span className="text-xs text-emerald-300 font-mono">All 5 Planes Validated (Multus + Calico + OVS-DPDK + DPDK PMD + SR-IOV)</span>
+                <span className="text-xs text-emerald-300 font-mono">All Planes Validated (Multus + Calico + Kube-OVN + OVS-DPDK + DPDK + SR-IOV)</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs font-mono">
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                   <span className="text-slate-400 block mb-1">Multus Dispatch</span>
                   <span className="text-purple-300 font-bold">{cniTestResults.multus?.dispatch_time}</span>
@@ -3931,6 +4370,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                   <span className="text-slate-400 block mb-1">Calico Routing</span>
                   <span className="text-indigo-300 font-bold">{cniTestResults.calico?.latency_ms} ms</span>
                   <span className="text-[10px] text-emerald-400 block mt-1">{cniTestResults.calico?.bgp_peers}</span>
+                </div>
+                <div className="bg-slate-950 border border-sky-800/80 rounded-xl p-3">
+                  <span className="text-slate-400 block mb-1">Kube-OVN SDN</span>
+                  <span className="text-sky-300 font-bold">{cniTestResults.kube_ovn?.latency_ms ?? 0.09} ms</span>
+                  <span className="text-[10px] text-sky-400 block mt-1">{cniTestResults.kube_ovn?.ovn_mode || 'Geneve + VLAN200 U2O'}</span>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                   <span className="text-slate-400 block mb-1">OVS-DPDK Bridge</span>
@@ -3981,7 +4425,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
             </div>
 
             {/* Protocol Selector Tabs */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
               <button
                 onClick={() => handleSimulatePacketFlow('GPU_RDMA_ROCEV2')}
                 className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
@@ -4015,6 +4459,22 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
               </button>
 
               <button
+                onClick={() => handleSimulatePacketFlow('KUBE_OVN_VNF_UNDERLAY')}
+                className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                  packetTrafficType === 'KUBE_OVN_VNF_UNDERLAY'
+                    ? 'bg-sky-950/40 border-sky-600/80 shadow-md shadow-sky-900/20'
+                    : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-bold text-sky-300 font-mono">3. Kube-OVN Underlay</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800 font-mono">4.6µs</span>
+                </div>
+                <div className="text-[11px] text-slate-300 font-medium">OVN VPC + KubeVirt VMI</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">VLAN 200 U2O • BGP ECMP • ACL</div>
+              </button>
+
+              <button
                 onClick={() => handleSimulatePacketFlow('POD_L2_VLAN200')}
                 className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
                   packetTrafficType === 'POD_L2_VLAN200'
@@ -4023,7 +4483,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-bold text-cyan-300 font-mono">3. OVS-DPDK L2 Bridge</span>
+                  <span className="text-xs font-bold text-cyan-300 font-mono">4. OVS-DPDK L2 Bridge</span>
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-mono">8.4µs</span>
                 </div>
                 <div className="text-[11px] text-slate-300 font-medium">OVS netdev vhost (net1)</div>
@@ -4039,7 +4499,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-bold text-indigo-300 font-mono">4. Calico Control Plane</span>
+                  <span className="text-xs font-bold text-indigo-300 font-mono">5. Calico Control Plane</span>
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-400 border border-indigo-800 font-mono">82µs</span>
                 </div>
                 <div className="text-[11px] text-slate-300 font-medium">Calico Primary (eth0)</div>
@@ -4114,8 +4574,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                   </div>
                   <h3 className="text-sm font-bold text-white tracking-tight">
                     {language === 'zh'
-                      ? 'Metal3 机群 CNI 声明式状态机与多网卡收敛监控 (Calico / Multus / SR-IOV)'
-                      : 'Metal3 Fleet CNI Reconciled State Machine (Calico / Multus / SR-IOV)'}
+                      ? 'Metal3 机群 CNI 声明式状态机与多网卡收敛监控 (Calico / Kube-OVN / Multus / SR-IOV)'
+                      : 'Metal3 Fleet CNI Reconciled State Machine (Calico / Kube-OVN / Multus / SR-IOV)'}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {language === 'zh'
@@ -4125,6 +4585,13 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => handleInjectCNIDrift('bmh-worker-k8s-01', 'kube-ovn')}
+                    disabled={reconcilingCNI}
+                    className="px-3 py-2 rounded-xl bg-sky-950/70 hover:bg-sky-900/70 border border-sky-700/80 text-sky-300 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {language === 'zh' ? '模拟 Kube-OVN 漂移' : 'Inject Kube-OVN Drift'}
+                  </button>
                   <button
                     onClick={() => handleInjectCNIDrift('bmh-worker-k8s-01', 'sriov-dpdk')}
                     disabled={reconcilingCNI}
@@ -4157,7 +4624,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                       <th className="px-3 py-2.5">Host</th>
                       <th className="px-3 py-2.5">Role</th>
                       <th className="px-3 py-2.5">Phase</th>
-                      <th className="px-3 py-2.5">Bound Interfaces (Calico / OVS-DPDK / SR-IOV)</th>
+                      <th className="px-3 py-2.5">Bound Interfaces (Calico / Kube-OVN / OVS-DPDK / SR-IOV)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -4235,6 +4702,240 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* --- SUBTAB: KUBEVIRT FOR 3PP VNFS (CNIS 26 OCT 1.20) --- */}
+      {/* ========================================================================= */}
+      {activeSubTab === 'kubevirt' && (
+        <div className="space-y-6">
+          <div className="bg-gradient-to-r from-slate-900 via-sky-950/40 to-slate-900 border border-sky-800/60 rounded-2xl p-6 shadow-xl">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span className="px-2.5 py-0.5 rounded bg-sky-950 border border-sky-700 text-sky-300 text-[10px] font-mono font-bold flex items-center gap-1.5">
+                    <Monitor className="w-3.5 h-3.5" />
+                    CNIS 26 Oct (1.20) · KubeVirt {kubevirtOverview?.platform.kubevirt_version || 'v1.4.0'} + CDI {kubevirtOverview?.platform.cdi_version || 'v1.60.3'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-800 text-amber-300 text-[10px] font-mono">
+                    Simulation Baseline · 非直连物理机 KVM
+                  </span>
+                </div>
+                <h2 className="text-xl font-bold text-white tracking-tight">
+                  {language === 'zh' ? 'KubeVirt for 3PP VNFs 虚机与容器融合编排平台' : 'KubeVirt for 3PP VNFs Virtualization Control Plane'}
+                </h2>
+                <p className="text-xs text-slate-300 max-w-3xl mt-1 leading-relaxed">
+                  {language === 'zh'
+                    ? '在 Metal3 BareMetal Kubernetes 底座上统一调度第三方电信 VNF（UPF / SBC / VM-Series NGFW）虚拟机与云原生容器，直接绑定 CPU Pinning、1Gi HugePages、Multus OVS-DPDK 与 Mellanox SR-IOV VF。'
+                    : 'Run 3PP Telco VNFs (UPF / SBC / NGFW) as KubeVirt VirtualMachines on BareMetal Kubernetes with CPU Pinning, 1Gi HugePages, Multus OVS-DPDK, and SR-IOV VF bindings.'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowKvDeployModal(true)}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-sky-600/25 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{language === 'zh' ? '部署 3PP VNF VM' : 'Deploy 3PP VNF VM'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {kubevirtNotice && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                kubevirtNotice.type === 'success'
+                  ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200'
+                  : 'bg-rose-950/50 border-rose-800 text-rose-200'
+              }`}
+            >
+              <span>{kubevirtNotice.message}</span>
+              <button type="button" onClick={() => setKubevirtNotice(null)} className="text-slate-400 hover:text-white">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Resource KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
+              <div className="text-[11px] text-slate-400">运行中 3PP VNF 虚机</div>
+              <div className="text-xl font-bold text-white font-mono mt-1">
+                {kubevirtOverview?.summary.running_vms ?? 0} / {kubevirtOverview?.summary.total_vms ?? 0}
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
+              <div className="text-[11px] text-slate-400">已绑定独占 vCPU (CPU Pinning)</div>
+              <div className="text-xl font-bold text-sky-400 font-mono mt-1">
+                {kubevirtOverview?.summary.allocated_vcpus ?? 0} Cores
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
+              <div className="text-[11px] text-slate-400">已分配大页内存 (1Gi HugePages)</div>
+              <div className="text-xl font-bold text-emerald-400 font-mono mt-1">
+                {kubevirtOverview?.summary.allocated_hugepages_1gi ?? 0} Gi / {kubevirtOverview?.summary.allocated_memory_gi ?? 0} Gi
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
+              <div className="text-[11px] text-slate-400">SR-IOV VF 直通网卡数</div>
+              <div className="text-xl font-bold text-indigo-300 font-mono mt-1">
+                {kubevirtOverview?.summary.sriov_vf_count ?? 0} VFs
+              </div>
+            </div>
+          </div>
+
+          {/* KubeVirt & CDI Control Plane Component Health */}
+          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <span className="text-xs font-bold text-white">KubeVirt + CDI 控制面组件健康度 (kubevirt / cdi)</span>
+              <span className="text-[11px] font-mono text-slate-400">
+                {kubevirtOverview?.platform.hardware_virtualization || '/dev/kvm + IOMMU'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(kubevirtOverview?.platform.components || []).map((comp) => (
+                <div key={comp.name} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-start justify-between gap-2 text-xs">
+                  <div>
+                    <div className="font-mono font-bold text-white">{comp.name}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{comp.role}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[10px] font-mono">
+                      {comp.status} ({comp.ready_replicas})
+                    </span>
+                    <div className="text-[10px] font-mono text-slate-500 mt-1">{comp.namespace} · {comp.version}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 3PP VNF VirtualMachine Fleet Table */}
+          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-white">3PP VNF VirtualMachine 实例台账</h3>
+              <span className="text-[11px] font-mono text-slate-400">VirtualMachine / VirtualMachineInstance CRD</span>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-800 rounded-xl bg-slate-950/60">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-950 text-slate-400 border-b border-slate-800 text-[11px] font-mono">
+                  <tr>
+                    <th className="px-3.5 py-2.5">VM / 3PP VNF 角色</th>
+                    <th className="px-3.5 py-2.5">宿主机 (BMH)</th>
+                    <th className="px-3.5 py-2.5">算力 / 大页内存</th>
+                    <th className="px-3.5 py-2.5">Multi-CNI 与 SR-IOV 绑定</th>
+                    <th className="px-3.5 py-2.5">状态</th>
+                    <th className="px-3.5 py-2.5 text-right">生命周期操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {(kubevirtOverview?.vms || []).map((vm) => (
+                    <tr key={vm.name} className="hover:bg-slate-900/50">
+                      <td className="px-3.5 py-3">
+                        <div className="font-mono font-bold text-white">{vm.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {vm.vnf_vendor} · <span className="font-mono text-sky-300">{vm.vnf_role}</span> ({vm.namespace})
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-3 font-mono text-cyan-300">{vm.node_name}</td>
+                      <td className="px-3.5 py-3 font-mono text-[11px] text-slate-200">
+                        <div>{vm.cpu_cores} vCPU {vm.cpu_pinning ? '(Pinned)' : ''} / {vm.memory_gi}Gi</div>
+                        <div className="text-slate-400">HugePages: {vm.hugepages_1gi}Gi · Disk: {vm.disk_gi}Gi</div>
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {vm.kube_ovn_subnet && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono border bg-sky-950/70 text-sky-300 border-sky-800">
+                              OVN: {vm.kube_ovn_subnet}
+                            </span>
+                          )}
+                          {vm.nic_bindings.map((nic) => (
+                            <span
+                              key={nic.name}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                                nic.interface_model === 'sriov'
+                                  ? 'bg-indigo-950/60 text-indigo-300 border-indigo-800'
+                                  : nic.interface_model === 'ovs-dpdk'
+                                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                              }`}
+                            >
+                              {nic.name} ({nic.interface_model.toUpperCase()} MTU {nic.mtu})
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                            vm.status === 'Running'
+                              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                              : 'bg-slate-900 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {vm.status}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          {vm.status !== 'Running' ? (
+                            <button
+                              type="button"
+                              disabled={kvBusyVm === vm.name}
+                              onClick={() => void handleKubeVirtAction(vm.name, 'start')}
+                              className="px-2 py-1 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                            >
+                              启动
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={kvBusyVm === vm.name}
+                                onClick={() => void handleKubeVirtAction(vm.name, 'live-migrate')}
+                                className="px-2 py-1 rounded bg-sky-600/90 hover:bg-sky-500 text-white text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                              >
+                                热迁移
+                              </button>
+                              <button
+                                type="button"
+                                disabled={kvBusyVm === vm.name}
+                                onClick={() => void handleKubeVirtAction(vm.name, 'stop')}
+                                className="px-2 py-1 rounded bg-amber-700/80 hover:bg-amber-600 text-white text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                              >
+                                停止
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectKvYaml(vm.name)}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-mono whitespace-nowrap cursor-pointer"
+                          >
+                            YAML
+                          </button>
+                          <button
+                            type="button"
+                            disabled={kvBusyVm === vm.name}
+                            onClick={() => void handleDeleteKvVm(vm.name)}
+                            className="p-1 rounded bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700 shrink-0 cursor-pointer"
+                            title="删除 VM"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -5789,6 +6490,198 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({ currentPrincip
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* KubeVirt Deploy 3PP VNF Modal */}
+      {showKvDeployModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl relative space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowKvDeployModal(false)}
+              className="absolute right-4 top-4 text-slate-400 hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center text-white">
+                <Monitor className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">部署 3PP VNF VirtualMachine (KubeVirt)</h3>
+                <p className="text-xs text-slate-400">基于 CNIS 26 Oct (1.20) 基线 · 模拟编排基线</p>
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleCreateKubeVirtVm(e)} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 mb-1">VM DNS 名称</label>
+                  <input
+                    type="text"
+                    required
+                    value={kvFormName}
+                    onChange={(e) => setKvFormName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">3PP VNF 角色</label>
+                  <select
+                    value={kvFormRole}
+                    onChange={(e) => setKvFormRole(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                  >
+                    <option value="3PP_UPF">3PP_UPF (5G Core User Plane)</option>
+                    <option value="3PP_SBC">3PP_SBC (Session Border Controller)</option>
+                    <option value="3PP_NGFW">3PP_NGFW (Virtual Firewall)</option>
+                    <option value="3PP_BNG">3PP_BNG (Broadband Gateway)</option>
+                    <option value="3PP_IMS">3PP_IMS (Core IMS)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 mb-1">3PP 供应商</label>
+                  <input
+                    type="text"
+                    value={kvFormVendor}
+                    onChange={(e) => setKvFormVendor(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">调度裸金属宿主机</label>
+                  <select
+                    value={kvFormNode}
+                    onChange={(e) => setKvFormNode(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  >
+                    {(hosts.length > 0 ? hosts : [{ name: 'bmh-worker-gpu-01' }, { name: 'bmh-worker-gpu-02' }]).map((h) => (
+                      <option key={h.name} value={h.name}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <label className="block text-slate-300 mb-1">vCPU</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={128}
+                    value={kvFormCpu}
+                    onChange={(e) => setKvFormCpu(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">内存 (Gi)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={512}
+                    value={kvFormMem}
+                    onChange={(e) => setKvFormMem(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">1Gi 大页</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={kvFormMem}
+                    value={kvFormHugepages}
+                    onChange={(e) => setKvFormHugepages(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">CDI 卷 (Gi)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={4096}
+                    value={kvFormDisk}
+                    onChange={(e) => setKvFormDisk(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 mb-1">Kube-OVN LogicalSwitch / 子网绑定</label>
+                <select
+                  value={kvFormOvnSubnet}
+                  onChange={(e) => setKvFormOvnSubnet(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono"
+                >
+                  {(kubeOvnOverview?.subnets || [
+                    { name: 'vnf-underlay-vlan200', cidr: '10.250.10.0/24', network_type: 'vlan' },
+                    { name: 'vnf-sec-geneve-vpc', cidr: '10.251.20.0/24', network_type: 'geneve' },
+                    { name: 'ovn-default', cidr: '10.16.0.0/16', network_type: 'geneve' },
+                  ]).map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name} ({s.cidr} · {s.network_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={kvFormOvsDpdk} onChange={(e) => setKvFormOvsDpdk(e.target.checked)} />
+                  <span>绑定 Multus OVS-DPDK (VLAN 200)</span>
+                </label>
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={kvFormSriov} onChange={(e) => setKvFormSriov(e.target.checked)} />
+                  <span>绑定 Mellanox SR-IOV VF (VLAN 201)</span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowKvDeployModal(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={kvBusyVm === '__creating__'}
+                  className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                >
+                  {kvBusyVm === '__creating__' ? '创建中...' : '确认部署 VNF VM'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* KubeVirt VirtualMachine YAML Manifest Modal */}
+      {kvYamlModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="text-sm font-bold text-white font-mono">
+                VirtualMachine CRD Manifest · {kvYamlModal.name}
+              </div>
+              <button type="button" onClick={() => setKvYamlModal(null)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-sky-200 overflow-x-auto max-h-[65vh]">
+              {kvYamlModal.yaml}
+            </pre>
           </div>
         </div>
       )}

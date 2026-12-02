@@ -66,12 +66,14 @@ export interface KnowledgeCollection {
 }
 
 export interface ExecutionTargetInfo {
-  id: 'cloud-sandbox' | 'eph-bootstrap' | 'target-control-plane' | 'local-desktop';
+  id: 'external-ai' | 'cloud-sandbox' | 'eph-bootstrap' | 'target-control-plane' | 'local-desktop';
   name: string;
   name_zh: string;
-  kind: 'CLOUD' | 'INFRA_BOOTSTRAP' | 'INFRA_TARGET' | 'LOCAL';
+  kind: 'EXTERNAL_AI' | 'CLOUD' | 'INFRA_BOOTSTRAP' | 'INFRA_TARGET' | 'LOCAL';
   available: boolean;
   status: 'CONNECTED' | 'STANDBY' | 'UNPAIRED' | 'PERMISSION_DENIED';
+  description?: string;
+  description_zh?: string;
   unavailable_reason?: string;
   unavailable_reason_zh?: string;
   endpoint?: string;
@@ -81,7 +83,7 @@ export interface ExecutionTargetInfo {
 export interface AgentPlanStep {
   step_id: string;
   title: string;
-  agent: 'Model Router' | 'Cloud Control Agent' | 'EPH-Agent' | 'Target-Agent' | 'Workflow Engine' | 'Plugin Runtime';
+  agent: 'Model Router' | 'External AI' | 'Cloud Control Agent' | 'EPH-Agent' | 'Target-Agent' | 'Workflow Engine' | 'Plugin Runtime';
   status: 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'WAITING_CONFIRMATION';
   output_summary?: string;
   started_at?: string;

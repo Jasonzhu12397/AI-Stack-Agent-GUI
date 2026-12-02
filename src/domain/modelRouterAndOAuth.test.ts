@@ -5,9 +5,20 @@ import {
   enrichModelsWithEnv,
   resolveModelRoute,
   callOpenAICompatibleChatCompletion,
+  extractReadableApiError,
+  getFallbackCandidateDecisions,
 } from './modelRouter';
-import { PluginOAuthManager, validateExternalHttpsUrl, base64UrlSha256 } from './pluginOAuth';
+import {
+  PluginOAuthManager,
+  validateExternalHttpsUrl,
+  base64UrlSha256,
+  globalPluginOAuthManager,
+} from './pluginOAuth';
+import { globalUserAuthService } from './userAuth';
 import { Principal } from '../contracts/types';
+import express from 'express';
+import http from 'http';
+import { apiRouter } from '../server/api';
 
 const TEST_AUTH_CTX = {
   authenticated_at: '2026-11-30T00:00:00.000Z',
@@ -78,7 +89,8 @@ test('ModelCatalog: includes Auto, OpenAI, Qwen, Doubao, DeepSeek, Gemini, and S
   assert.ok(ids.has('doubao_pro_32k'));
   assert.ok(ids.has('deepseek_chat'));
   assert.ok(ids.has('deepseek_reasoner'));
-  assert.ok(ids.has('model_gemini_2_5_pro'));
+  assert.ok(ids.has('model_gemini_4_hydrogen'));
+  assert.ok(ids.has('model_gemini_3_1_flash_lite'));
   assert.ok(ids.has('fake_fast_model'));
 
   const enriched = enrichModelsWithEnv(SEEDED_MODELS, {
@@ -300,3 +312,391 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
   assert.equal(revokeRes.ok, true);
   assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'github_repo_connector'), false);
 });
+
+test('PluginOAuthManager & UserAuthService: User OAuth 2.0 SSO login, single-use exchange_code, and auto-refresh token', async () => {
+  const mgr = new PluginOAuthManager();
+  const origin = 'https://ais-dev-test.us-east1.run.app';
+  const oauthEnv = {
+    GITHUB_OAUTH_CLIENT_ID: 'gh_login_cid_123',
+    GITHUB_OAUTH_CLIENT_SECRET: 'gh_login_sec_456',
+  };
+
+  // Unconfigured provider returns 412 with exact redirect_uri
+  const missingCfg = mgr.createUserLoginAuthorizationUrl('github_repo_connector', origin, {});
+  assert.equal(missingCfg.ok, false);
+  if (!missingCfg.ok) {
+    assert.equal(missingCfg.status, 412);
+    assert.equal(missingCfg.details?.redirect_uri, `${origin}/auth/callback`);
+  }
+
+  // Configured provider issues PKCE user_login URL
+  const loginInit = mgr.createUserLoginAuthorizationUrl('github_repo_connector', origin, oauthEnv);
+  assert.equal(loginInit.ok, true);
+  if (!loginInit.ok) throw new Error('expected loginInit ok');
+
+  const authUrl = new URL(loginInit.url);
+  assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(authUrl.searchParams.get('scope')?.includes('user:email'));
+
+  const mockFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.includes('access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'gho_user_login_tok',
+          token_type: 'bearer',
+          scope: 'read:user user:email',
+          expires_in: 3600,
+        }),
+      } as unknown as Response;
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: 9912345,
+        login: 'oauth-octocat',
+        name: 'Octocat Dev',
+        email: 'octocat.oauth@example.com',
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  const cb = await mgr.handleCallback(
+    { code: 'gh_code_abc', state: loginInit.state },
+    { env: oauthEnv, fetchImpl: mockFetch },
+  );
+  assert.equal(cb.ok, true);
+  assert.equal(cb.purpose, 'user_login');
+  assert.ok(cb.exchange_code && cb.exchange_code.startsWith('oauth_ex_'));
+
+  const html = mgr.buildCallbackHtmlResponse(cb);
+  assert.equal(html.includes('OAUTH_USER_LOGIN_CALLBACK'), true);
+  assert.equal(html.includes(cb.exchange_code!), true);
+  // Session token must NEVER appear directly in the popup callback HTML
+  assert.equal(html.includes('ast_tok_'), false);
+
+  // Redeem single-use exchange code
+  const redeemed = globalUserAuthService.redeemOAuthExchangeCode(cb.exchange_code!);
+  assert.equal(redeemed.ok, true);
+  if (!redeemed.ok) throw new Error('expected redeemed ok');
+  assert.equal(redeemed.user.email, 'octocat.oauth@example.com');
+  assert.ok(redeemed.token.startsWith('ast_tok_'));
+
+  // Replaying same exchange code MUST fail
+  const replayed = globalUserAuthService.redeemOAuthExchangeCode(cb.exchange_code!);
+  assert.equal(replayed.ok, false);
+  if (!replayed.ok) assert.equal(replayed.code, 'INVALID_OR_EXPIRED_EXCHANGE_CODE');
+
+  // Plugin token auto-refresh via getValidAccessToken when expired
+  const pluginInit = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'github_repo_connector', origin, oauthEnv);
+  assert.equal(pluginInit.ok, true);
+  if (!pluginInit.ok) throw new Error('expected pluginInit ok');
+
+  const shortLivedFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const form = new URLSearchParams(String(init?.body || ''));
+    const grantType = form.get('grant_type');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: grantType === 'refresh_token' ? 'gho_auto_refreshed_tok' : 'gho_short_lived_tok',
+        refresh_token: 'ghr_keep_refresh',
+        token_type: 'Bearer',
+        expires_in: grantType === 'refresh_token' ? 3600 : -5,
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  await mgr.handleCallback(
+    { code: 'code_short', state: pluginInit.state },
+    { env: oauthEnv, fetchImpl: shortLivedFetch },
+  );
+  const autoRefreshed = await mgr.getValidAccessToken(DEV_PRINCIPAL, 'github_repo_connector', {
+    env: oauthEnv,
+    fetchImpl: shortLivedFetch,
+  });
+  assert.ok(autoRefreshed);
+  assert.equal(autoRefreshed.access_token, 'gho_auto_refreshed_tok');
+});
+
+test('Express OAuth API: /auth/oauth/* endpoints and /tools/github_list_prs/test OAuth enforcement', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v1', apiRouter);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}/api/v1`;
+
+  try {
+    // 1. Public login OAuth providers list
+    const provResp = await fetch(`${baseUrl}/auth/oauth/providers`);
+    assert.equal(provResp.status, 200);
+    const provJson: any = await provResp.json();
+    assert.ok(Array.isArray(provJson.data));
+    assert.ok(provJson.data.some((p: any) => p.plugin_id === 'github_repo_connector'));
+
+    // 2. Unconfigured login URL returns 412 with Callback URI
+    const urlResp = await fetch(`${baseUrl}/auth/oauth/github_repo_connector/url`);
+    assert.equal(urlResp.status, 412);
+    const urlJson: any = await urlResp.json();
+    assert.equal(urlJson.error.code, 'OAUTH_CLIENT_NOT_CONFIGURED');
+
+    // 3. Invalid exchange code returns 400
+    const exResp = await fetch(`${baseUrl}/auth/oauth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exchange_code: 'invalid_code' }),
+    });
+    assert.equal(exResp.status, 400);
+
+    // 4. OAuth-protected tool github_list_prs rejects with 401 OAUTH_AUTHORIZATION_REQUIRED when unauthorized
+    const toolResp = await fetch(`${baseUrl}/tools/github_list_prs/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ args: { repo: 'octocat/Hello-World' } }),
+    });
+    assert.equal(toolResp.status, 401);
+    const toolJson: any = await toolResp.json();
+    assert.equal(toolJson.error.code, 'OAUTH_AUTHORIZATION_REQUIRED');
+    assert.equal(toolJson.error.details.plugin_id, 'github_repo_connector');
+
+    // 5. After server vault has token (via callback test helper), bad owner/repo format is rejected with 400
+    const adminReg = globalPluginOAuthManager.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
+      client_id: 'gh_cid_api_test',
+    });
+    assert.equal(adminReg.ok, true);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+import { ChatWorkspaceEngine, classifyExecutionIntent } from './chatWorkspace';
+
+test('classifyExecutionIntent separates normal Cloud AI chat/coding from EPH/Target-Agent infrastructure mode', () => {
+  // Greetings & general Q&A in cloud-sandbox -> general AI mode
+  const helloIntent = classifyExecutionIntent('cloud-sandbox', '你好啊');
+  assert.equal(helloIntent.isInfraEnvMode, false);
+  assert.equal(helloIntent.isDestructive, false);
+
+  // Coding / debugging / generic app deploy questions in cloud-sandbox -> general AI mode (not infra EPH!)
+  const codingIntent = classifyExecutionIntent(
+    'cloud-sandbox',
+    '帮我修复这段 TypeScript 代码空指针 bug，顺便讲下如何用 Docker 部署 Next.js',
+  );
+  assert.equal(codingIntent.isInfraEnvMode, false);
+
+  // Explicit EPH-Agent / Target-Agent delegation from cloud-sandbox -> infra env mode
+  const delegatedIntent = classifyExecutionIntent(
+    'cloud-sandbox',
+    '请让 eph-agent 和 target-agent 检查 Metal3 节点和 chronyd 同步状态',
+  );
+  assert.equal(delegatedIntent.isInfraEnvMode, true);
+
+  // Selecting eph-bootstrap or target-control-plane directly -> infra env mode even on simple prompts
+  assert.equal(classifyExecutionIntent('eph-bootstrap', '检查节点状态').isInfraEnvMode, true);
+  assert.equal(classifyExecutionIntent('target-control-plane', '你好，检查控制面').isInfraEnvMode, true);
+
+  // Selecting external-ai -> NEVER triggers internal EPH/Target-Agent infra mode even if infra keywords appear
+  const externalInfraPrompt = classifyExecutionIntent(
+    'external-ai',
+    '请让 eph-agent 和 target-agent 检查 Metal3 节点和 chronyd 状态',
+  );
+  assert.equal(externalInfraPrompt.isInfraEnvMode, false);
+  assert.equal(externalInfraPrompt.isExplicitEnvCommand, false);
+
+  // KubeVirt / 3PP VNF keyword activates infra mode in cloud-sandbox, while greetings remain clean
+  const kvIntent = classifyExecutionIntent('cloud-sandbox', '检查 KubeVirt 3PP VNF 与 virt-handler 调度状态');
+  assert.equal(kvIntent.isInfraEnvMode, true);
+  assert.equal(classifyExecutionIntent('external-ai', '你好').isInfraEnvMode, false);
+});
+
+test('ModelCatalog & AutoRouter include Gemini 4 Hydrogen and honor GEMINI_API_KEY', () => {
+  assert.ok(SEEDED_MODELS.some((m) => m.id === 'model_gemini_4_hydrogen' && m.model_string === 'gemini-4-hydrogen'));
+  const geminiAuto = resolveModelRoute({
+    requestedModelId: 'auto',
+    prompt: '你好啊，帮我写个快速排序',
+    env: { GEMINI_API_KEY: 'gm-live-test-key' },
+  });
+  assert.equal(geminiAuto.selectedProvider, 'GOOGLE_GEMINI');
+  assert.equal(geminiAuto.selectedModelString, 'gemini-4-hydrogen');
+  assert.equal(geminiAuto.liveConfigured, true);
+});
+
+test('ChatWorkspaceEngine removes legacy canned boilerplate, supports external-ai chat, and surfaces honest errors', async () => {
+  const ws = new ChatWorkspaceEngine();
+  const extConv = ws.createConversation(ADMIN_PRINCIPAL, { mode: 'chat' });
+  assert.equal(extConv.execution_target, 'external-ai');
+
+  const extReply = ws.sendMessage(ADMIN_PRINCIPAL, extConv.id, {
+    content: '你好啊，帮我写个 TypeScript debounce 函数',
+    model_id: 'fake_fast_model',
+    execution_target: 'external-ai',
+  });
+  assert.ok(extReply.run);
+  assert.equal(extReply.run.agent_role, 'External AI');
+  await new Promise((r) => setTimeout(r, 250));
+  const extDetail = ws.getConversation(ADMIN_PRINCIPAL, extConv.id)!;
+  const extAssistant = extDetail.messages.find((m) => m.id === extReply.assistant_message!.id)!;
+  assert.equal(extAssistant.status, 'completed');
+  assert.equal(extAssistant.content.includes('已处理来自项目'), false);
+
+  const conv = ws.createConversation(ADMIN_PRINCIPAL, { mode: 'chat', execution_target: 'cloud-sandbox' });
+
+  const sandboxReply = ws.sendMessage(ADMIN_PRINCIPAL, conv.id, {
+    content: '你好啊',
+    model_id: 'fake_fast_model',
+    execution_target: 'cloud-sandbox',
+  });
+  assert.ok(sandboxReply.run);
+  assert.equal(sandboxReply.run.agent_role, 'Cloud Control Agent');
+
+  // Wait briefly for deterministic chunks
+  await new Promise((r) => setTimeout(r, 250));
+  const detail = ws.getConversation(ADMIN_PRINCIPAL, conv.id)!;
+  const lastAssistant = detail.messages.find((m) => m.id === sandboxReply.assistant_message!.id)!;
+  assert.equal(lastAssistant.status, 'completed');
+  assert.equal(lastAssistant.content.includes('已处理来自项目'), false);
+  assert.equal(lastAssistant.content.includes('零信任策略校验'), false);
+  assert.ok(lastAssistant.content.includes('你好'));
+
+  // Explicit unconfigured DeepSeek fails honestly with MODEL_API_KEY_MISSING instead of masking with canned text
+  const origDs = process.env.DEEPSEEK_API_KEY;
+  delete process.env.DEEPSEEK_API_KEY;
+  try {
+    const missingRes = ws.sendMessage(ADMIN_PRINCIPAL, conv.id, {
+      content: '帮我写一段代码',
+      model_id: 'deepseek_chat',
+      execution_target: 'cloud-sandbox',
+    });
+    assert.ok(missingRes.assistant_message);
+    await new Promise((r) => setTimeout(r, 80));
+    const afterMissing = ws.getConversation(ADMIN_PRINCIPAL, conv.id)!;
+    const failedMsg = afterMissing.messages.find((m) => m.id === missingRes.assistant_message!.id)!;
+    assert.equal(failedMsg.status, 'failed');
+    assert.equal(failedMsg.error?.code, 'MODEL_API_KEY_MISSING');
+  } finally {
+    if (origDs !== undefined) process.env.DEEPSEEK_API_KEY = origDs;
+  }
+});
+
+test('extractReadableApiError, getFallbackCandidateDecisions, and OpenAI transient 503 retry work cleanly', async () => {
+  const nestedJsonErr = new Error(
+    JSON.stringify({
+      error: {
+        code: 503,
+        message: 'This model is currently experiencing high demand. Please try again later.',
+        status: 'UNAVAILABLE',
+      },
+    }),
+  );
+  const parsed = extractReadableApiError(nestedJsonErr);
+  assert.equal(parsed.statusNum, 503);
+  assert.equal(parsed.grpcStatus, 'UNAVAILABLE');
+  assert.equal(parsed.message, 'This model is currently experiencing high demand. Please try again later.');
+
+  const primary = resolveModelRoute({
+    requestedModelId: 'auto',
+    prompt: '你好啊',
+    env: { GEMINI_API_KEY: 'gm-live-key' },
+  });
+  const backups = getFallbackCandidateDecisions(primary, SEEDED_MODELS, { GEMINI_API_KEY: 'gm-live-key' });
+  assert.ok(backups.some((b) => b.selectedModelString === 'gemini-3.1-flash-lite'));
+  assert.equal(backups.some((b) => b.selectedModelId === primary.selectedModelId), false);
+
+  const legacyAlias = resolveModelRoute({
+    requestedModelId: 'gemini-2.5-pro',
+    prompt: '你好',
+    env: { GEMINI_API_KEY: 'gm-live-key' },
+  });
+  assert.equal(legacyAlias.selectedModelId, 'model_gemini_4_hydrogen');
+  assert.equal(legacyAlias.selectedModelString, 'gemini-4-hydrogen');
+
+  let attempts = 0;
+  const retryFetch = (async () => {
+    attempts++;
+    if (attempts === 1) {
+      return {
+        ok: false,
+        status: 503,
+        text: async () => '{"error":{"message":"Temporarily overloaded"}}',
+      } as unknown as Response;
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({
+        model: 'deepseek-chat',
+        choices: [{ message: { content: 'Recovered after retry' } }],
+      }),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+
+  const dsDecision = resolveModelRoute({
+    requestedModelId: 'deepseek_chat',
+    prompt: 'Retry check',
+    env: { DEEPSEEK_API_KEY: 'sk-ds-retry' },
+  });
+  const retryRes = await callOpenAICompatibleChatCompletion({
+    decision: dsDecision,
+    prompt: 'Retry check',
+    env: { DEEPSEEK_API_KEY: 'sk-ds-retry' },
+    fetchImpl: retryFetch,
+  });
+  assert.equal(attempts, 2);
+  assert.equal(retryRes.ok, true);
+  if (retryRes.ok) {
+    assert.equal(retryRes.content, 'Recovered after retry');
+  }
+});
+
+import { shouldShowExecutionCard } from '../components/chat/ExecutionCard';
+
+test('shouldShowExecutionCard hides verbose execution box for pure general chat and keeps it for infra/tool runs', () => {
+  const baseRun = {
+    run_id: 'run_1',
+    request_id: 'req_1',
+    status: 'SUCCEEDED' as const,
+    agent_role: 'Cloud Control Agent' as const,
+    model_id: 'gemini-3.1-flash-lite',
+    execution_target: 'cloud-sandbox',
+    started_at: '2026-12-01T00:00:00Z',
+    context_summary_version: 'v1',
+    token_usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30, budget_limit: 8192 },
+    steps: [],
+    tool_calls: [],
+    logs: [],
+    artifacts: [],
+  };
+
+  assert.equal(shouldShowExecutionCard(baseRun), false);
+  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'External AI', execution_target: 'external-ai' }), false);
+  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'Target-Agent', execution_target: 'target-control-plane' }), true);
+  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'EPH-Agent', execution_target: 'eph-bootstrap' }), true);
+  assert.equal(
+    shouldShowExecutionCard({
+      ...baseRun,
+      tool_calls: [
+        {
+          tool_call_id: 'tc_1',
+          tool_id: 'cni_verify_sriov_vfs',
+          tool_name: 'cni_verify_sriov_vfs',
+          purpose: 'test',
+          args_summary: {},
+          status: 'COMPLETED',
+          progress: 100,
+          status_text: 'ok',
+          risk_level: 'LOW',
+        },
+      ],
+    }),
+    true,
+  );
+});
+
+

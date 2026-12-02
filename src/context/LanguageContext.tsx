@@ -230,8 +230,8 @@ export const translations = {
     // Metal3 & Ironic BareMetal
     metal3Title: 'Metal3 + Ironic 裸金属自主部署与超大规模集群中枢',
     metal3Subtitle: '由临时引导节点 (eph-node) 单节点 Kubernetes 承载自主 AI Agent，听从主控制面指令，全自动完成带外 BMC 巡检、iPXE 镜像流式下发、多主 HA K8s 初始化与 CAPI 资源移交 (Pivot)。',
-    ephNodeTitle: '临时引导节点 (eph-node) 运行态架构',
-    ephNodeDesc: '隔离的单节点 Kubernetes (v1.31.2) bootstrap 环境，承载 Ironic Conductor、API、Dnsmasq TFTP 及本地自主 AI Agent。',
+    ephNodeTitle: 'EPH-Live OS 纯内存引导节点与内存态 AI Agent Pod 架构',
+    ephNodeDesc: '基于 EPH-Live OS (tmpfs + overlayfs) 全内存运行的单节点 Kubernetes 引导环境，内置全离线 Metal3 / Ironic / BMO / CAPM3 清单及运行在内存 emptyDir 中的 AI Agent Pod（零 git clone · 零磁盘写入）。',
     bmhFleetTitle: 'BareMetalHost (BMH) 裸机资产库与带外 BMC 管理',
     targetClusterTitle: '目标裸金属集群大规模部署 (Large-scale Deployment of Target K8s)',
     btnDeployCluster: '编排部署新集群',
@@ -262,7 +262,7 @@ export const translations = {
 
     // Dual-Agent, Multi-CNI & Talos Omni
     tabMetal3DualAgent: '双 Agent 编排指挥中心',
-    tabMetal3MultiCNI: '双网络与多 CNI 协同 (Multus/Calico/OVS/SR-IOV)',
+    tabMetal3MultiCNI: '双网络与多 CNI 协同 (Multus/Calico/Kube-OVN/OVS/SR-IOV)',
     tabMetal3Omni: 'Talos Omni 极速部署向导',
     tabMetal3Versions: 'Kubernetes 版本编排矩阵 (v1.33 ~ v1.36)',
     dualAgentTitle: 'Metal3 双 Agent 协同编排中枢 (Dual-Agent Deployment)',
@@ -271,7 +271,7 @@ export const translations = {
     btnSyncHeartbeats: '双 Agent 心跳同步',
     btnPivotHandover: '执行 Pivot 移交验证',
     multiCNITitle: '双物理网络与多 CNI 融合共存架构 (Multi-CNI Coexistence)',
-    multiCNISubtitle: '在统一 Kubernetes 集群中同时运行 Multus (多网卡附着)、Calico (默认主网络与安全策略)、OVS (二层虚拟交换与 VLAN 隔离) 和 SR-IOV (物理网卡直通与 GPU Direct RDMA)。',
+    multiCNISubtitle: '在统一 Kubernetes 集群中同时运行 Multus (多网卡附着)、Calico (默认主网络与安全策略)、Kube-OVN (OVN VPC/子网/Underlay VLAN 200 与 KubeVirt 虚机固定 IP)、OVS-DPDK (二层虚拟交换) 和 SR-IOV (物理网卡直通与 GPU Direct RDMA)。',
     btnTestCNIPackets: '测试多 CNI 实时数据包连通性',
     controlNetworkLabel: '管理/控制平面专网 (Control Network)',
     dataNetworkLabel: '超高速业务数据专网 (Data Network)',
@@ -713,8 +713,8 @@ export const translations = {
     // Metal3 & Ironic BareMetal
     metal3Title: 'Metal3 + Ironic Autonomous BareMetal Deployment & Cluster Hub',
     metal3Subtitle: 'Autonomous AI Agent running inside ephemeral bootstrap node (eph-node) single-node K8s, commanded by primary control plane to execute baremetal BMC inspection, iPXE streaming, multi-master K8s init, and CAPI pivoting.',
-    ephNodeTitle: 'Ephemeral Bootstrap Node (eph-node) Runtime Architecture',
-    ephNodeDesc: 'Single-node isolated bootstrap Kubernetes (v1.31.2) cluster running Ironic Conductor, API, Dnsmasq TFTP and local Autonomous AI Agent Daemon.',
+    ephNodeTitle: 'EPH-Live OS In-Memory Bootstrap Node & In-Memory AI Agent Pod',
+    ephNodeDesc: 'Pure RAM-resident EPH-Live OS (tmpfs + overlayfs) bootstrap node hosting vendored offline Metal3 / Ironic / BMO / CAPM3 stacks and an emptyDir(Memory) AI Agent Pod (Zero git clone, zero local disk writes).',
     bmhFleetTitle: 'BareMetalHost (BMH) Inventory & Out-of-Band BMC Management',
     targetClusterTitle: 'Large-scale Deployment of Target Kubernetes Clusters',
     btnDeployCluster: 'Deploy Target BareMetal Cluster',
@@ -745,7 +745,7 @@ export const translations = {
 
     // Dual-Agent, Multi-CNI & Talos Omni
     tabMetal3DualAgent: 'Dual-Agent Orchestrator',
-    tabMetal3MultiCNI: 'Dual-Net & Multi-CNI Mesh (Multus/Calico/OVS/SR-IOV)',
+    tabMetal3MultiCNI: 'Dual-Net & Multi-CNI Mesh (Multus/Calico/Kube-OVN/OVS/SR-IOV)',
     tabMetal3Omni: 'Talos Omni Rapid Deploy',
     tabMetal3Versions: 'Kubernetes Version Matrix (v1.33 ~ v1.36)',
     dualAgentTitle: 'Metal3 Dual-Agent Orchestration Hub',
@@ -754,7 +754,7 @@ export const translations = {
     btnSyncHeartbeats: 'Sync Dual-Agent Heartbeats',
     btnPivotHandover: 'Execute Pivot Handover Verification',
     multiCNITitle: 'Dual-Network & Multi-CNI Coexistence Architecture',
-    multiCNISubtitle: 'Concurrently running Multus (meta multi-attach), Calico (default primary routing & policies), OVS (L2 switching & VLAN trunking), and SR-IOV (VF passthrough with GPU Direct RDMA) in a single cluster.',
+    multiCNISubtitle: 'Concurrently running Multus (meta multi-attach), Calico (primary BGP routing), Kube-OVN (OVN VPC, Underlay VLAN 200 & KubeVirt fixed IPAM), OVS-DPDK (L2 switching), and SR-IOV (VF passthrough & GPU Direct RDMA).',
     btnTestCNIPackets: 'Test Multi-CNI Packet Flows',
     controlNetworkLabel: 'Control-Plane Management Network',
     dataNetworkLabel: 'High-Throughput Data Network (100G/200G RoCEv2)',

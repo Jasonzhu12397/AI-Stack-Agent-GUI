@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Principal } from '../contracts/types';
 import { PluginRegistry } from './plugins';
+import { globalUserAuthService } from './userAuth';
 
 export type OAuthConnectionStatus = 'CONNECTED' | 'NEEDS_AUTH' | 'EXPIRED' | 'UNCONFIGURED';
 
@@ -11,8 +12,10 @@ export interface OAuthProviderSpec {
   name_zh: string;
   auth_url: string;
   token_url: string;
+  userinfo_url?: string;
   revoke_url?: string;
   default_scopes: string[];
+  login_scopes?: string[];
   client_id_env: string;
   client_secret_env: string;
   dashboard_url: string;
@@ -23,6 +26,7 @@ export interface OAuthClientOverride {
   client_id: string;
   auth_url?: string;
   token_url?: string;
+  userinfo_url?: string;
   scopes?: string[];
   updated_by: string;
   updated_at: string;
@@ -30,6 +34,7 @@ export interface OAuthClientOverride {
 
 interface PendingOAuthState {
   state: string;
+  purpose: 'plugin' | 'user_login';
   plugin_id: string;
   actor_id: string;
   tenant_id: string;
@@ -85,7 +90,9 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: 'GitHub 仓库与 Actions (OAuth 2.0)',
     auth_url: 'https://github.com/login/oauth/authorize',
     token_url: 'https://github.com/login/oauth/access_token',
+    userinfo_url: 'https://api.github.com/user',
     default_scopes: ['repo', 'read:user'],
+    login_scopes: ['read:user', 'user:email'],
     client_id_env: 'GITHUB_OAUTH_CLIENT_ID',
     client_secret_env: 'GITHUB_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://github.com/settings/developers',
@@ -98,7 +105,9 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: '飞书开放平台 (OAuth 2.0)',
     auth_url: 'https://open.feishu.cn/open-apis/authen/v1/authorize',
     token_url: 'https://open.feishu.cn/open-apis/authen/v1/oidc/access_token',
+    userinfo_url: 'https://open.feishu.cn/open-apis/authen/v1/user_info',
     default_scopes: ['im:message', 'contact:user.base:readonly'],
+    login_scopes: ['contact:user.base:readonly'],
     client_id_env: 'FEISHU_OAUTH_CLIENT_ID',
     client_secret_env: 'FEISHU_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://open.feishu.cn/app',
@@ -111,7 +120,9 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: '钉钉企业应用 (OAuth 2.0)',
     auth_url: 'https://login.dingtalk.com/oauth2/auth',
     token_url: 'https://api.dingtalk.com/v1.0/oauth2/userAccessToken',
+    userinfo_url: 'https://api.dingtalk.com/v1.0/contact/users/me',
     default_scopes: ['openid', 'corpid'],
+    login_scopes: ['openid'],
     client_id_env: 'DINGTALK_OAUTH_CLIENT_ID',
     client_secret_env: 'DINGTALK_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://open-dev.dingtalk.com/',
@@ -124,8 +135,10 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: 'Slack 工作区 (OAuth 2.0)',
     auth_url: 'https://slack.com/oauth/v2/authorize',
     token_url: 'https://slack.com/api/oauth.v2.access',
+    userinfo_url: 'https://slack.com/api/auth.test',
     revoke_url: 'https://slack.com/api/auth.revoke',
     default_scopes: ['channels:read', 'chat:write'],
+    login_scopes: ['identity.basic', 'identity.email'],
     client_id_env: 'SLACK_OAUTH_CLIENT_ID',
     client_secret_env: 'SLACK_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://api.slack.com/apps',
@@ -138,7 +151,9 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: '通用第三方 OAuth 2.0 连接器',
     auth_url: 'https://provider.example.com/oauth/authorize',
     token_url: 'https://provider.example.com/oauth/token',
-    default_scopes: ['read'],
+    userinfo_url: 'https://provider.example.com/oauth/userinfo',
+    default_scopes: ['openid', 'profile', 'email'],
+    login_scopes: ['openid', 'profile', 'email'],
     client_id_env: 'OAUTH_CLIENT_ID',
     client_secret_env: 'OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://oauth.net/2/',
@@ -243,6 +258,7 @@ export class PluginOAuthManager {
     clientSecret: string;
     authUrl: string;
     tokenUrl: string;
+    userinfoUrl?: string;
     scopes: string[];
   } | null {
     const spec = this.providers.get(pluginId);
@@ -251,10 +267,14 @@ export class PluginOAuthManager {
 
     const envClientId =
       env[spec.client_id_env]?.trim() ||
-      (pluginId === 'custom_oauth_connector' ? env.OAUTH_CLIENT_ID?.trim() || '' : '');
+      (pluginId === 'custom_oauth_connector'
+        ? env.OAUTH_CLIENT_ID?.trim() || env.CLIENT_ID?.trim() || ''
+        : '');
     const envClientSecret =
       env[spec.client_secret_env]?.trim() ||
-      (pluginId === 'custom_oauth_connector' ? env.OAUTH_CLIENT_SECRET?.trim() || '' : '');
+      (pluginId === 'custom_oauth_connector'
+        ? env.OAUTH_CLIENT_SECRET?.trim() || env.CLIENT_SECRET?.trim() || ''
+        : '');
 
     const clientId = envClientId || override?.client_id || '';
     const authUrl =
@@ -265,9 +285,13 @@ export class PluginOAuthManager {
       override?.token_url ||
       (pluginId === 'custom_oauth_connector' && env.OAUTH_TOKEN_URL?.trim()) ||
       spec.token_url;
+    const userinfoUrl =
+      override?.userinfo_url ||
+      (pluginId === 'custom_oauth_connector' && env.OAUTH_USERINFO_URL?.trim()) ||
+      spec.userinfo_url;
     const scopes = override?.scopes && override.scopes.length > 0 ? override.scopes : spec.default_scopes;
 
-    return { spec, clientId, clientSecret: envClientSecret, authUrl, tokenUrl, scopes };
+    return { spec, clientId, clientSecret: envClientSecret, authUrl, tokenUrl, userinfoUrl, scopes };
   }
 
   public listProviders(
@@ -323,7 +347,7 @@ export class PluginOAuthManager {
   public registerClientConfig(
     principal: Principal,
     pluginId: string,
-    payload: { client_id?: string; auth_url?: string; token_url?: string; scopes?: string[] },
+    payload: { client_id?: string; auth_url?: string; token_url?: string; userinfo_url?: string; scopes?: string[] },
   ): { ok: true; updated: OAuthClientOverride } | { ok: false; status: number; code: string; message: string } {
     if (principal.role !== 'PLATFORM_ADMIN' && principal.role !== 'CONNECTOR_ADMIN') {
       return {
@@ -355,11 +379,18 @@ export class PluginOAuthManager {
         return { ok: false, status: 400, code: 'INVALID_TOKEN_URL', message: v.reason };
       }
     }
+    if (payload.userinfo_url) {
+      const v = validateExternalHttpsUrl(payload.userinfo_url);
+      if (!v.valid) {
+        return { ok: false, status: 400, code: 'INVALID_USERINFO_URL', message: v.reason };
+      }
+    }
 
     const override: OAuthClientOverride = {
       client_id: clientId,
       auth_url: payload.auth_url?.trim(),
       token_url: payload.token_url?.trim(),
+      userinfo_url: payload.userinfo_url?.trim(),
       scopes: Array.isArray(payload.scopes)
         ? payload.scopes.map((s) => String(s).trim()).filter(Boolean)
         : undefined,
@@ -448,6 +479,7 @@ export class PluginOAuthManager {
 
     this.pendingStates.set(state, {
       state,
+      purpose: 'plugin',
       plugin_id: pluginId,
       actor_id: principal.actor_id,
       tenant_id: principal.tenant_id,
@@ -481,6 +513,98 @@ export class PluginOAuthManager {
     };
   }
 
+  public createUserLoginAuthorizationUrl(
+    pluginId: string,
+    requestOrigin?: string,
+    env: Record<string, string | undefined> = process.env,
+  ):
+    | { ok: true; url: string; state: string; redirect_uri: string; scopes: string[]; provider: string }
+    | {
+        ok: false;
+        status: number;
+        code: string;
+        message: string;
+        details?: { redirect_uri: string; required_env: string[]; dashboard_url: string };
+      } {
+    const effective = this.resolveEffectiveSpec(pluginId, env);
+    if (!effective) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'OAUTH_PROVIDER_NOT_FOUND',
+        message: `OAuth 2.0 login provider '${pluginId}' not found.`,
+      };
+    }
+
+    const redirectUri = this.getCallbackUri(requestOrigin, env);
+    if (!effective.clientId) {
+      return {
+        ok: false,
+        status: 412,
+        code: 'OAUTH_CLIENT_NOT_CONFIGURED',
+        message: `尚未配置 ${effective.spec.name_zh} 登录的 Client ID（${effective.spec.client_id_env}）。请在 AI Studio Secrets 配置，或由管理员在「插件·技能·伙伴 → OAuth 2.0 授权中心」登记 Client ID。`,
+        details: {
+          redirect_uri: redirectUri,
+          required_env: [effective.spec.client_id_env, effective.spec.client_secret_env],
+          dashboard_url: effective.spec.dashboard_url,
+        },
+      };
+    }
+
+    const validAuth = validateExternalHttpsUrl(effective.authUrl);
+    if (!validAuth.valid) {
+      return { ok: false, status: 400, code: 'INVALID_AUTH_URL', message: validAuth.reason };
+    }
+
+    const now = Date.now();
+    for (const [k, st] of this.pendingStates.entries()) {
+      if (st.expires_at <= now) this.pendingStates.delete(k);
+    }
+
+    const state = crypto.randomBytes(24).toString('hex');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = base64UrlSha256(codeVerifier);
+    const loginScopes =
+      effective.spec.login_scopes && effective.spec.login_scopes.length > 0
+        ? effective.spec.login_scopes
+        : effective.scopes;
+
+    this.pendingStates.set(state, {
+      state,
+      purpose: 'user_login',
+      plugin_id: pluginId,
+      actor_id: 'anonymous_login',
+      tenant_id: 'tenant_acme_corp',
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier,
+      scopes: loginScopes,
+      created_at: now,
+      expires_at: now + 10 * 60_000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: effective.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: loginScopes.join(' '),
+      state,
+    });
+
+    if (effective.spec.uses_pkce) {
+      params.set('code_challenge', codeChallenge);
+      params.set('code_challenge_method', 'S256');
+    }
+
+    return {
+      ok: true,
+      url: `${effective.authUrl}?${params.toString()}`,
+      state,
+      redirect_uri: redirectUri,
+      scopes: loginScopes,
+      provider: effective.spec.provider,
+    };
+  }
+
   public async handleCallback(
     query: { code?: string; state?: string; error?: string; error_description?: string },
     opts: {
@@ -490,6 +614,8 @@ export class PluginOAuthManager {
   ): Promise<{
     ok: boolean;
     status: number;
+    purpose?: 'plugin' | 'user_login';
+    exchange_code?: string;
     plugin_id?: string;
     provider?: string;
     actor_id?: string;
@@ -604,11 +730,96 @@ export class PluginOAuthManager {
         };
       }
 
-      const expiresIn = Number(tokenJson?.expires_in || tokenJson?.data?.expires_in || 3600);
+      const rawExpiresIn = tokenJson?.expires_in ?? tokenJson?.data?.expires_in;
+      const expiresIn = rawExpiresIn !== undefined ? Number(rawExpiresIn) : 3600;
       const grantedScopesRaw = tokenJson?.scope || pending.scopes.join(' ');
       const grantedScopes = String(grantedScopesRaw)
         .split(/[\s,]+/)
         .filter(Boolean);
+
+      if (pending.purpose === 'user_login') {
+        let extSubject =
+          String(tokenJson?.authed_user?.id || tokenJson?.open_id || tokenJson?.sub || '');
+        let extName = String(tokenJson?.name || '');
+        let extEmail = typeof tokenJson?.email === 'string' ? tokenJson.email : undefined;
+
+        if (effective.userinfoUrl) {
+          const validUserInfo = validateExternalHttpsUrl(effective.userinfoUrl);
+          if (validUserInfo.valid) {
+            try {
+              const userResp = await doFetch(effective.userinfoUrl, {
+                method: 'GET',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                  Accept: 'application/json',
+                  'User-Agent': 'AI-Agent-Stack-OAuth2/1.0',
+                },
+              });
+              const userJson: any = await userResp.json().catch(() => ({}));
+              const profileData = userJson?.data || userJson;
+              extSubject =
+                String(
+                  profileData?.id ||
+                    profileData?.sub ||
+                    profileData?.user_id ||
+                    profileData?.open_id ||
+                    profileData?.unionId ||
+                    extSubject ||
+                    '',
+                );
+              extName =
+                String(
+                  profileData?.name ||
+                    profileData?.login ||
+                    profileData?.nick ||
+                    profileData?.user ||
+                    extName ||
+                    '',
+                );
+              extEmail =
+                typeof profileData?.email === 'string'
+                  ? profileData.email
+                  : extEmail;
+            } catch {
+              // Fallback to token payload claims if userinfo endpoint did not respond
+            }
+          }
+        }
+
+        if (!extSubject) {
+          extSubject = crypto.createHash('sha256').update(`${effective.spec.provider}:${accessToken}`).digest('hex').slice(0, 16);
+        }
+
+        const loginRes = globalUserAuthService.loginOrRegisterWithOAuth({
+          provider: effective.spec.provider,
+          subject: extSubject,
+          name: extName || undefined,
+          email: extEmail,
+        });
+        if (loginRes.ok === false) {
+          return {
+            ok: false,
+            status: loginRes.status,
+            purpose: 'user_login',
+            plugin_id: pending.plugin_id,
+            provider: effective.spec.provider,
+            error_code: loginRes.code,
+            message: loginRes.message,
+          };
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          purpose: 'user_login',
+          exchange_code: loginRes.exchange_code,
+          plugin_id: pending.plugin_id,
+          provider: effective.spec.provider,
+          actor_id: loginRes.user.id,
+          tenant_id: loginRes.user.tenant_id,
+          message: `${effective.spec.name_zh} OAuth 2.0 登录成功，正在同步工作台会话…`,
+        };
+      }
 
       const stored: StoredOAuthToken = {
         plugin_id: pending.plugin_id,
@@ -621,7 +832,7 @@ export class PluginOAuthManager {
         scopes: grantedScopes,
         account_label: tokenJson?.authed_user?.id || tokenJson?.account || `${effective.spec.provider} Authorized`,
         obtained_at: new Date().toISOString(),
-        expires_at: Number.isFinite(expiresIn) && expiresIn > 0
+        expires_at: Number.isFinite(expiresIn)
           ? new Date(Date.now() + expiresIn * 1000).toISOString()
           : undefined,
       };
@@ -638,6 +849,7 @@ export class PluginOAuthManager {
       return {
         ok: true,
         status: 200,
+        purpose: 'plugin',
         plugin_id: pending.plugin_id,
         provider: effective.spec.provider,
         actor_id: pending.actor_id,
@@ -734,15 +946,53 @@ export class PluginOAuthManager {
     return true;
   }
 
+  public async getValidAccessToken(
+    principal: Principal,
+    pluginId: string,
+    opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {},
+  ): Promise<{ access_token: string; token_type: string; scopes: string[] } | null> {
+    const key = this.vaultKey(principal.tenant_id, principal.actor_id, pluginId);
+    const token = this.tokenVault.get(key);
+    if (!token) return null;
+    if (token.expires_at && Date.parse(token.expires_at) <= Date.now()) {
+      if (!token.refresh_token) return null;
+      const refreshed = await this.refreshToken(principal, pluginId, opts);
+      if (refreshed.ok === false) return null;
+      const updated = this.tokenVault.get(key);
+      if (!updated) return null;
+      return {
+        access_token: updated.access_token,
+        token_type: updated.token_type,
+        scopes: updated.scopes,
+      };
+    }
+    return {
+      access_token: token.access_token,
+      token_type: token.token_type,
+      scopes: token.scopes,
+    };
+  }
+
   public buildCallbackHtmlResponse(result: {
     ok: boolean;
+    purpose?: 'plugin' | 'user_login';
+    exchange_code?: string;
     plugin_id?: string;
     provider?: string;
     error_code?: string;
     message: string;
   }): string {
+    const msgType =
+      result.purpose === 'user_login' && result.ok
+        ? 'OAUTH_USER_LOGIN_CALLBACK'
+        : result.ok
+          ? 'OAUTH_AUTH_SUCCESS'
+          : 'OAUTH_AUTH_ERROR';
+
     const safePayload = JSON.stringify({
-      type: result.ok ? 'OAUTH_AUTH_SUCCESS' : 'OAUTH_AUTH_ERROR',
+      type: msgType,
+      purpose: result.purpose || 'plugin',
+      ...(result.exchange_code ? { exchange_code: result.exchange_code } : {}),
       plugin_id: result.plugin_id || '',
       provider: result.provider || '',
       error_code: result.error_code || '',

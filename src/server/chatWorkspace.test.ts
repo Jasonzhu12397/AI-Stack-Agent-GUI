@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import http from 'node:http';
 import { apiRouter } from './api';
-import { trimContextByTokenBudget, estimateTokenCount } from '../domain/chatWorkspace';
+import {
+  trimContextByTokenBudget,
+  estimateTokenCount,
+  filterHistoryForExecutionContext,
+  isStandaloneGreeting,
+} from '../domain/chatWorkspace';
 import { ChatMessage } from '../contracts/chat';
 
 function createTestServer() {
@@ -49,6 +54,104 @@ test('Token budget trimming preserves recent messages and reports summary versio
   assert.equal(estimateTokenCount('abcd'), 1);
 });
 
+test('External AI & Cloud Sandbox isolate Metal3/Target-Agent history and standalone greetings', () => {
+  const mixedMessages: ChatMessage[] = [
+    {
+      id: 'm_infra_u',
+      conversation_id: 'conv_cluster_ops_01',
+      role: 'user',
+      content: '检查 Metal3 与 Calico BGP / OVS-DPDK 状态',
+      created_at: new Date().toISOString(),
+      request_id: 'req_1',
+      execution_target: 'target-control-plane',
+      status: 'completed',
+    },
+    {
+      id: 'm_infra_a',
+      conversation_id: 'conv_cluster_ops_01',
+      role: 'assistant',
+      content: '已完成 Metal3 与 Calico BGP 检查清单...',
+      created_at: new Date().toISOString(),
+      request_id: 'req_1',
+      execution_target: 'target-control-plane',
+      status: 'completed',
+    },
+    {
+      id: 'm_ext_u1',
+      conversation_id: 'conv_cluster_ops_01',
+      role: 'user',
+      content: '帮我写一个 Rust Axum SSE handler',
+      created_at: new Date().toISOString(),
+      request_id: 'req_2',
+      execution_target: 'external-ai',
+      status: 'completed',
+    },
+    {
+      id: 'm_ext_a1',
+      conversation_id: 'conv_cluster_ops_01',
+      role: 'assistant',
+      content: '可以使用 axum::response::Sse 返回 KeepAlive 流...',
+      created_at: new Date().toISOString(),
+      request_id: 'req_2',
+      execution_target: 'external-ai',
+      status: 'completed',
+    },
+    {
+      id: 'm_now',
+      conversation_id: 'conv_cluster_ops_01',
+      role: 'user',
+      content: '你好',
+      created_at: new Date().toISOString(),
+      request_id: 'req_3',
+      execution_target: 'external-ai',
+      status: 'completed',
+    },
+  ];
+
+  assert.equal(isStandaloneGreeting('你好'), true);
+  assert.equal(isStandaloneGreeting('Hello!'), true);
+  assert.equal(isStandaloneGreeting('你好，帮我修一个 TypeScript 报错'), false);
+
+  // Greeting strips ALL prior unrelated turns so model never echoes Metal3/Calico checklist
+  const greetingHistory = filterHistoryForExecutionContext(mixedMessages, 'external-ai', false, '你好');
+  assert.equal(greetingHistory.length, 1);
+  assert.equal(greetingHistory[0].id, 'm_now');
+
+  // Non-greeting External AI coding follow-up keeps only external-ai history and strips Metal3 turns
+  const codingTurn: ChatMessage = {
+    id: 'm_now_code',
+    conversation_id: 'conv_cluster_ops_01',
+    role: 'user',
+    content: '继续补全这个 Axum handler 的取消信号处理',
+    created_at: new Date().toISOString(),
+    request_id: 'req_4',
+    execution_target: 'external-ai',
+    status: 'completed',
+  };
+  const externalFollowup = filterHistoryForExecutionContext(
+    [...mixedMessages.slice(0, 4), codingTurn],
+    'external-ai',
+    false,
+    codingTurn.content,
+  );
+  assert.deepEqual(
+    externalFollowup.map((m) => m.id),
+    ['m_ext_u1', 'm_ext_a1', 'm_now_code'],
+  );
+
+  // Cloud Sandbox non-infra follow-up also excludes target-control-plane Metal3 turns
+  const cloudFollowup = filterHistoryForExecutionContext(
+    [...mixedMessages.slice(0, 2), codingTurn],
+    'cloud-sandbox',
+    false,
+    codingTurn.content,
+  );
+  assert.deepEqual(
+    cloudFollowup.map((m) => m.id),
+    ['m_now_code'],
+  );
+});
+
 test('Web Chat Workspace end-to-end APIs: conversations, files, execution targets, SSE, cancel, plan_hash, schedules', async () => {
   const app = createTestServer();
   const server = http.createServer(app);
@@ -57,13 +160,26 @@ test('Web Chat Workspace end-to-end APIs: conversations, files, execution target
   const baseUrl = `http://127.0.0.1:${addr.port}/api/v1`;
 
   try {
-    // 1. Execution targets confirm real capability constraints (local-desktop unavailable)
+    // 1. Execution targets confirm external-ai available and local-desktop unavailable
     const targetsRes = await reqJson(baseUrl, '/execution-targets');
     assert.equal(targetsRes.status, 200);
     assert.ok(targetsRes.json.request_id);
+    const externalTarget = targetsRes.json.data.find((t: any) => t.id === 'external-ai');
+    assert.ok(externalTarget);
+    assert.equal(externalTarget.available, true);
+    assert.equal(externalTarget.kind, 'EXTERNAL_AI');
     const localTarget = targetsRes.json.data.find((t: any) => t.id === 'local-desktop');
     assert.equal(localTarget.available, false);
     assert.ok(localTarget.unavailable_reason);
+
+    // 1b. Default 'chat' conversation targets external-ai
+    const defaultChatRes = await reqJson(baseUrl, '/conversations', {
+      method: 'POST',
+      body: { title: 'Default External Chat', mode: 'chat', project_id: 'proj_infra_ops' },
+    });
+    assert.equal(defaultChatRes.status, 201);
+    assert.equal(defaultChatRes.json.data.execution_target, 'external-ai');
+    await reqJson(baseUrl, `/conversations/${defaultChatRes.json.conversation_id}`, { method: 'DELETE' });
 
     // 2. Conversations CRUD
     const createRes = await reqJson(baseUrl, '/conversations', {
@@ -121,6 +237,7 @@ test('Web Chat Workspace end-to-end APIs: conversations, files, execution target
       method: 'POST',
       body: {
         content: '检查 eph-node 与 Target-Agent 接管流程及 chronyd 同步',
+        model: 'fake_fast_model',
         attachments: [fileId],
         execution_target: 'target-control-plane',
         skills: ['skill_metal3_triage'],
@@ -155,6 +272,7 @@ test('Web Chat Workspace end-to-end APIs: conversations, files, execution target
       method: 'POST',
       body: {
         content: 'Run long diagnostic stream to test cancellation',
+        model: 'fake_fast_model',
         execution_target: 'cloud-sandbox',
       },
     });

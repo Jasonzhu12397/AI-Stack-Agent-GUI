@@ -1,0 +1,88 @@
+{
+  "bundle_version": "v2.4.0-offline",
+  "git_clone_required": false,
+  "air_gapped_ready": true,
+  "image_pull_policy": "Never",
+  "eph_live_os": {
+    "name": "EPH-Live OS",
+    "version": "v2.4.0-ramdisk",
+    "kernel": "6.8.0-45-generic-eph-ram",
+    "root_filesystem": "squashfs + overlayfs on tmpfs (toram)",
+    "disk_write_policy": "ZERO_LOCAL_DISK_WRITE",
+    "ram_tmpfs_size_policy": "70% Physical RAM (default 64Gi / min 8Gi)",
+    "ai_agent_pod_mode": "IN_MEMORY_STATIC_POD",
+    "ai_agent_volume_medium": "Memory (tmpfs emptyDir)"
+  },
+  "images": [
+    {
+      "name": "eph-agent",
+      "image": "registry.enterprise.internal/metal3/eph-agent:v2.4.0-go",
+      "tarball": "images/eph-agent-v2.4.0-go.tar",
+      "component": "EPH-Live OS In-Memory AI Agent Pod",
+      "runtime": "Go 1.22 Static Binary",
+      "memory_footprint_mb": 64
+    },
+    {
+      "name": "target-agent",
+      "image": "registry.enterprise.internal/metal3/target-agent:v2.4.0-go",
+      "tarball": "images/target-agent-v2.4.0-go.tar",
+      "component": "Target Cluster Lifecycle Agent DaemonSet",
+      "runtime": "Go 1.22 Static Binary",
+      "memory_footprint_mb": 96
+    },
+    {
+      "name": "baremetal-operator",
+      "image": "registry.enterprise.internal/metal3/baremetal-operator:v0.7.1",
+      "tarball": "images/baremetal-operator-v0.7.1.tar",
+      "component": "Metal3 BareMetal Operator (BMO)",
+      "runtime": "Controller",
+      "memory_footprint_mb": 128
+    },
+    {
+      "name": "cluster-api-provider-metal3",
+      "image": "registry.enterprise.internal/metal3/capm3-controller:v1.8.0",
+      "tarball": "images/capm3-controller-v1.8.0.tar",
+      "component": "Cluster API Provider Metal3 (CAPM3)",
+      "runtime": "Controller",
+      "memory_footprint_mb": 160
+    },
+    {
+      "name": "ironic-all-in-one",
+      "image": "registry.enterprise.internal/metal3/ironic:26.1.0-offline",
+      "tarball": "images/ironic-26.1.0-offline.tar",
+      "component": "Ironic API + Conductor + Inspector + Httpd + Dnsmasq",
+      "runtime": "Provisioner",
+      "memory_footprint_mb": 512
+    },
+    {
+      "name": "pause",
+      "image": "registry.enterprise.internal/k8s/pause:3.9",
+      "tarball": "images/pause-3.9.tar",
+      "component": "Kubelet Pod Sandbox",
+      "runtime": "Pause",
+      "memory_footprint_mb": 8
+    }
+  ],
+  "boot_artifacts": [
+    {
+      "file": "artifacts/eph-live-os/vmlinuz-eph-live",
+      "purpose": "EPH-Live OS Linux Kernel (toram + overlayfs + virtio/mlx5/nvme drivers)"
+    },
+    {
+      "file": "artifacts/eph-live-os/initrd-eph-live.img",
+      "purpose": "EPH-Live OS Initramfs with tmpfs RAM rootfs & pre-loaded eph-agent"
+    },
+    {
+      "file": "artifacts/eph-live-os/eph-live-os-v2.4.0-amd64.iso",
+      "purpose": "Redfish VirtualMedia / USB Bootable Offline ISO for EPH Bootstrap Node"
+    },
+    {
+      "file": "artifacts/ipa/ironic-python-agent.kernel",
+      "purpose": "Metal3 Target Host Inspection & Cleaning Kernel (vendored offline)"
+    },
+    {
+      "file": "artifacts/ipa/ironic-python-agent.initramfs",
+      "purpose": "Metal3 Target Host Inspection Ramdisk (vendored offline)"
+    }
+  ]
+}

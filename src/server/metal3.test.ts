@@ -348,3 +348,218 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
   }
 });
 
+test('Metal3 API: KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20) lifecycle, YAML manifest, simulation_baseline & RBAC', async () => {
+  globalMetal3Engine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Overview with simulation_baseline disclosure
+    const kvRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt`);
+    assert.equal(kvRes.status, 200);
+    const kvBody = await kvRes.json();
+    assert.equal(kvBody.success, true);
+    assert.equal(kvBody.simulation_baseline, true);
+    assert.equal(kvBody.data.platform.release_milestone, 'CNIS 26 Oct (1.20)');
+    assert.ok(kvBody.data.vms.some((vm: any) => vm.name === 'vnf-3pp-upf-01'));
+
+    // 2. RBAC blocks non-operator / revoked principals
+    for (const actor of ['usr_security_approver', 'usr_devon_revoked']) {
+      const deniedRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Actor-ID': actor },
+        body: JSON.stringify({ name: 'vnf-denied-01', vnf_role: '3PP_UPF' }),
+      });
+      assert.equal(deniedRes.status, 403);
+    }
+
+    // 3. Provision a new 3PP VNF VM as Platform Admin
+    const createRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'vnf-3pp-bng-test',
+        namespace: 'vnf-3pp-prod',
+        vnf_vendor: 'Ericsson / 3PP BNG',
+        vnf_role: '3PP_BNG',
+        cpu_cores: 8,
+        memory_gi: 16,
+        hugepages_1gi: 8,
+        attach_sriov: true,
+        attach_ovs_dpdk: true,
+      }),
+    });
+    assert.equal(createRes.status, 200);
+    const createBody = await createRes.json();
+    assert.equal(createBody.simulation_baseline, true);
+    assert.equal(createBody.data.name, 'vnf-3pp-bng-test');
+    assert.equal(createBody.data.status, 'Running');
+    const initialNode = createBody.data.node_name;
+
+    // 4. Live-migrate, stop, start
+    const migRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms/vnf-3pp-bng-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'live-migrate' }),
+    });
+    assert.equal(migRes.status, 200);
+    const migBody = await migRes.json();
+    assert.notEqual(migBody.data.node_name, initialNode);
+
+    const stopRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms/vnf-3pp-bng-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'stop' }),
+    });
+    assert.equal(stopRes.status, 200);
+    assert.equal((await stopRes.json()).data.status, 'Stopped');
+
+    const startRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms/vnf-3pp-bng-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'start' }),
+    });
+    assert.equal(startRes.status, 200);
+    assert.equal((await startRes.json()).data.status, 'Running');
+
+    // 5. YAML manifest export & deletion (verify Kube-OVN logical_switch annotation is injected)
+    const yamlRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms/vnf-3pp-bng-test/manifest`);
+    assert.equal(yamlRes.status, 200);
+    const yamlBody = await yamlRes.json();
+    assert.match(yamlBody.data.yaml, /apiVersion: kubevirt\.io\/v1/);
+    assert.match(yamlBody.data.yaml, /kind: VirtualMachine/);
+    assert.match(yamlBody.data.yaml, /ovn\.kubernetes\.io\/logical_switch: "vnf-underlay-vlan200"/);
+
+    const delRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms/vnf-3pp-bng-test`, {
+      method: 'DELETE',
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal((await delRes.json()).deleted_name, 'vnf-3pp-bng-test');
+  } finally {
+    server.close();
+  }
+});
+
+test('Metal3 API: Kube-OVN SDN (VPC/Underlay VLAN), 5-CNI fleet drift/reconcile & packet simulation', async () => {
+  globalMetal3Engine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Kube-OVN overview with simulation_baseline disclosure
+    const ovnRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn`);
+    assert.equal(ovnRes.status, 200);
+    const ovnBody = await ovnRes.json();
+    assert.equal(ovnBody.success, true);
+    assert.equal(ovnBody.simulation_baseline, true);
+    assert.equal(ovnBody.data.version, 'v1.13.4');
+    assert.ok(ovnBody.data.vpcs.some((v: any) => v.name === 'vpc-vnf-3pp-core'));
+    assert.ok(ovnBody.data.subnets.some((s: any) => s.name === 'vnf-underlay-vlan200' && s.vlan_id === 200));
+
+    // 2. RBAC blocks non-admin subnet creation, bad CIDR returns 400
+    const revokedRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn/subnets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_devon_revoked' },
+      body: JSON.stringify({ name: 'vnf-denied', cidr: '10.99.0.0/24', vpc: 'vpc-vnf-3pp-core', network_type: 'geneve' }),
+    });
+    assert.equal(revokedRes.status, 403);
+
+    const badCidrRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn/subnets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ name: 'vnf-bad-cidr', cidr: 'not-a-cidr', vpc: 'vpc-vnf-3pp-core', network_type: 'geneve' }),
+    });
+    assert.equal(badCidrRes.status, 400);
+
+    // 3. Create & delete Underlay VLAN subnet, protect default subnets
+    const createSubRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn/subnets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'vnf-vlan300-test',
+        cidr: '172.21.30.0/24',
+        vpc: 'vpc-vnf-3pp-core',
+        network_type: 'vlan',
+        vlan_id: 300,
+        u2o_interconnection: true,
+      }),
+    });
+    assert.equal(createSubRes.status, 200);
+    const createSubBody = await createSubRes.json();
+    assert.equal(createSubBody.simulation_baseline, true);
+    assert.equal(createSubBody.data.name, 'vnf-vlan300-test');
+    assert.equal(createSubBody.data.vlan_id, 300);
+
+    const protectDefaultRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn/subnets/ovn-default`, {
+      method: 'DELETE',
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(protectDefaultRes.status, 400);
+
+    const delSubRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kube-ovn/subnets/vnf-vlan300-test`, {
+      method: 'DELETE',
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(delSubRes.status, 200);
+    assert.equal((await delSubRes.json()).deleted_name, 'vnf-vlan300-test');
+
+    // 4. 5-CNI Spec, Fleet State Machine, Kube-OVN drift injection, and cluster reconcile
+    const specRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cni/spec`);
+    assert.equal(specRes.status, 200);
+    const specBody = await specRes.json();
+    assert.equal(specBody.simulation_baseline, true);
+    assert.equal(specBody.data.kube_ovn.version, 'v1.13.4');
+    assert.ok(specBody.data.network_attachment_definitions.some((n: any) => n.name === 'kube-ovn-underlay-vlan200'));
+
+    const driftRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cni/drift`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ host_name: 'bmh-worker-compute-01', plugin: 'kube-ovn', degraded: true }),
+    });
+    assert.equal(driftRes.status, 200);
+    const driftBody = await driftRes.json();
+    assert.equal(driftBody.data.overall_status, 'DRIFT_DETECTED');
+    assert.ok(driftBody.data.hosts.some((h: any) => h.plugins['kube-ovn'].phase === 'DEGRADED'));
+
+    const recRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cni/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ converge_all: true }),
+    });
+    assert.equal(recRes.status, 200);
+    const recBody = await recRes.json();
+    assert.equal(recBody.data.overall_status, 'CONVERGED');
+    assert.equal(recBody.data.degraded_hosts, 0);
+    assert.ok(recBody.data.hosts.every((h: any) => !h.plugins['kube-ovn'].drifted && h.plugins['kube-ovn'].phase !== 'DEGRADED'));
+
+    // 5. Connectivity test + Kube-OVN Underlay Packet Simulation
+    const testRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cni/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(testRes.status, 200);
+    const testBody = await testRes.json();
+    assert.equal(testBody.simulation_baseline, true);
+    assert.equal(testBody.results.kube_ovn.ovn_mode, 'Geneve + VLAN200 U2O');
+    assert.ok(testBody.results.kube_ovn.active_subnets >= 4);
+
+    const simRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cni/simulate-packet`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ traffic_type: 'KUBE_OVN_VNF_UNDERLAY' }),
+    });
+    assert.equal(simRes.status, 200);
+    const simBody = await simRes.json();
+    assert.equal(simBody.simulation_baseline, true);
+    assert.match(simBody.data.selected_path, /Kube-OVN.*VLAN 200/);
+    assert.ok(simBody.data.hops.length >= 4);
+  } finally {
+    server.close();
+  }
+});
+
+

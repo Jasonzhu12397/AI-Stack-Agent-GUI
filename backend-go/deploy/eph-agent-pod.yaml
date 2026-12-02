@@ -8,6 +8,9 @@ metadata:
     app.kubernetes.io/component: bootstrap-orchestrator
     app.kubernetes.io/runtime: golang-1.22
     app.kubernetes.io/agent-role: eph-node-bootstrap
+    eph-live-os/runtime: ram-tmpfs
+    eph-live-os/pod-mode: in-memory-static-pod
+    metal3.io/offline: "true"
 spec:
   hostNetwork: true
   dnsPolicy: ClusterFirstWithHostNet
@@ -20,7 +23,7 @@ spec:
   containers:
     - name: eph-agent
       image: registry.enterprise.internal/metal3/eph-agent:v2.4.0-go
-      imagePullPolicy: IfNotPresent
+      imagePullPolicy: Never
       command: ["/bin/eph-agent"]
       ports:
         - name: probe
@@ -30,6 +33,12 @@ spec:
           containerPort: 9091
           protocol: TCP
       env:
+        - name: EPH_LIVE_OS
+          value: "true"
+        - name: EPH_RUNTIME_MODE
+          value: "RAM_TMPFS"
+        - name: OFFLINE_AIRGAP
+          value: "true"
         - name: POD_NAME
           valueFrom:
             fieldRef:
@@ -43,9 +52,9 @@ spec:
             fieldRef:
               fieldPath: spec.nodeName
         - name: COORDINATOR_URL
-          value: "http://10.240.10.1:9090"
+          value: "http://127.0.0.1:9090"
         - name: IRONIC_ENDPOINT
-          value: "http://10.240.10.1:6385/v1"
+          value: "http://127.0.0.1:6385/v1"
         - name: PROBE_PORT
           value: "8081"
         - name: GOMAXPROCS
@@ -79,25 +88,32 @@ spec:
           memory: 256Mi
       securityContext:
         privileged: true
+        readOnlyRootFilesystem: true
         capabilities:
           add: ["NET_ADMIN", "SYS_ADMIN"]
       volumeMounts:
-        - name: dnsmasq-leases
+        - name: ram-eph-state
+          mountPath: /run/eph-agent
+        - name: dnsmasq-leases-ram
           mountPath: /var/lib/dnsmasq
-        - name: tftp-boot
+        - name: tftp-boot-ram
           mountPath: /tftpboot
-        - name: redfish-certs
-          mountPath: /etc/redfish/certs
-          readOnly: true
+        - name: ram-tmp
+          mountPath: /tmp
   volumes:
-    - name: dnsmasq-leases
-      hostPath:
-        path: /var/lib/dnsmasq
-        type: DirectoryOrCreate
-    - name: tftp-boot
-      hostPath:
-        path: /tftpboot
-        type: DirectoryOrCreate
-    - name: redfish-certs
-      secret:
-        secretName: bmc-redfish-tls-certs
+    - name: ram-eph-state
+      emptyDir:
+        medium: Memory
+        sizeLimit: 128Mi
+    - name: dnsmasq-leases-ram
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi
+    - name: tftp-boot-ram
+      emptyDir:
+        medium: Memory
+        sizeLimit: 256Mi
+    - name: ram-tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi

@@ -480,9 +480,9 @@ export class MCPRegistry {
       status: 'CONNECTED',
       protocol: 'json-rpc-2.0',
       transport: 'stdio-sandbox',
-      tools_count: 2,
+      tools_count: 4,
       untrusted_boundary: true,
-      sanitized_description: 'Declarative CAPM3 & CNI drift diagnostic MCP server.',
+      sanitized_description: 'Declarative CAPM3, KubeVirt 3PP VNF, Kube-OVN & CNI drift diagnostic MCP server.',
       tools: [
         {
           name: 'capi_list_machine_conditions',
@@ -504,6 +504,28 @@ export class MCPRegistry {
           required_permission: 'CLUSTER_MANAGE',
           input_schema: { type: 'object', required: ['host_name'] },
         },
+        {
+          name: 'kubevirt_list_vmis',
+          server_id: 'mcp_k8s_cluster_api',
+          raw_description: 'Inspect KubeVirt 3PP VNF VirtualMachineInstance scheduling, Multus NADs, and SR-IOV VF attachments.',
+          safe_description: sanitizeUntrustedDescription('Inspect KubeVirt 3PP VNF VirtualMachineInstance scheduling, Multus NADs, and SR-IOV VF attachments.'),
+          untrusted_warning: 'Read-only KubeVirt VMI inspection (simulation baseline in dev control plane).',
+          risk_level: 'LOW',
+          required_permission: 'CLUSTER_MANAGE',
+          input_schema: { type: 'object', required: ['namespace'] },
+        },
+        {
+          name: 'kube_ovn_list_subnets',
+          server_id: 'mcp_k8s_cluster_api',
+          raw_description: 'Inspect Kube-OVN VPCs, Underlay VLAN Subnets, LogicalSwitch bindings, and OVN Central health.',
+          safe_description: sanitizeUntrustedDescription(
+            'Inspect Kube-OVN VPCs, Underlay VLAN Subnets, LogicalSwitch bindings, and OVN Central health.',
+          ),
+          untrusted_warning: 'Read-only Kube-OVN SDN inspection (simulation baseline in dev control plane).',
+          risk_level: 'LOW',
+          required_permission: 'CLUSTER_MANAGE',
+          input_schema: { type: 'object', required: ['vpc'] },
+        },
       ],
     });
 
@@ -522,8 +544,8 @@ export class MCPRegistry {
       name: 'Multi-CNI Mesh & RoCEv2 Auditor',
       version: 'v1.4.0',
       category: 'NETWORKING',
-      description: 'Audit Calico BGP peering, Multus delegates, OVS-DPDK vhost queues, and SR-IOV VFs.',
-      allowed_tools: ['cni_verify_sriov_vfs', 'capi_list_machine_conditions'],
+      description: 'Audit Calico BGP peering, Kube-OVN VPC/Underlay VLANs, Multus delegates, OVS-DPDK vhost queues, and SR-IOV VFs.',
+      allowed_tools: ['cni_verify_sriov_vfs', 'kube_ovn_list_subnets', 'capi_list_machine_conditions'],
       mounted_agents: ['agent_cluster_diag_01'],
       sandbox_mode: 'READ_ONLY_ISOLATED',
     });
@@ -536,6 +558,16 @@ export class MCPRegistry {
       allowed_tools: ['rag_knowledge_search'],
       mounted_agents: ['agent_cluster_diag_01'],
       sandbox_mode: 'STRICT_POLICY_ENFORCED',
+    });
+    this.skills.set('skill_kubevirt_vnf_ops', {
+      id: 'skill_kubevirt_vnf_ops',
+      name: 'KubeVirt 3PP VNF & CDI 虚机编排',
+      version: 'v1.20.0',
+      category: 'VIRTUALIZATION',
+      description: 'Manage KubeVirt VirtualMachines, CDI DataVolumes, Kube-OVN LogicalSwitch fixed IPs, CPU pinning, HugePages, Multus OVS-DPDK & SR-IOV VF bindings for 3PP VNFs (CNIS 26 Oct 1.20).',
+      allowed_tools: ['kubevirt_list_vmis', 'kube_ovn_list_subnets', 'cni_verify_sriov_vfs'],
+      mounted_agents: ['agent_cluster_diag_01'],
+      sandbox_mode: 'READ_ONLY_ISOLATED',
     });
 
     this.docs = [
@@ -559,6 +591,28 @@ export class MCPRegistry {
         content:
           'Control-plane nodes upgrade before GPU/compute workers via cordon, drain, Talos kernel pivot, and RoCEv2 verification. Downgrades and unsupported targets are blocked.',
         tags: ['kubernetes', 'upgrade', 'v1.35', 'v1.36', 'metal3'],
+        acl_groups: ['PLATFORM_ADMIN', 'AGENT_OPERATOR', 'VIEWER'],
+      },
+      {
+        id: 'doc_acme_kubevirt_03',
+        tenant_id: 'tenant_acme_corp',
+        project_id: 'proj_infra_ops',
+        title: 'KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20) & CDI Orchestration',
+        source_uri: 'docs/architecture-v2.md#L270',
+        content:
+          'KubeVirt v1.4.0 and CDI v1.60.3 run 3PP telco VNFs (UPF, SBC, NGFW) on baremetal K8s workers with Multus OVS-DPDK, SR-IOV VFs, CPU pinning, and 1Gi HugePages (simulation baseline in dev runtime).',
+        tags: ['kubevirt', 'cdi', 'vnf', '3pp', 'sriov', 'multus', 'cnis', 'kube-ovn'],
+        acl_groups: ['PLATFORM_ADMIN', 'AGENT_OPERATOR', 'VIEWER'],
+      },
+      {
+        id: 'doc_acme_kube_ovn_04',
+        tenant_id: 'tenant_acme_corp',
+        project_id: 'proj_infra_ops',
+        title: 'Kube-OVN v1.13.4 Underlay VLAN, VPC Isolation & KubeVirt Fixed IPAM',
+        source_uri: 'docs/architecture-v2.md#L285',
+        content:
+          'Kube-OVN v1.13.4 (OVN 24.09) integrates into Metal3 Multi-CNI coexistence alongside Multus, Calico, OVS-DPDK, and SR-IOV, providing multi-tenant VPC isolation, Underlay VLAN 200 (U2O), and ovn.kubernetes.io/logical_switch fixed-IP live migration for KubeVirt 3PP VNFs (simulation baseline in dev runtime).',
+        tags: ['kube-ovn', 'ovn', 'vpc', 'underlay', 'vlan', 'kubevirt'],
         acl_groups: ['PLATFORM_ADMIN', 'AGENT_OPERATOR', 'VIEWER'],
       },
       {

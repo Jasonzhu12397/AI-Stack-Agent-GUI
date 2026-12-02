@@ -1,0 +1,20 @@
+#!ipxe
+# EPH-Live OS Air-Gapped iPXE Boot Script
+# 全量加载至内存运行 (toram / rd.live.ram=1)，不挂载也不写入本地磁盘
+
+set base-url http://172.22.0.10:6180/eph-live-os
+
+echo [EPH-Live OS] Booting Metal3 Ephemeral Live OS purely into RAM (Offline)...
+kernel ${base-url}/vmlinuz-eph-live \
+  boot=live \
+  toram \
+  rd.live.ram=1 \
+  root=live:ram \
+  ip=dhcp \
+  console=tty0 console=ttyS0,115200n8 \
+  eph.live.os=v2.4.0 \
+  eph.agent.mode=memory-pod \
+  metal3.offline=1 \
+  metal3.git_clone=0
+initrd ${base-url}/initrd-eph-live.img
+boot

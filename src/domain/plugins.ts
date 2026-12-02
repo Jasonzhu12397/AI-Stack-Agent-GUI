@@ -9,15 +9,16 @@
 
 import { ToolDefinition, RiskLevel } from '../contracts/types';
 import { DataSanitizer } from './sanitizer';
+import { validateExternalHttpsUrl } from './pluginOAuth';
 
-export type PluginCategory = 'MAPS' | 'WEATHER' | 'DOMESTIC_APPS' | 'SYSTEM_TOOLS' | 'DEVELOPER_OAUTH';
+export type PluginCategory = 'MAPS' | 'WEATHER' | 'DOMESTIC_APPS' | 'PAYMENTS' | 'SYSTEM_TOOLS' | 'DEVELOPER_OAUTH';
 
 export interface PluginItem {
   id: string;
   name: string;
   name_zh: string;
   category: PluginCategory;
-  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM';
+  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'ALIPAY' | 'WECHAT_PAY' | 'STRIPE' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM';
   version: string;
   description: string;
   description_zh: string;
@@ -91,6 +92,7 @@ export interface DomesticMessagePayload {
 
 export class PluginRegistry {
   private static plugins: Map<string, PluginItem> = new Map();
+  private static secretVault: Map<string, string> = new Map();
 
   static {
     this.seedDefaults();
@@ -646,12 +648,287 @@ export class PluginRegistry {
       ],
     };
 
+    const alipayPlugin: PluginItem = {
+      id: 'alipay_connector',
+      name: 'Alipay (支付宝) Merchant & Reconciliation API',
+      name_zh: '支付宝开放平台与支付对账网关',
+      category: 'PAYMENTS',
+      provider: 'ALIPAY',
+      version: '3.0.0',
+      description: 'Merchant payment creation, order status query, SHA-256 confirmed refund, RSA2 webhook verification, and bill reconciliation.',
+      description_zh: '支付宝商户收单下单、交易状态查询、双因子确认退款、签名回调核验与日度资金对账。',
+      icon: 'CreditCard',
+      is_active: true,
+      is_configured: true,
+      auth_type: 'HMAC_SHA256',
+      config: {
+        app_id: '2026000199001024',
+        app_secret_ref: 'vault://payments/alipay/private_key',
+        endpoint: 'https://openapi.alipay.com/gateway.do',
+        timeout_ms: 4000,
+      },
+      metrics: {
+        total_calls: 42,
+        success_calls: 42,
+        error_calls: 0,
+        p95_latency_ms: 95,
+        last_called_at: new Date().toISOString(),
+      },
+      tools: [
+        {
+          id: 'alipay_create_trade',
+          name: 'Alipay Create Merchant Trade',
+          version: '3.0.0',
+          description: 'Creates a validated Alipay sandbox/live merchant trade order with integer-cents validation and idempotency protection.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string', description: 'Unique merchant order number' },
+              total_amount: { type: 'string', description: 'Positive amount with up to 2 decimal places (e.g. 128.50)' },
+              subject: { type: 'string', description: 'Order description' },
+              currency: { type: 'string', enum: ['CNY', 'USD', 'EUR', 'HKD'] },
+            },
+            required: ['total_amount', 'subject'],
+          },
+          output_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              trade_no: { type: 'string' },
+              trade_status: { type: 'string' },
+            },
+          },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'MEDIUM',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 2, backoff_ms: 150 },
+          network_targets: ['openapi.alipay.com'],
+          is_active: true,
+          is_fake: false,
+        },
+        {
+          id: 'alipay_query_trade',
+          name: 'Alipay Query Trade Status',
+          version: '3.0.0',
+          description: 'Queries existing Alipay order status, settlement timestamp, and refund ledger.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string', description: 'Merchant order number to inspect' },
+            },
+            required: ['out_trade_no'],
+          },
+          output_schema: { type: 'object', properties: { status: { type: 'string' } } },
+          permissions: ['PAYMENT_READ'],
+          risk: 'LOW',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 3000,
+          retry_policy: { max_retries: 2, backoff_ms: 100 },
+          network_targets: ['openapi.alipay.com'],
+          is_active: true,
+          is_fake: false,
+        },
+        {
+          id: 'alipay_refund_trade',
+          name: 'Alipay Refund Order (Plan-Hash Protected)',
+          version: '3.0.0',
+          description: 'Issues a bounded partial or full refund for a paid Alipay trade with mandatory plan_hash confirmation.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              refund_amount: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['out_trade_no', 'refund_amount'],
+          },
+          output_schema: { type: 'object', properties: { refund_id: { type: 'string' }, status: { type: 'string' } } },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'HIGH',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 1, backoff_ms: 200 },
+          network_targets: ['openapi.alipay.com'],
+          is_active: true,
+          is_fake: false,
+        },
+      ],
+    };
+
+    const wechatPayPlugin: PluginItem = {
+      id: 'wechat_pay_connector',
+      name: 'WeChat Pay v3 (微信支付商户网关)',
+      name_zh: '微信支付 v3 收单与退款网关',
+      category: 'PAYMENTS',
+      provider: 'WECHAT_PAY',
+      version: '3.1.0',
+      description: 'WeChat Pay v3 Native order creation, AEAD-AES-256-GCM callback verification, and bounded refunds.',
+      description_zh: '微信支付 v3 Native 下单、AEAD-AES-256-GCM 通知验签与受控退款。',
+      icon: 'CreditCard',
+      is_active: true,
+      is_configured: true,
+      auth_type: 'HMAC_SHA256',
+      config: {
+        app_id: 'wx8800221199334455',
+        app_secret_ref: 'vault://payments/wechat_pay/api_v3_key',
+        endpoint: 'https://api.mch.weixin.qq.com/v3/pay/transactions/native',
+        timeout_ms: 4000,
+      },
+      metrics: {
+        total_calls: 27,
+        success_calls: 27,
+        error_calls: 0,
+        p95_latency_ms: 88,
+        last_called_at: new Date().toISOString(),
+      },
+      tools: [
+        {
+          id: 'wechat_pay_create_order',
+          name: 'WeChat Pay v3 Create Order',
+          version: '3.1.0',
+          description: 'Creates a WeChat Pay v3 Native payment order with cents-level validation and idempotency protection.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              total_amount: { type: 'string' },
+              subject: { type: 'string' },
+            },
+            required: ['total_amount', 'subject'],
+          },
+          output_schema: { type: 'object', properties: { code_url: { type: 'string' }, trade_no: { type: 'string' } } },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'MEDIUM',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 2, backoff_ms: 150 },
+          network_targets: ['api.mch.weixin.qq.com'],
+          is_active: true,
+          is_fake: false,
+        },
+        {
+          id: 'wechat_pay_refund',
+          name: 'WeChat Pay v3 Refund Order',
+          version: '3.1.0',
+          description: 'Processes a plan-hash confirmed WeChat Pay v3 refund.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              refund_amount: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['out_trade_no', 'refund_amount'],
+          },
+          output_schema: { type: 'object', properties: { refund_id: { type: 'string' } } },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'HIGH',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 1, backoff_ms: 200 },
+          network_targets: ['api.mch.weixin.qq.com'],
+          is_active: true,
+          is_fake: false,
+        },
+      ],
+    };
+
+    const stripePlugin: PluginItem = {
+      id: 'stripe_payment_connector',
+      name: 'Stripe PaymentIntents & Billing',
+      name_zh: 'Stripe 国际卡收单与账单对账',
+      category: 'PAYMENTS',
+      provider: 'STRIPE',
+      version: '2026-09-30',
+      description: 'Multi-currency Stripe PaymentIntents creation, webhook HMAC-SHA256 verification, and bounded refunds.',
+      description_zh: 'Stripe 多币种支付意向创建、Webhook 验签、防重放保护与受控退款。',
+      icon: 'CreditCard',
+      is_active: true,
+      is_configured: true,
+      auth_type: 'BEARER_TOKEN',
+      config: {
+        app_id: 'acct_acme_studio_01',
+        api_key_ref: 'vault://payments/stripe/secret_key',
+        endpoint: 'https://api.stripe.com/v1/payment_intents',
+        timeout_ms: 4000,
+      },
+      metrics: {
+        total_calls: 19,
+        success_calls: 19,
+        error_calls: 0,
+        p95_latency_ms: 112,
+        last_called_at: new Date().toISOString(),
+      },
+      tools: [
+        {
+          id: 'stripe_create_payment_intent',
+          name: 'Stripe Create PaymentIntent',
+          version: '2026-09-30',
+          description: 'Creates a multi-currency Stripe PaymentIntent with idempotency protection.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              total_amount: { type: 'string' },
+              currency: { type: 'string', enum: ['USD', 'EUR', 'HKD', 'CNY'] },
+              subject: { type: 'string' },
+            },
+            required: ['total_amount', 'subject'],
+          },
+          output_schema: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' } } },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'MEDIUM',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 2, backoff_ms: 150 },
+          network_targets: ['api.stripe.com'],
+          is_active: true,
+          is_fake: false,
+        },
+        {
+          id: 'stripe_refund_payment',
+          name: 'Stripe Refund PaymentIntent',
+          version: '2026-09-30',
+          description: 'Refunds a settled Stripe PaymentIntent with mandatory plan_hash confirmation.',
+          category: 'CLOUD',
+          input_schema: {
+            type: 'object',
+            properties: {
+              out_trade_no: { type: 'string' },
+              refund_amount: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['out_trade_no', 'refund_amount'],
+          },
+          output_schema: { type: 'object', properties: { refund_id: { type: 'string' } } },
+          permissions: ['PAYMENT_EXECUTE'],
+          risk: 'HIGH',
+          idempotency_mode: 'IDEMPOTENT',
+          timeout_ms: 4000,
+          retry_policy: { max_retries: 1, backoff_ms: 200 },
+          network_targets: ['api.stripe.com'],
+          is_active: true,
+          is_fake: false,
+        },
+      ],
+    };
+
     this.plugins.set(googleMapsPlugin.id, googleMapsPlugin);
     this.plugins.set(weatherPlugin.id, weatherPlugin);
     this.plugins.set(feishuPlugin.id, feishuPlugin);
     this.plugins.set(dingtalkPlugin.id, dingtalkPlugin);
     this.plugins.set(wecomPlugin.id, wecomPlugin);
     this.plugins.set(amapPlugin.id, amapPlugin);
+    this.plugins.set(alipayPlugin.id, alipayPlugin);
+    this.plugins.set(wechatPayPlugin.id, wechatPayPlugin);
+    this.plugins.set(stripePlugin.id, stripePlugin);
     this.plugins.set(githubOAuthPlugin.id, githubOAuthPlugin);
     this.plugins.set(slackOAuthPlugin.id, slackOAuthPlugin);
   }
@@ -855,6 +1132,22 @@ export class PluginRegistry {
     const pluginId = input.id || `custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const toolId = input.tool_id || `tool_${pluginId}`;
 
+    let validatedHostname = 'api.external.service';
+    let normalizedEndpoint = input.endpoint?.trim() || undefined;
+    if (normalizedEndpoint) {
+      const urlCheck = validateExternalHttpsUrl(normalizedEndpoint);
+      if (urlCheck.valid === false) {
+        throw new Error(`Invalid plugin endpoint URL: ${urlCheck.reason}`);
+      }
+      validatedHostname = urlCheck.url.hostname;
+      normalizedEndpoint = urlCheck.url.toString();
+    }
+
+    const secretRef = input.api_key?.trim() ? `vault://custom/${pluginId}/key` : undefined;
+    if (secretRef && input.api_key?.trim()) {
+      this.secretVault.set(pluginId, input.api_key.trim());
+    }
+
     const toolDef: ToolDefinition = {
       id: toolId,
       name: input.tool_name || input.name,
@@ -880,7 +1173,7 @@ export class PluginRegistry {
       idempotency_mode: 'IDEMPOTENT',
       timeout_ms: 5000,
       retry_policy: { max_retries: 2, backoff_ms: 100 },
-      network_targets: [input.endpoint ? new URL(input.endpoint).hostname : 'api.external.service'],
+      network_targets: [validatedHostname],
       is_active: true,
       is_fake: false,
     };
@@ -896,11 +1189,11 @@ export class PluginRegistry {
       description_zh: input.description_zh || input.description,
       icon: input.icon || 'PlugZap',
       is_active: true,
-      is_configured: true,
+      is_configured: Boolean(normalizedEndpoint || secretRef || input.auth_type === 'NONE'),
       auth_type: input.auth_type || 'API_KEY',
       config: {
-        endpoint: input.endpoint,
-        api_key_ref: input.api_key ? `vault://custom/${pluginId}/key` : undefined,
+        endpoint: normalizedEndpoint,
+        api_key_ref: secretRef,
         timeout_ms: 4000,
       },
       metrics: {
@@ -916,7 +1209,12 @@ export class PluginRegistry {
     return pluginItem;
   }
 
+  public static hasStoredSecret(pluginId: string): boolean {
+    return this.secretVault.has(pluginId);
+  }
+
   public static deletePlugin(id: string): boolean {
+    this.secretVault.delete(id);
     return this.plugins.delete(id);
   }
 }

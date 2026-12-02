@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { ToolDefinition, Principal } from '../contracts/types';
+import { ToolDefinition, Principal, ProjectInfo } from '../contracts/types';
 import { PluginItem } from '../domain/plugins';
 import { GoogleMapsView } from './GoogleMapsView';
 import { WeatherPluginView } from './WeatherPluginView';
 import { DomesticConnectorsView } from './DomesticConnectorsView';
 import { MCPRagGovernancePanel } from './MCPRagGovernancePanel';
 import { PluginOAuthPanel, OAuthProviderDetail } from './PluginOAuthPanel';
+import { ExternalAiView } from './ExternalAiView';
+import { PaymentGatewayView } from './PaymentGatewayView';
 import {
   Terminal,
   Play,
@@ -40,7 +42,8 @@ import { useLanguage } from '../context/LanguageContext';
 interface IntegrationHubViewProps {
   tools: ToolDefinition[];
   currentPrincipal: Principal | null;
-  requestedSubTab?: 'catalog' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp' | null;
+  projects?: ProjectInfo[];
+  requestedSubTab?: 'catalog' | 'external_ai' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'payments' | 'mcp' | null;
   oauthProviders?: OAuthProviderDetail[];
   oauthNotice?: {
     type: 'info' | 'error' | 'success';
@@ -53,13 +56,14 @@ interface IntegrationHubViewProps {
   onStartPluginOAuth?: (pluginId: string) => Promise<void>;
   onRefreshOAuthProviders?: () => Promise<void>;
   onToggleTool: (id: string) => Promise<void>;
-  onTestTool: (id: string, args: Record<string, any>) => Promise<any>;
+  onTestTool: (id: string, args: Record<string, any>, confirmedPlanHash?: string) => Promise<any>;
   onRefresh?: () => Promise<void>;
 }
 
 export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   tools,
   currentPrincipal,
+  projects = [],
   requestedSubTab,
   oauthProviders = [],
   oauthNotice,
@@ -71,7 +75,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   onRefresh,
 }) => {
   const { t, language } = useLanguage();
-  const [subTab, setSubTab] = useState<'catalog' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp'>(requestedSubTab || 'catalog');
+  const [subTab, setSubTab] = useState<'catalog' | 'external_ai' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'payments' | 'mcp'>(requestedSubTab || 'catalog');
 
   useEffect(() => {
     if (requestedSubTab) {
@@ -84,6 +88,8 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const [testArgsJson, setTestArgsJson] = useState('{\n  "a": 128,\n  "b": 32,\n  "operation": "add"\n}');
   const [testOutput, setTestOutput] = useState<any>(null);
+  const [oauthRequiredPluginId, setOauthRequiredPluginId] = useState<string | null>(null);
+  const [pendingPlanHash, setPendingPlanHash] = useState<string | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
 
   // Custom Plugin Creation Modal & Presets State
@@ -92,6 +98,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createSuccessMsg, setCreateSuccessMsg] = useState<string | null>(null);
+  const [createErrorMsg, setCreateErrorMsg] = useState<string | null>(null);
 
   // Form Fields
   const [formName, setFormName] = useState('');
@@ -140,13 +147,14 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const handleApplyPreset = (preset: any) => {
     setActivePresetId(preset.id);
+    setCreateErrorMsg(null);
     setFormName(preset.name);
     setFormNameZh(preset.name_zh || preset.name);
     setFormCategory(preset.category || 'DOMESTIC_APPS');
     setFormProvider(preset.provider || 'CUSTOM');
     setFormAuthType(preset.auth_type || 'API_KEY');
     setFormEndpoint(preset.endpoint || '');
-    setFormApiKey(preset.auth_type !== 'NONE' ? 'sk_live_app_token_sec_' + Math.random().toString(36).substring(2, 8) : '');
+    setFormApiKey('');
     setFormToolId(preset.tool_id);
     setFormToolName(preset.tool_name || preset.name);
     setFormToolDesc(language === 'zh' ? (preset.description_zh || preset.description) : preset.description);
@@ -156,13 +164,14 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const handleOpenBlankModal = () => {
     setActivePresetId('blank');
+    setCreateErrorMsg(null);
     setFormName('Custom OpenAPI Connector');
     setFormNameZh('自定义 OpenAPI 连接器');
     setFormCategory('CUSTOM');
     setFormProvider('CUSTOM');
     setFormAuthType('API_KEY');
     setFormEndpoint('https://api.my-enterprise-gateway.com/v1');
-    setFormApiKey('sk_test_mock_sec_token');
+    setFormApiKey('');
     setFormToolId('custom_service_dispatch');
     setFormToolName('Custom Service Dispatcher');
     setFormToolDesc('Direct REST API invocation proxy with zero-trust payload redaction');
@@ -176,6 +185,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
     if (!formName.trim() || !formToolId.trim()) return;
 
     setIsSubmitting(true);
+    setCreateErrorMsg(null);
     try {
       let parsedArgs = {};
       try {
@@ -203,17 +213,19 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        setCreateSuccessMsg(t.pluginCreatedSuccess);
-        await fetchPlugins();
-        if (onRefresh) await onRefresh();
-        setTimeout(() => {
-          setShowCreateModal(false);
-          setCreateSuccessMsg(null);
-        }, 1200);
+      if (!res.ok || !data.success) {
+        setCreateErrorMsg(data?.error?.message || '连接器注册失败，请检查表单参数与 HTTPS 地址。');
+        return;
       }
-    } catch (err) {
-      console.error('Failed to create plugin:', err);
+      setCreateSuccessMsg(t.pluginCreatedSuccess);
+      await fetchPlugins();
+      if (onRefresh) await onRefresh();
+      setTimeout(() => {
+        setShowCreateModal(false);
+        setCreateSuccessMsg(null);
+      }, 1200);
+    } catch (err: any) {
+      setCreateErrorMsg(err?.message || '连接器注册请求异常');
     } finally {
       setIsSubmitting(false);
     }
@@ -276,23 +288,50 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
     } else if (tItem.id === 'flight_query_status') {
       setTestArgsJson('{\n  "departure_code": "PEK",\n  "arrival_code": "SHA",\n  "flight_date": "2026-11-06",\n  "airline": "CA"\n}');
     } else if (tItem.id === 'alipay_create_trade') {
-      setTestArgsJson('{\n  "out_trade_no": "ALI_TR_20261103_0019",\n  "total_amount": "128.50",\n  "subject": "Cloud Quota License"\n}');
+      setTestArgsJson('{\n  "out_trade_no": "ALI_TR_20261202_0019",\n  "total_amount": "128.50",\n  "subject": "Cloud Quota License"\n}');
+    } else if (tItem.id === 'alipay_query_trade') {
+      setTestArgsJson('{\n  "out_trade_no": "ALI_TR_20261201_0001"\n}');
+    } else if (tItem.id === 'alipay_refund_trade' || tItem.id === 'wechat_pay_refund' || tItem.id === 'stripe_refund_payment') {
+      setTestArgsJson('{\n  "out_trade_no": "ALI_TR_20261201_0001",\n  "refund_amount": "20.00",\n  "reason": "Quota adjustment refund"\n}');
+    } else if (tItem.id === 'wechat_pay_create_order') {
+      setTestArgsJson('{\n  "out_trade_no": "WXP_TR_20261202_0088",\n  "total_amount": "68.00",\n  "subject": "Enterprise Token Bundle"\n}');
+    } else if (tItem.id === 'stripe_create_payment_intent') {
+      setTestArgsJson('{\n  "out_trade_no": "STR_PI_20261202_0011",\n  "total_amount": "49.00",\n  "currency": "USD",\n  "subject": "AI Studio Pro Seat"\n}');
     } else if (tItem.id === 'mcp_filesystem_read') {
       setTestArgsJson('{\n  "filepath": "config.json"\n}');
+    } else if (tItem.id === 'github_list_prs') {
+      setTestArgsJson('{\n  "repo": "octocat/Hello-World"\n}');
+    } else if (tItem.id === 'slack_post_message') {
+      setTestArgsJson('{\n  "channel": "#ops-alerts",\n  "text": "Metal3 cluster health nominal"\n}');
     } else {
       setTestArgsJson('{}');
     }
+    setOauthRequiredPluginId(null);
+    setPendingPlanHash(null);
   };
 
-  const handleRunTest = async () => {
+  const handleRunTest = async (confirmedPlanHash?: string) => {
     if (!tool) return;
     setIsExecuting(true);
+    setOauthRequiredPluginId(null);
+    if (!confirmedPlanHash) setPendingPlanHash(null);
     try {
       const parsedArgs = JSON.parse(testArgsJson);
-      const res = await onTestTool(tool.id, parsedArgs);
+      const res = await onTestTool(tool.id, parsedArgs, confirmedPlanHash);
+      setPendingPlanHash(null);
       setTestOutput(res);
     } catch (err: any) {
-      setTestOutput({ error: err.message });
+      if (err?.code === 'OAUTH_AUTHORIZATION_REQUIRED' && err?.details?.plugin_id) {
+        setOauthRequiredPluginId(err.details.plugin_id);
+      }
+      if (err?.code === 'CONFIRMATION_REQUIRED' && err?.details?.required_plan_hash) {
+        setPendingPlanHash(err.details.required_plan_hash);
+      }
+      setTestOutput({
+        error: err?.message || 'Tool invocation failed',
+        code: err?.code,
+        details: err?.details,
+      });
     } finally {
       setIsExecuting(false);
     }
@@ -312,7 +351,9 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
       case 'AIRLINE_FLIGHTS':
         return <Plane className="w-3.5 h-3.5 text-sky-400" />;
       case 'ALIPAY':
-        return <CreditCard className="w-3.5 h-3.5 text-blue-500" />;
+      case 'WECHAT_PAY':
+      case 'STRIPE':
+        return <CreditCard className="w-3.5 h-3.5 text-emerald-400" />;
       default:
         return <Zap className="w-3.5 h-3.5 text-indigo-400" />;
     }
@@ -321,26 +362,31 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   const defaultPluginIds = [
     'google_maps_platform',
     'global_weather_service',
-    'feishu_integration',
+    'feishu_lark_integration',
     'dingtalk_integration',
     'wecom_integration',
     'amap_integration',
+    'alipay_connector',
+    'wechat_pay_connector',
+    'stripe_payment_connector',
+    'github_repo_connector',
+    'slack_workspace',
   ];
 
   return (
     <div className="space-y-6">
       {/* Top Plugin Hub Navigation Tabs */}
-      <div className="border-b border-slate-800 pb-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
+      <div className="border-b border-slate-800 pb-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setSubTab('catalog')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'catalog'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <Boxes className="w-3.5 h-3.5" />
+            <Boxes className="w-3.5 h-3.5 shrink-0" />
             <span>{t.tabPluginsCatalog}</span>
             <span className="px-1.5 py-0.2 rounded bg-slate-800 text-[10px] font-mono">
               {plugins.length || 6}
@@ -349,61 +395,85 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
           <button
             onClick={() => setSubTab('maps')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'maps'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+            <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>{t.tabGoogleMaps}</span>
           </button>
 
           <button
             onClick={() => setSubTab('weather')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'weather'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <CloudSun className="w-3.5 h-3.5 text-amber-400" />
+            <CloudSun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>{t.tabWeather}</span>
           </button>
 
           <button
             onClick={() => setSubTab('domestic')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'domestic'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <Send className="w-3.5 h-3.5 text-blue-400" />
+            <Send className="w-3.5 h-3.5 text-blue-400 shrink-0" />
             <span>{t.tabDomesticApps}</span>
           </button>
 
           <button
+            onClick={() => setSubTab('payments')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              subTab === 'payments'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>{language === 'zh' ? '支付网关 · 交易对账' : 'Payments & Ledger'}</span>
+          </button>
+
+          <button
             onClick={() => setSubTab('mcp')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'mcp'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+            <Terminal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>{t.tabMCPSandbox}</span>
           </button>
 
           <button
+            onClick={() => setSubTab('external_ai')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              subTab === 'external_ai'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
+            }`}
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span>External AI 外部 Agent</span>
+          </button>
+
+          <button
             onClick={() => setSubTab('oauth')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === 'oauth'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+            <KeyRound className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>OAuth 2.0 授权中心</span>
             <span className="px-1.5 py-0.2 rounded bg-slate-800 text-[10px] font-mono">
               {oauthProviders.filter((p) => p.status === 'CONNECTED').length}/{oauthProviders.length || 5}
@@ -411,10 +481,10 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={handleOpenBlankModal}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t.btnCreatePlugin}</span>
@@ -436,6 +506,9 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
       {/* 3. Domestic Apps View */}
       {subTab === 'domestic' && <DomesticConnectorsView />}
 
+      {/* 3.2 Payment Gateways & Reconciliation */}
+      {subTab === 'payments' && <PaymentGatewayView currentPrincipal={currentPrincipal} />}
+
       {/* 3.5 OAuth 2.0 Authorization Center */}
       {subTab === 'oauth' && (
         <PluginOAuthPanel
@@ -450,6 +523,11 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
           oauthNotice={oauthNotice}
           onDismissNotice={onDismissOAuthNotice}
         />
+      )}
+
+      {/* 3.8 External AI Gateway & Registry */}
+      {subTab === 'external_ai' && (
+        <ExternalAiView currentPrincipal={currentPrincipal} projects={projects} />
       )}
 
       {/* 4. Plugin Catalog Overview */}
@@ -514,6 +592,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
               const isWeather = plugin.id === 'global_weather_service';
               const isDomestic = plugin.category === 'DOMESTIC_APPS';
               const isCustom = !defaultPluginIds.includes(plugin.id);
+              const oauthMeta = oauthProviders.find((p) => p.plugin_id === plugin.id);
 
               return (
                 <div
@@ -532,6 +611,8 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                             <CloudSun className="w-5 h-5 text-amber-400" />
                           ) : isDomestic ? (
                             <Send className="w-5 h-5 text-blue-400" />
+                          ) : plugin.auth_type === 'OAUTH2' ? (
+                            <KeyRound className="w-5 h-5 text-cyan-400" />
                           ) : (
                             renderPresetIcon(plugin.provider)
                           )}
@@ -580,6 +661,25 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                       <span className="px-2 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">
                         Auth: {plugin.auth_type}
                       </span>
+                      {oauthMeta && (
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            oauthMeta.status === 'CONNECTED'
+                              ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800'
+                              : oauthMeta.status === 'NEEDS_AUTH'
+                                ? 'bg-cyan-950/50 text-cyan-300 border-cyan-800'
+                                : 'bg-slate-950 text-amber-300 border-amber-800/60'
+                          }`}
+                        >
+                          {oauthMeta.status === 'CONNECTED'
+                            ? 'OAuth 已授权'
+                            : oauthMeta.status === 'NEEDS_AUTH'
+                              ? '待授权'
+                              : oauthMeta.status === 'EXPIRED'
+                                ? '授权过期'
+                                : '未配置 Client ID'}
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">
                         Calls: {plugin.metrics.total_calls}
                       </span>
@@ -589,24 +689,46 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                    <button
-                      onClick={() => {
-                        if (isMaps) setSubTab('maps');
-                        else if (isWeather) setSubTab('weather');
-                        else if (isDomestic) setSubTab('domestic');
-                        else {
-                          if (plugin.tools[0]) {
-                            handleSelectTool(plugin.tools[0]);
+                  <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          const isPaymentPlugin =
+                            plugin.category === 'PAYMENTS' ||
+                            plugin.provider === 'ALIPAY' ||
+                            plugin.provider === 'WECHAT_PAY' ||
+                            plugin.provider === 'STRIPE' ||
+                            plugin.id.includes('alipay') ||
+                            plugin.id.includes('wechat_pay') ||
+                            plugin.id.includes('stripe');
+                          if (isMaps) setSubTab('maps');
+                          else if (isWeather) setSubTab('weather');
+                          else if (isPaymentPlugin) setSubTab('payments');
+                          else if (isDomestic) setSubTab('domestic');
+                          else {
+                            if (plugin.tools[0]) {
+                              handleSelectTool(plugin.tools[0]);
+                            }
+                            setSubTab('mcp');
                           }
-                          setSubTab('mcp');
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Zap className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>{language === 'zh' ? '进入调试控制台' : 'Open Console'}</span>
-                    </button>
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Zap className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>{language === 'zh' ? '进入调试控制台' : 'Open Console'}</span>
+                      </button>
+
+                      {plugin.auth_type === 'OAUTH2' && onStartPluginOAuth && (
+                        <button
+                          type="button"
+                          onClick={() => void onStartPluginOAuth(plugin.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          <span>{oauthMeta?.status === 'CONNECTED' ? '重新授权' : 'OAuth 授权'}</span>
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       onClick={() => handleTogglePlugin(plugin.id)}
@@ -750,13 +872,28 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
             </div>
 
             <button
-              onClick={handleRunTest}
+              onClick={() => void handleRunTest()}
               disabled={isExecuting || !tool?.is_active}
               className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md shadow-indigo-600/30 flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               {isExecuting ? '...' : t.btnRunToolTest}
             </button>
+
+            {pendingPlanHash && (
+              <div className="p-3 rounded-lg bg-amber-950/50 border border-amber-700 text-xs space-y-2">
+                <div className="text-amber-200 font-semibold">高风险操作需确认 Plan Hash</div>
+                <div className="font-mono text-[11px] text-amber-300 break-all">{pendingPlanHash}</div>
+                <button
+                  type="button"
+                  onClick={() => void handleRunTest(pendingPlanHash)}
+                  disabled={isExecuting}
+                  className="w-full py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                >
+                  确认 Plan Hash 并执行工具
+                </button>
+              </div>
+            )}
 
             {!tool?.is_active && (
               <div className="p-2.5 rounded bg-rose-950/40 border border-rose-800 text-[11px] text-rose-300">
@@ -766,7 +903,19 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
             {testOutput && (
               <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-2 font-mono">
-                <div className="text-slate-400 font-sans font-semibold">{t.toolOutputTitle}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-slate-400 font-sans font-semibold">{t.toolOutputTitle}</div>
+                  {oauthRequiredPluginId && onStartPluginOAuth && (
+                    <button
+                      type="button"
+                      onClick={() => void onStartPluginOAuth(oauthRequiredPluginId)}
+                      className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-sans text-[11px] font-medium inline-flex items-center gap-1"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>立即发起 OAuth 2.0 授权</span>
+                    </button>
+                  )}
+                </div>
                 <pre className="text-[11px] text-slate-300 overflow-x-auto max-h-48">
                   {JSON.stringify(testOutput, null, 2)}
                 </pre>
@@ -973,6 +1122,13 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
                 />
               </div>
+
+              {createErrorMsg && (
+                <div className="p-3 rounded-lg bg-rose-950/70 border border-rose-800 text-xs text-rose-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{createErrorMsg}</span>
+                </div>
+              )}
 
               {createSuccessMsg && (
                 <div className="p-3 rounded-lg bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-300 flex items-center gap-2">

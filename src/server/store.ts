@@ -136,6 +136,9 @@ export class MemoryStore {
         'DINGTALK_DISPATCH',
         'WECOM_DISPATCH',
         'AMAP_GEOCODE',
+        'PAYMENT_READ',
+        'PAYMENT_EXECUTE',
+        'EXECUTE_PLUGIN_TOOL',
       ],
       auth_context: {
         authenticated_at: new Date().toISOString(),
@@ -190,7 +193,7 @@ export class MemoryStore {
       project_ids: ['proj_infra_ops', 'proj_ai_analytics'],
       active_project_id: 'proj_ai_analytics',
       role: 'CONNECTOR_ADMIN',
-      grants: ['CONNECTOR_ADMIN', 'CONNECTOR_MANAGE', 'TOOL_READ'],
+      grants: ['CONNECTOR_ADMIN', 'CONNECTOR_MANAGE', 'TOOL_READ', 'PAYMENT_READ', 'EXECUTE_PLUGIN_TOOL'],
       auth_context: {
         authenticated_at: new Date().toISOString(),
         auth_method: 'LOCAL_DEV_IDENTITY',

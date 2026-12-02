@@ -107,6 +107,39 @@ async function startServer() {
         });
       };
 
+      const hasBearerToken =
+        typeof req.headers.authorization === 'string' &&
+        req.headers.authorization.toLowerCase().startsWith('bearer ');
+      const handledDirectlyByNode =
+        targetPath.startsWith('/api/v1/workflows') ||
+        targetPath.startsWith('/api/v1/auth') ||
+        targetPath.startsWith('/api/v1/models') ||
+        targetPath.startsWith('/api/v1/plugins') ||
+        targetPath.startsWith('/api/v1/tools') ||
+        targetPath.startsWith('/api/v1/chat') ||
+        targetPath.startsWith('/api/v1/execution-targets') ||
+        targetPath.startsWith('/api/v1/conversations') ||
+        targetPath.startsWith('/api/v1/files') ||
+        targetPath.startsWith('/api/v1/knowledge') ||
+        targetPath.startsWith('/api/v1/schedules') ||
+        targetPath.startsWith('/api/v1/runs/run_chat_') ||
+        targetPath.startsWith('/api/v1/runs/run_seed_chat_') ||
+        targetPath.startsWith('/api/v1/metal3/deploy') ||
+        targetPath.startsWith('/api/v1/metal3/eph-node') ||
+        targetPath.startsWith('/api/v1/metal3/agents/pod-daemons') ||
+        targetPath.startsWith('/api/v1/metal3/cni') ||
+        targetPath.startsWith('/api/v1/metal3/kube-ovn') ||
+        targetPath.startsWith('/api/v1/metal3/kubevirt') ||
+        (hasBearerToken &&
+          (targetPath.startsWith('/api/v1/principals/me') ||
+            targetPath.startsWith('/api/v1/members') ||
+            targetPath.startsWith('/api/v1/runs') ||
+            targetPath.startsWith('/api/v1/audits')));
+
+      if (handledDirectlyByNode) {
+        return fallbackToApiRouter();
+      }
+
       const proxyReq = http.request(options, (proxyRes) => {
         if (proxyRes.statusCode === 404 || proxyRes.statusCode === 405) {
           proxyRes.resume();

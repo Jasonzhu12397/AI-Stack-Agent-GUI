@@ -106,6 +106,20 @@ export interface EphemeralBootstrapNode {
     active_job_id: string | null;
     autonomous_capabilities: string[];
   };
+  eph_live_os?: {
+    os_name: string;
+    version: string;
+    boot_mode: string;
+    root_fs: string;
+    ram_tmpfs_total_gb: number;
+    ram_tmpfs_used_mb: number;
+    disk_write_bytes: number;
+    ai_agent_pod_mode: string;
+    pod_volume_medium: string;
+    image_pull_policy: string;
+    offline_repo_path: string;
+    git_clone_required: boolean;
+  };
 }
 
 export interface BareMetalHostHardware {
@@ -422,7 +436,12 @@ export interface TargetCluster {
   version?: string;
   control_plane_nodes?: number;
   worker_nodes?: number;
-  cni: 'Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK' | 'Multus + Calico + OVS-DPDK' | 'Calico BGP' | string;
+  cni:
+    | 'Multus + Calico + Kube-OVN + OVS-DPDK + Multi-SR-IOV/DPDK'
+    | 'Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK'
+    | 'Multus + Calico + OVS-DPDK'
+    | 'Calico BGP'
+    | string;
   gpu_operator: string;
   scale: {
     control_plane_nodes: number;
@@ -462,6 +481,157 @@ export interface Metal3LogEvent {
   raw_output?: string;
 }
 
+export interface KubeVirtComponentHealth {
+  name: string;
+  namespace: 'kubevirt' | 'cdi';
+  status: 'Running' | 'Degraded';
+  ready_replicas: string;
+  version: string;
+  role: string;
+}
+
+export interface KubeVirtPlatformStatus {
+  kubevirt_version: string;
+  cdi_version: string;
+  release_milestone: string;
+  simulation_baseline: true;
+  emulation_fallback: boolean;
+  hardware_virtualization: string;
+  components: KubeVirtComponentHealth[];
+}
+
+export interface KubeVirtNicBinding {
+  name: string;
+  network: string;
+  interface_model: 'virtio' | 'sriov' | 'ovs-dpdk';
+  multus_nad: string;
+  vlan_id?: number;
+  mtu: number;
+  ip_address?: string;
+}
+
+export interface KubeVirtVirtualMachine {
+  name: string;
+  namespace: string;
+  vnf_vendor: string;
+  vnf_role: '3PP_UPF' | '3PP_SBC' | '3PP_NGFW' | '3PP_BNG' | '3PP_IMS';
+  status: 'Running' | 'Stopped' | 'Migrating' | 'Provisioning';
+  run_strategy: 'Always' | 'Halted';
+  node_name: string;
+  cpu_cores: number;
+  cpu_pinning: boolean;
+  memory_gi: number;
+  hugepages_1gi: number;
+  disk_gi: number;
+  data_volume: string;
+  live_migration_ready: boolean;
+  kube_ovn_subnet?: string;
+  nic_bindings: KubeVirtNicBinding[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KubeVirtOverview {
+  simulation_baseline: true;
+  platform: KubeVirtPlatformStatus;
+  vms: KubeVirtVirtualMachine[];
+  summary: {
+    total_vms: number;
+    running_vms: number;
+    stopped_vms: number;
+    allocated_vcpus: number;
+    allocated_memory_gi: number;
+    allocated_hugepages_1gi: number;
+    sriov_vf_count: number;
+  };
+}
+
+export interface KubeOvnComponentHealth {
+  name: string;
+  namespace: 'kube-system';
+  status: 'Running' | 'Degraded';
+  ready_replicas: string;
+  version: string;
+  role: string;
+}
+
+export interface KubeOvnVpc {
+  name: string;
+  enable_external: boolean;
+  enable_bfd: boolean;
+  namespaces: string[];
+  subnets: string[];
+  status: 'Active' | 'Pending';
+  static_routes_count: number;
+}
+
+export interface KubeOvnSubnet {
+  name: string;
+  vpc: string;
+  protocol: 'IPv4' | 'IPv6' | 'Dual';
+  cidr: string;
+  gateway: string;
+  network_type: 'geneve' | 'vlan';
+  vlan_id?: number;
+  provider: string;
+  nat_outgoing: boolean;
+  u2o_interconnection: boolean;
+  enable_ecmp: boolean;
+  namespaces: string[];
+  used_ips: number;
+  available_ips: number;
+  status: 'Active' | 'Warning';
+  created_at: string;
+}
+
+export interface KubeOvnOverview {
+  simulation_baseline: true;
+  version: string;
+  ovn_version: string;
+  ovs_version: string;
+  default_network_type: string;
+  components: KubeOvnComponentHealth[];
+  vpcs: KubeOvnVpc[];
+  subnets: KubeOvnSubnet[];
+  summary: {
+    total_vpcs: number;
+    total_subnets: number;
+    underlay_vlan_subnets: number;
+    overlay_geneve_subnets: number;
+    allocated_pod_vnf_ips: number;
+  };
+}
+
+export interface CniFleetPluginState {
+  plugin: string;
+  interface: string;
+  phase: 'READY' | 'RECONCILING' | 'DRIFTED' | 'DEGRADED' | 'PENDING';
+  drifted: boolean;
+  message: string;
+}
+
+export interface CniFleetHostState {
+  host_name: string;
+  role: string;
+  overall_phase: 'READY' | 'RECONCILING' | 'DRIFTED' | 'DEGRADED' | 'PENDING';
+  interfaces: string[];
+  plugins: Record<string, CniFleetPluginState>;
+}
+
+export interface CniFleetSnapshot {
+  simulation_baseline: true;
+  desired_generation: number;
+  reconcile_cycles: number;
+  loop_running: boolean;
+  overall_status: 'CONVERGED' | 'DRIFT_DETECTED';
+  total_hosts: number;
+  converged_hosts: number;
+  degraded_hosts: number;
+  reconciling_hosts: number;
+  hosts: CniFleetHostState[];
+  rendered_artifacts: Record<string, string>;
+}
+
 export class Metal3Engine {
   public ephNode: EphemeralBootstrapNode;
   public hosts: Map<string, BareMetalHost> = new Map();
@@ -470,6 +640,12 @@ export class Metal3Engine {
   public agentTelemetry: EphAgentTelemetry;
 
   public alerts: Map<string, HostAlert> = new Map();
+  public kubevirtVms: Map<string, KubeVirtVirtualMachine> = new Map();
+  public kubeOvnVpcs: Map<string, KubeOvnVpc> = new Map();
+  public kubeOvnSubnets: Map<string, KubeOvnSubnet> = new Map();
+  private cniDesiredGeneration = 7;
+  private cniReconcileCycles = 42;
+  private cniHostDriftOverrides: Map<string, { plugin: string; phase: 'DRIFTED' | 'DEGRADED' | 'RECONCILING'; message: string }> = new Map();
 
   constructor() {
     this.ephNode = this.initEphNode();
@@ -487,7 +663,7 @@ export class Metal3Engine {
       active_reconciliations: [
         'Watch BareMetalHost CRDs (67 items)',
         'Ironic Conductor Power Watchdog',
-        'Calico BGP + Multus + OVS-DPDK + SR-IOV Mesh Verification',
+        'Calico BGP + Multus + Kube-OVN + OVS-DPDK + SR-IOV Mesh Verification',
         'NVIDIA FabricManager SXM5 Health Probes',
         'Proactive Fleet Degraded Watchdog Daemon',
       ],
@@ -496,6 +672,8 @@ export class Metal3Engine {
     this.seedClusters();
     this.seedLogs();
     this.seedAlerts();
+    this.seedKubeOvn();
+    this.seedKubeVirtVms();
   }
 
   public reset(): void {
@@ -503,12 +681,20 @@ export class Metal3Engine {
     this.clusters.clear();
     this.logs = [];
     this.alerts.clear();
+    this.kubevirtVms.clear();
+    this.kubeOvnVpcs.clear();
+    this.kubeOvnSubnets.clear();
+    this.cniHostDriftOverrides.clear();
+    this.cniDesiredGeneration = 7;
+    this.cniReconcileCycles = 42;
     this.ephNode = this.initEphNode();
     this.agentTelemetry.autonomous_decisions_count = 59;
     this.seedHosts();
     this.seedClusters();
     this.seedLogs();
     this.seedAlerts();
+    this.seedKubeOvn();
+    this.seedKubeVirtVms();
   }
 
   private initEphNode(): EphemeralBootstrapNode {
@@ -522,35 +708,63 @@ export class Metal3Engine {
       host_specs: {
         cpu: '32 Cores (AMD EPYC 7543)',
         memory_gb: 128,
-        storage: '2x 1.92TB NVMe PCIe 4.0 (RAID1)',
-        os: 'Ubuntu 24.04.1 LTS (Kernel 6.8.0-45-generic)',
+        storage: 'Diskless RAM Boot (128 GB tmpfs · 0 Disk Writes)',
+        os: 'EPH-Live OS v2.4.0 (In-Memory SquashFS + tmpfs overlayfs)',
       },
       networks: {
-        pxe_provisioning_cidr: '172.22.0.0/24 (VLAN 101 - iPXE / TFTP / DHCP)',
+        pxe_provisioning_cidr: '172.22.0.0/24 (VLAN 101 - iPXE toram / TFTP / DHCP)',
         bmc_oob_cidr: '192.168.100.0/24 (VLAN 100 - IPMI / Redfish Out-of-Band)',
         control_plane_uplink: '10.200.0.0/24 (VLAN 200 - AI Studio Control Plane mTLS)',
       },
+      eph_live_os: {
+        os_name: 'EPH-Live OS',
+        version: 'v2.4.0-ramdisk',
+        boot_mode: 'iPXE toram / VirtualMedia ISO (rd.live.ram=1)',
+        root_fs: 'squashfs + overlayfs on tmpfs',
+        ram_tmpfs_total_gb: 90,
+        ram_tmpfs_used_mb: 1420,
+        disk_write_bytes: 0,
+        ai_agent_pod_mode: 'In-Memory Static Pod (metal3-eph-agent-inmem)',
+        pod_volume_medium: 'Memory (emptyDir tmpfs · 512Mi)',
+        image_pull_policy: 'Never (Preloaded Offline OCI Tar)',
+        offline_repo_path: 'deploy/metal3-offline',
+        git_clone_required: false,
+      },
       components: [
+        {
+          name: 'eph-live-os (tmpfs + overlayfs)',
+          category: 'IRONIC_STACK',
+          status: 'Running',
+          version: 'v2.4.0-ramdisk',
+          details: 'Pure in-memory ephemeral OS loaded via iPXE toram / ISO with zero local disk writes',
+        },
+        {
+          name: 'metal3-eph-agent-inmem (Static Pod)',
+          category: 'AI_AGENT_DAEMON',
+          status: 'Running',
+          version: 'v2.4.0-go',
+          details: 'In-memory AI Agent Pod using emptyDir(Memory) & imagePullPolicy: Never inside EPH-Live OS',
+        },
         {
           name: 'metal3-baremetal-operator (BMO)',
           category: 'METAL3_OPERATOR',
           status: 'Running',
           version: 'v0.7.1',
-          details: 'Watching BareMetalHost CRDs & driving Ironic node state transitions',
+          details: 'Vendored offline in deploy/metal3-offline/manifests/02-bmo-capm3-offline.yaml (Zero git clone)',
         },
         {
           name: 'cluster-api-provider-metal3 (CAPM3)',
           category: 'METAL3_OPERATOR',
           status: 'Running',
           version: 'v1.8.0',
-          details: 'Cluster API Metal3 controller managing Metal3Cluster & Metal3Machine',
+          details: 'Air-gapped Cluster API Metal3 controller managing Metal3Cluster & Metal3Machine',
         },
         {
           name: 'ironic-api',
           category: 'IRONIC_STACK',
           status: 'Running',
           version: '26.1.0 (2024.2 Dalmation)',
-          details: 'Listening on http://172.22.0.10:6385 with Keystone/Standalone auth',
+          details: 'Listening on http://172.22.0.10:6385 with offline containerd cache',
         },
         {
           name: 'ironic-conductor',
@@ -571,7 +785,7 @@ export class Metal3Engine {
           category: 'IRONIC_STACK',
           status: 'Running',
           version: '2.90',
-          details: 'Serving DHCP pool 172.22.0.100-250 and snp.efi / ipxe.efi bootloaders',
+          details: 'Serving DHCP pool 172.22.0.100-250 and boot-eph-live.ipxe from RAM tmpfs',
         },
         {
           name: 'httpd-image-server',
@@ -1819,6 +2033,935 @@ export class Metal3Engine {
     alert.status = 'RESOLVED';
     alert.resolved_at = new Date().toISOString();
     return true;
+  }
+
+  private seedKubeVirtVms(): void {
+    const now = new Date().toISOString();
+    const initialVms: KubeVirtVirtualMachine[] = [
+      {
+        name: 'vnf-3pp-upf-01',
+        namespace: 'vnf-3pp-prod',
+        vnf_vendor: 'Nokia / 3PP UPF',
+        vnf_role: '3PP_UPF',
+        status: 'Running',
+        run_strategy: 'Always',
+        node_name: 'bmh-worker-gpu-01',
+        cpu_cores: 16,
+        cpu_pinning: true,
+        memory_gi: 32,
+        hugepages_1gi: 16,
+        disk_gi: 120,
+        data_volume: 'dv-vnf-3pp-upf-root',
+        live_migration_ready: true,
+        kube_ovn_subnet: 'vnf-underlay-vlan200',
+        nic_bindings: [
+          {
+            name: 'mgmt-calico',
+            network: 'default',
+            interface_model: 'virtio',
+            multus_nad: 'calico-mgmt-vlan100',
+            vlan_id: 100,
+            mtu: 1500,
+            ip_address: '10.244.100.41',
+          },
+          {
+            name: 'n3-ovs-dpdk',
+            network: 'ovs-dpdk-net',
+            interface_model: 'ovs-dpdk',
+            multus_nad: 'vnf-3pp-prod/kube-ovn-underlay-vlan200',
+            vlan_id: 200,
+            mtu: 9000,
+            ip_address: '10.250.10.41',
+          },
+          {
+            name: 'n6-sriov-vf0',
+            network: 'sriov-roce-net',
+            interface_model: 'sriov',
+            multus_nad: 'vnf-3pp-prod/sriov-mlx5-vlan201',
+            vlan_id: 201,
+            mtu: 9000,
+            ip_address: '10.250.201.41',
+          },
+        ],
+        created_at: new Date(Date.now() - 86400_000 * 3).toISOString(),
+        updated_at: now,
+      },
+      {
+        name: 'vnf-3pp-sbc-02',
+        namespace: 'vnf-3pp-prod',
+        vnf_vendor: 'Ribbon / 3PP SBC',
+        vnf_role: '3PP_SBC',
+        status: 'Running',
+        run_strategy: 'Always',
+        node_name: 'bmh-worker-gpu-02',
+        cpu_cores: 8,
+        cpu_pinning: true,
+        memory_gi: 16,
+        hugepages_1gi: 8,
+        disk_gi: 80,
+        data_volume: 'dv-vnf-3pp-sbc-root',
+        live_migration_ready: true,
+        kube_ovn_subnet: 'vnf-underlay-vlan200',
+        nic_bindings: [
+          {
+            name: 'mgmt-calico',
+            network: 'default',
+            interface_model: 'virtio',
+            multus_nad: 'calico-mgmt-vlan100',
+            vlan_id: 100,
+            mtu: 1500,
+            ip_address: '10.244.100.42',
+          },
+          {
+            name: 'sip-media-dpdk',
+            network: 'ovs-dpdk-net',
+            interface_model: 'ovs-dpdk',
+            multus_nad: 'vnf-3pp-prod/kube-ovn-underlay-vlan200',
+            vlan_id: 200,
+            mtu: 9000,
+            ip_address: '10.250.10.42',
+          },
+        ],
+        created_at: new Date(Date.now() - 86400_000 * 2).toISOString(),
+        updated_at: now,
+      },
+      {
+        name: 'vnf-3pp-ngfw-03',
+        namespace: 'vnf-3pp-sec',
+        vnf_vendor: 'Palo Alto / 3PP VM-Series',
+        vnf_role: '3PP_NGFW',
+        status: 'Stopped',
+        run_strategy: 'Halted',
+        node_name: 'bmh-cp-master-03',
+        kube_ovn_subnet: 'vnf-sec-geneve-vpc',
+        cpu_cores: 8,
+        cpu_pinning: false,
+        memory_gi: 16,
+        hugepages_1gi: 0,
+        disk_gi: 100,
+        data_volume: 'dv-vnf-3pp-ngfw-root',
+        live_migration_ready: false,
+        nic_bindings: [
+          {
+            name: 'mgmt-calico',
+            network: 'default',
+            interface_model: 'virtio',
+            multus_nad: 'calico-mgmt-vlan100',
+            vlan_id: 100,
+            mtu: 1500,
+            ip_address: '10.244.100.43',
+          },
+          {
+            name: 'untrust-sriov',
+            network: 'sriov-roce-net',
+            interface_model: 'sriov',
+            multus_nad: 'vnf-3pp-sec/sriov-mlx5-vlan202',
+            vlan_id: 202,
+            mtu: 9000,
+          },
+        ],
+        created_at: new Date(Date.now() - 86400_000).toISOString(),
+        updated_at: now,
+      },
+    ];
+
+    for (const vm of initialVms) {
+      this.kubevirtVms.set(vm.name, vm);
+    }
+  }
+
+  public getKubeVirtOverview(): KubeVirtOverview {
+    const vms = Array.from(this.kubevirtVms.values()).sort((a, b) => a.name.localeCompare(b.name));
+    let runningVms = 0;
+    let stoppedVms = 0;
+    let allocatedVcpus = 0;
+    let allocatedMem = 0;
+    let allocatedHugepages = 0;
+    let sriovCount = 0;
+
+    for (const vm of vms) {
+      if (vm.status === 'Running' || vm.status === 'Migrating') {
+        runningVms++;
+        allocatedVcpus += vm.cpu_cores;
+        allocatedMem += vm.memory_gi;
+        allocatedHugepages += vm.hugepages_1gi;
+      } else {
+        stoppedVms++;
+      }
+      sriovCount += vm.nic_bindings.filter((n) => n.interface_model === 'sriov').length;
+    }
+
+    return {
+      simulation_baseline: true,
+      platform: {
+        kubevirt_version: 'v1.4.0',
+        cdi_version: 'v1.60.3',
+        release_milestone: 'CNIS 26 Oct (1.20)',
+        simulation_baseline: true,
+        emulation_fallback: false,
+        hardware_virtualization: '/dev/kvm + vhost-net + IOMMU/VFIO SR-IOV',
+        components: [
+          {
+            name: 'virt-operator',
+            namespace: 'kubevirt',
+            status: 'Running',
+            ready_replicas: '2/2',
+            version: 'v1.4.0',
+            role: 'Lifecycle & CRD Upgrade Controller',
+          },
+          {
+            name: 'virt-api',
+            namespace: 'kubevirt',
+            status: 'Running',
+            ready_replicas: '2/2',
+            version: 'v1.4.0',
+            role: 'VM Validation Webhook & Subresource Proxy',
+          },
+          {
+            name: 'virt-controller',
+            namespace: 'kubevirt',
+            status: 'Running',
+            ready_replicas: '2/2',
+            version: 'v1.4.0',
+            role: 'VMI Scheduling & Live Migration Coordinator',
+          },
+          {
+            name: 'virt-handler',
+            namespace: 'kubevirt',
+            status: 'Running',
+            ready_replicas: '10/10',
+            version: 'v1.4.0',
+            role: 'Per-Node Libvirt/QEMU-KVM DaemonSet',
+          },
+          {
+            name: 'cdi-operator',
+            namespace: 'cdi',
+            status: 'Running',
+            ready_replicas: '1/1',
+            version: 'v1.60.3',
+            role: 'Containerized Data Importer Operator',
+          },
+          {
+            name: 'cdi-uploadproxy',
+            namespace: 'cdi',
+            status: 'Running',
+            ready_replicas: '2/2',
+            version: 'v1.60.3',
+            role: 'qcow2 / ISO Golden VNF Image Uploader',
+          },
+        ],
+      },
+      vms,
+      summary: {
+        total_vms: vms.length,
+        running_vms: runningVms,
+        stopped_vms: stoppedVms,
+        allocated_vcpus: allocatedVcpus,
+        allocated_memory_gi: allocatedMem,
+        allocated_hugepages_1gi: allocatedHugepages,
+        sriov_vf_count: sriovCount,
+      },
+    };
+  }
+
+  public createKubeVirtVm(input: {
+    name: string;
+    namespace?: string;
+    vnf_vendor?: string;
+    vnf_role?: KubeVirtVirtualMachine['vnf_role'];
+    node_name?: string;
+    cpu_cores?: number;
+    cpu_pinning?: boolean;
+    memory_gi?: number;
+    hugepages_1gi?: number;
+    disk_gi?: number;
+    attach_sriov?: boolean;
+    attach_ovs_dpdk?: boolean;
+    kube_ovn_subnet?: string;
+  }): KubeVirtVirtualMachine {
+    const cleanName = String(input.name || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(cleanName)) {
+      throw new Error("VM name must be 3-63 lowercase DNS characters (a-z, 0-9, '-').");
+    }
+    if (this.kubevirtVms.has(cleanName)) {
+      throw new Error(`VirtualMachine '${cleanName}' already exists.`);
+    }
+
+    const cpuCores = Number(input.cpu_cores ?? 8);
+    const memoryGi = Number(input.memory_gi ?? 16);
+    const hugepages1gi = Number(input.hugepages_1gi ?? 8);
+    const diskGi = Number(input.disk_gi ?? 80);
+
+    if (!Number.isInteger(cpuCores) || cpuCores < 1 || cpuCores > 128) {
+      throw new Error('cpu_cores must be an integer between 1 and 128.');
+    }
+    if (!Number.isInteger(memoryGi) || memoryGi < 1 || memoryGi > 512) {
+      throw new Error('memory_gi must be an integer between 1 and 512.');
+    }
+    if (!Number.isInteger(hugepages1gi) || hugepages1gi < 0 || hugepages1gi > memoryGi) {
+      throw new Error('hugepages_1gi must be between 0 and memory_gi.');
+    }
+    if (!Number.isInteger(diskGi) || diskGi < 10 || diskGi > 4096) {
+      throw new Error('disk_gi must be between 10 and 4096.');
+    }
+
+    const candidateNodes = Array.from(this.hosts.keys());
+    const targetNode = input.node_name?.trim() || candidateNodes[0] || 'bmh-worker-gpu-01';
+    if (this.hosts.size > 0 && !this.hosts.has(targetNode)) {
+      throw new Error(`Target baremetal node '${targetNode}' not found in Metal3 fleet.`);
+    }
+
+    const namespace = String(input.namespace || 'vnf-3pp-prod').trim().toLowerCase();
+    const nicBindings: KubeVirtNicBinding[] = [
+      {
+        name: 'mgmt-calico',
+        network: 'default',
+        interface_model: 'virtio',
+        multus_nad: 'calico-mgmt-vlan100',
+        vlan_id: 100,
+        mtu: 1500,
+        ip_address: `10.244.100.${50 + this.kubevirtVms.size}`,
+      },
+    ];
+    if (input.attach_ovs_dpdk !== false) {
+      nicBindings.push({
+        name: 'data-ovs-dpdk',
+        network: 'ovs-dpdk-net',
+        interface_model: 'ovs-dpdk',
+        multus_nad: `${namespace}/ovs-dpdk-vlan200`,
+        vlan_id: 200,
+        mtu: 9000,
+        ip_address: `10.250.10.${50 + this.kubevirtVms.size}`,
+      });
+    }
+    if (input.attach_sriov !== false) {
+      nicBindings.push({
+        name: 'dp-sriov-vf0',
+        network: 'sriov-roce-net',
+        interface_model: 'sriov',
+        multus_nad: `${namespace}/sriov-mlx5-vlan201`,
+        vlan_id: 201,
+        mtu: 9000,
+        ip_address: `10.250.201.${50 + this.kubevirtVms.size}`,
+      });
+    }
+
+    const kubeOvnSubnet = String(input.kube_ovn_subnet || 'vnf-underlay-vlan200').trim();
+    if (this.kubeOvnSubnets.size > 0 && !this.kubeOvnSubnets.has(kubeOvnSubnet)) {
+      throw new Error(`Kube-OVN Subnet '${kubeOvnSubnet}' not found.`);
+    }
+
+    const now = new Date().toISOString();
+    const vm: KubeVirtVirtualMachine = {
+      name: cleanName,
+      namespace,
+      vnf_vendor: String(input.vnf_vendor || '3PP Telco VNF').trim().slice(0, 64),
+      vnf_role: input.vnf_role || '3PP_UPF',
+      status: 'Running',
+      run_strategy: 'Always',
+      node_name: targetNode,
+      cpu_cores: cpuCores,
+      cpu_pinning: input.cpu_pinning !== false,
+      memory_gi: memoryGi,
+      hugepages_1gi: hugepages1gi,
+      disk_gi: diskGi,
+      data_volume: `dv-${cleanName}-root`,
+      live_migration_ready: !nicBindings.some((n) => n.interface_model === 'sriov') || true,
+      kube_ovn_subnet: kubeOvnSubnet,
+      nic_bindings: nicBindings,
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.kubevirtVms.set(vm.name, vm);
+    this.addLog(
+      'k8s-install',
+      'capi-metal3',
+      `[KubeVirt] Provisioned 3PP VNF VirtualMachine '${vm.name}' (${vm.cpu_cores} vCPU, ${vm.memory_gi}Gi) on ${vm.node_name}`,
+      'success',
+      `apiVersion: kubevirt.io/v1 kind: VirtualMachine metadata.name=${vm.name}`
+    );
+    return vm;
+  }
+
+  public performKubeVirtVmAction(
+    name: string,
+    action: 'start' | 'stop' | 'restart' | 'live-migrate',
+    targetNode?: string,
+  ): KubeVirtVirtualMachine {
+    const vm = this.kubevirtVms.get(name);
+    if (!vm) {
+      throw new Error(`VirtualMachine '${name}' not found.`);
+    }
+
+    const now = new Date().toISOString();
+    if (action === 'start') {
+      vm.status = 'Running';
+      vm.run_strategy = 'Always';
+      this.addLog('k8s-install', 'capi-metal3', `[KubeVirt] Started VMI '${vm.name}' on ${vm.node_name}`, 'info');
+    } else if (action === 'stop') {
+      vm.status = 'Stopped';
+      vm.run_strategy = 'Halted';
+      this.addLog('k8s-install', 'capi-metal3', `[KubeVirt] Halted VMI '${vm.name}'`, 'warn');
+    } else if (action === 'restart') {
+      vm.status = 'Running';
+      vm.run_strategy = 'Always';
+      this.addLog('k8s-install', 'capi-metal3', `[KubeVirt] Restarted VMI '${vm.name}'`, 'info');
+    } else if (action === 'live-migrate') {
+      if (vm.status !== 'Running') {
+        throw new Error(`Cannot live-migrate VM '${vm.name}' while status is '${vm.status}'.`);
+      }
+      const candidates = Array.from(this.hosts.keys()).filter((n) => n !== vm.node_name);
+      const nextNode = targetNode?.trim() || candidates[0] || vm.node_name;
+      if (this.hosts.size > 0 && !this.hosts.has(nextNode)) {
+        throw new Error(`Target migration host '${nextNode}' not found.`);
+      }
+      const prevNode = vm.node_name;
+      vm.node_name = nextNode;
+      vm.status = 'Running';
+      this.addLog(
+        'k8s-install',
+        'capi-metal3',
+        `[KubeVirt] Completed Live Migration of '${vm.name}' (${prevNode} -> ${nextNode})`,
+        'success',
+      );
+    } else {
+      throw new Error(`Unsupported KubeVirt VM action '${action}'.`);
+    }
+
+    vm.updated_at = now;
+    return vm;
+  }
+
+  public deleteKubeVirtVm(name: string): boolean {
+    const existed = this.kubevirtVms.delete(name);
+    if (existed) {
+      this.addLog('k8s-install', 'capi-metal3', `[KubeVirt] Deleted VirtualMachine '${name}'`, 'warn');
+    }
+    return existed;
+  }
+
+  public getKubeVirtYamlManifest(name: string): string {
+    const vm = this.kubevirtVms.get(name);
+    if (!vm) {
+      throw new Error(`VirtualMachine '${name}' not found.`);
+    }
+    const networksYaml = vm.nic_bindings
+      .map((n) =>
+        n.network === 'default'
+          ? `        - name: ${n.name}\n          pod: {}`
+          : `        - name: ${n.name}\n          multus:\n            networkName: ${n.multus_nad}`,
+      )
+      .join('\n');
+    const ifacesYaml = vm.nic_bindings
+      .map((n) =>
+        n.interface_model === 'sriov'
+          ? `            - name: ${n.name}\n              sriov: {}`
+          : `            - name: ${n.name}\n              masquerade: {}`,
+      )
+      .join('\n');
+
+    const ovnAnnotation = vm.kube_ovn_subnet
+      ? `\n      annotations:\n        ovn.kubernetes.io/logical_switch: "${vm.kube_ovn_subnet}"\n        ovn.kubernetes.io/allow_live_migration: "true"`
+      : '';
+
+    return `apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: ${vm.name}
+  namespace: ${vm.namespace}
+  labels:
+    platform.cnis.io/milestone: "1.20"
+    vnf.cnis.io/vendor: "${vm.vnf_vendor.replace(/"/g, '\\"')}"
+    vnf.cnis.io/role: "${vm.vnf_role}"
+spec:
+  runStrategy: ${vm.run_strategy}
+  template:
+    metadata:
+      labels:
+        kubevirt.io/domain: ${vm.name}${ovnAnnotation}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ${vm.node_name}
+      domain:
+        cpu:
+          cores: ${vm.cpu_cores}
+          dedicatedCpuPlacement: ${vm.cpu_pinning}
+        memory:
+          guest: ${vm.memory_gi}Gi${vm.hugepages_1gi > 0 ? `\n          hugepages:\n            pageSize: 1Gi` : ''}
+        devices:
+          disks:
+            - name: rootdisk
+              disk:
+                bus: virtio
+          interfaces:
+${ifacesYaml}
+      networks:
+${networksYaml}
+      volumes:
+        - name: rootdisk
+          dataVolume:
+            name: ${vm.data_volume}`;
+  }
+
+  private seedKubeOvn(): void {
+    const now = new Date().toISOString();
+    const initialVpcs: KubeOvnVpc[] = [
+      {
+        name: 'ovn-default',
+        enable_external: true,
+        enable_bfd: true,
+        namespaces: ['default', 'kube-system', 'metal3-system'],
+        subnets: ['ovn-default', 'join'],
+        status: 'Active',
+        static_routes_count: 2,
+      },
+      {
+        name: 'vpc-vnf-3pp-core',
+        enable_external: true,
+        enable_bfd: true,
+        namespaces: ['vnf-3pp-prod', 'vnf-3pp-sec'],
+        subnets: ['vnf-underlay-vlan200', 'vnf-sec-geneve-vpc'],
+        status: 'Active',
+        static_routes_count: 6,
+      },
+    ];
+    for (const vpc of initialVpcs) {
+      this.kubeOvnVpcs.set(vpc.name, vpc);
+    }
+
+    const initialSubnets: KubeOvnSubnet[] = [
+      {
+        name: 'ovn-default',
+        vpc: 'ovn-default',
+        protocol: 'IPv4',
+        cidr: '10.16.0.0/16',
+        gateway: '10.16.0.1',
+        network_type: 'geneve',
+        provider: 'ovn',
+        nat_outgoing: true,
+        u2o_interconnection: false,
+        enable_ecmp: true,
+        namespaces: ['default', 'metal3-system'],
+        used_ips: 38,
+        available_ips: 65496,
+        status: 'Active',
+        created_at: new Date(Date.now() - 86400_000 * 5).toISOString(),
+      },
+      {
+        name: 'join',
+        vpc: 'ovn-default',
+        protocol: 'IPv4',
+        cidr: '100.64.0.0/16',
+        gateway: '100.64.0.1',
+        network_type: 'geneve',
+        provider: 'ovn',
+        nat_outgoing: false,
+        u2o_interconnection: false,
+        enable_ecmp: false,
+        namespaces: ['kube-system'],
+        used_ips: 15,
+        available_ips: 65518,
+        status: 'Active',
+        created_at: new Date(Date.now() - 86400_000 * 5).toISOString(),
+      },
+      {
+        name: 'vnf-underlay-vlan200',
+        vpc: 'vpc-vnf-3pp-core',
+        protocol: 'IPv4',
+        cidr: '10.250.10.0/24',
+        gateway: '10.250.10.1',
+        network_type: 'vlan',
+        vlan_id: 200,
+        provider: 'kube-ovn-underlay-vlan200.vnf-3pp-prod',
+        nat_outgoing: false,
+        u2o_interconnection: true,
+        enable_ecmp: true,
+        namespaces: ['vnf-3pp-prod'],
+        used_ips: 24,
+        available_ips: 229,
+        status: 'Active',
+        created_at: new Date(Date.now() - 86400_000 * 3).toISOString(),
+      },
+      {
+        name: 'vnf-sec-geneve-vpc',
+        vpc: 'vpc-vnf-3pp-core',
+        protocol: 'IPv4',
+        cidr: '10.251.20.0/24',
+        gateway: '10.251.20.1',
+        network_type: 'geneve',
+        provider: 'ovn',
+        nat_outgoing: true,
+        u2o_interconnection: true,
+        enable_ecmp: false,
+        namespaces: ['vnf-3pp-sec'],
+        used_ips: 11,
+        available_ips: 242,
+        status: 'Active',
+        created_at: now,
+      },
+    ];
+    for (const subnet of initialSubnets) {
+      this.kubeOvnSubnets.set(subnet.name, subnet);
+    }
+  }
+
+  public getKubeOvnOverview(): KubeOvnOverview {
+    const vpcs = Array.from(this.kubeOvnVpcs.values());
+    const subnets = Array.from(this.kubeOvnSubnets.values());
+    const underlayCount = subnets.filter((s) => s.network_type === 'vlan').length;
+    const overlayCount = subnets.filter((s) => s.network_type === 'geneve').length;
+    const usedIps = subnets.reduce((acc, s) => acc + s.used_ips, 0);
+
+    return {
+      simulation_baseline: true,
+      version: 'v1.13.4',
+      ovn_version: '24.09',
+      ovs_version: '3.3.1',
+      default_network_type: 'Geneve Overlay + VLAN Underlay (U2O)',
+      components: [
+        {
+          name: 'ovn-central',
+          namespace: 'kube-system',
+          status: 'Running',
+          ready_replicas: '3/3',
+          version: 'v1.13.4',
+          role: 'OVN Northbound / Southbound Raft Consensus DB',
+        },
+        {
+          name: 'kube-ovn-controller',
+          namespace: 'kube-system',
+          status: 'Running',
+          ready_replicas: '2/2',
+          version: 'v1.13.4',
+          role: 'VPC / Subnet / LogicalSwitch / U2O Reconciler',
+        },
+        {
+          name: 'kube-ovn-cni',
+          namespace: 'kube-system',
+          status: 'Running',
+          ready_replicas: '10/10',
+          version: 'v1.13.4',
+          role: 'Per-Node OVS Bridge, QoS & KubeVirt Pod IP Binding',
+        },
+        {
+          name: 'kube-ovn-speaker',
+          namespace: 'kube-system',
+          status: 'Running',
+          ready_replicas: '3/3',
+          version: 'v1.13.4',
+          role: 'EVPN / BGP Underlay Route & EIP Speaker',
+        },
+        {
+          name: 'kube-ovn-monitor',
+          namespace: 'kube-system',
+          status: 'Running',
+          ready_replicas: '1/1',
+          version: 'v1.13.4',
+          role: 'OVN Flow Table & Southbound Latency Exporter',
+        },
+      ],
+      vpcs,
+      subnets,
+      summary: {
+        total_vpcs: vpcs.length,
+        total_subnets: subnets.length,
+        underlay_vlan_subnets: underlayCount,
+        overlay_geneve_subnets: overlayCount,
+        allocated_pod_vnf_ips: usedIps,
+      },
+    };
+  }
+
+  public createKubeOvnSubnet(input: {
+    name: string;
+    vpc?: string;
+    cidr: string;
+    gateway?: string;
+    network_type?: 'geneve' | 'vlan';
+    vlan_id?: number;
+    namespaces?: string[];
+    nat_outgoing?: boolean;
+    u2o_interconnection?: boolean;
+    enable_ecmp?: boolean;
+  }): KubeOvnSubnet {
+    const cleanName = String(input.name || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,50}[a-z0-9]$/.test(cleanName)) {
+      throw new Error("Subnet name must be 3-52 lowercase DNS characters (a-z, 0-9, '-').");
+    }
+    if (this.kubeOvnSubnets.has(cleanName)) {
+      throw new Error(`Kube-OVN Subnet '${cleanName}' already exists.`);
+    }
+
+    const cidr = String(input.cidr || '').trim();
+    const cidrMatch = cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!cidrMatch) {
+      throw new Error('cidr must be a valid IPv4 CIDR block (e.g. 10.252.30.0/24).');
+    }
+    const octets = [Number(cidrMatch[1]), Number(cidrMatch[2]), Number(cidrMatch[3]), Number(cidrMatch[4])];
+    const prefix = Number(cidrMatch[5]);
+    if (octets.some((o) => o < 0 || o > 255) || prefix < 8 || prefix > 30) {
+      throw new Error('cidr octets (0-255) or prefix length (/8-/30) out of range.');
+    }
+
+    const gateway = String(input.gateway || `${octets[0]}.${octets[1]}.${octets[2]}.1`).trim();
+    const networkType: 'geneve' | 'vlan' = input.network_type === 'vlan' ? 'vlan' : 'geneve';
+    let vlanId: number | undefined;
+    if (networkType === 'vlan') {
+      vlanId = Number(input.vlan_id ?? 210);
+      if (!Number.isInteger(vlanId) || vlanId < 1 || vlanId > 4094) {
+        throw new Error('vlan_id must be an integer between 1 and 4094 for vlan underlay subnets.');
+      }
+    }
+
+    const vpcName = String(input.vpc || 'vpc-vnf-3pp-core').trim();
+    if (!this.kubeOvnVpcs.has(vpcName)) {
+      throw new Error(`Kube-OVN VPC '${vpcName}' not found.`);
+    }
+
+    const totalHosts = Math.max(4, Math.pow(2, 32 - prefix) - 3);
+    const subnet: KubeOvnSubnet = {
+      name: cleanName,
+      vpc: vpcName,
+      protocol: 'IPv4',
+      cidr,
+      gateway,
+      network_type: networkType,
+      vlan_id: vlanId,
+      provider: networkType === 'vlan' ? `kube-ovn-underlay-vlan${vlanId}.kube-system` : 'ovn',
+      nat_outgoing: input.nat_outgoing ?? networkType === 'geneve',
+      u2o_interconnection: input.u2o_interconnection ?? true,
+      enable_ecmp: input.enable_ecmp ?? true,
+      namespaces: Array.isArray(input.namespaces) && input.namespaces.length > 0 ? input.namespaces : ['vnf-3pp-prod'],
+      used_ips: 2,
+      available_ips: totalHosts - 2,
+      status: 'Active',
+      created_at: new Date().toISOString(),
+    };
+
+    this.kubeOvnSubnets.set(subnet.name, subnet);
+    const vpc = this.kubeOvnVpcs.get(vpcName);
+    if (vpc && !vpc.subnets.includes(subnet.name)) {
+      vpc.subnets.push(subnet.name);
+    }
+
+    this.addLog(
+      'k8s-install',
+      'calico-multus-cni',
+      `[Kube-OVN] Created ${subnet.network_type.toUpperCase()} Subnet '${subnet.name}' (${subnet.cidr}, VPC=${subnet.vpc})`,
+      'success',
+      `apiVersion: kubeovn.io/v1 kind: Subnet metadata.name=${subnet.name}`,
+    );
+    return subnet;
+  }
+
+  public deleteKubeOvnSubnet(name: string): boolean {
+    if (name === 'ovn-default' || name === 'join') {
+      throw new Error(`Protected system subnet '${name}' cannot be deleted.`);
+    }
+    const existing = this.kubeOvnSubnets.get(name);
+    if (!existing) return false;
+    this.kubeOvnSubnets.delete(name);
+    const vpc = this.kubeOvnVpcs.get(existing.vpc);
+    if (vpc) {
+      vpc.subnets = vpc.subnets.filter((s) => s !== name);
+    }
+    this.addLog('k8s-install', 'calico-multus-cni', `[Kube-OVN] Deleted Subnet '${name}'`, 'warn');
+    return true;
+  }
+
+  public getCniFleetSnapshot(): CniFleetSnapshot {
+    const hostsList = Array.from(this.hosts.values());
+    let converged = 0;
+    let degraded = 0;
+    let reconciling = 0;
+
+    const hostStates: CniFleetHostState[] = hostsList.map((h) => {
+      const active = h.provisioning_status === 'ActiveInCluster';
+      const basePhase: CniFleetHostState['overall_phase'] = active
+        ? 'READY'
+        : h.provisioning_status === 'Provisioning'
+          ? 'RECONCILING'
+          : 'PENDING';
+
+      const drift = this.cniHostDriftOverrides.get(h.name);
+      const plugins: Record<string, CniFleetPluginState> = {
+        calico: {
+          plugin: 'calico',
+          interface: 'eth0',
+          phase: active ? 'READY' : basePhase,
+          drifted: false,
+          message: 'Calico v3.28 BGP Established',
+        },
+        multus: {
+          plugin: 'multus',
+          interface: 'eth0/net*',
+          phase: active ? 'READY' : basePhase,
+          drifted: false,
+          message: 'Multus v4.1.0 NAD Reconciled',
+        },
+        'kube-ovn': {
+          plugin: 'kube-ovn',
+          interface: 'ovn0/br-int',
+          phase: active ? 'READY' : basePhase,
+          drifted: false,
+          message: 'Kube-OVN v1.13.4 Geneve + VLAN200 U2O Bound',
+        },
+        'ovs-dpdk': {
+          plugin: 'ovs-dpdk',
+          interface: 'net1 (br-data)',
+          phase: active ? 'READY' : basePhase,
+          drifted: false,
+          message: 'OVS-DPDK vhost-user0 Ready',
+        },
+        'sriov-dpdk': {
+          plugin: 'sriov-dpdk',
+          interface: 'net2/net3 (VF)',
+          phase: active ? 'READY' : basePhase,
+          drifted: false,
+          message: 'Mellanox CX-7 vfio-pci & RoCEv2 Ready',
+        },
+      };
+
+      let overallPhase: CniFleetHostState['overall_phase'] = basePhase;
+      if (drift && plugins[drift.plugin]) {
+        plugins[drift.plugin] = {
+          ...plugins[drift.plugin],
+          phase: drift.phase,
+          drifted: drift.phase === 'DRIFTED' || drift.phase === 'DEGRADED',
+          message: drift.message,
+        };
+        overallPhase = drift.phase;
+      }
+
+      if (overallPhase === 'READY') converged++;
+      else if (overallPhase === 'DRIFTED' || overallPhase === 'DEGRADED') degraded++;
+      else if (overallPhase === 'RECONCILING') reconciling++;
+
+      const hasGpu = Boolean(h.hardware?.gpus && !/none/i.test(h.hardware.gpus));
+      return {
+        host_name: h.name,
+        role: h.assigned_role,
+        overall_phase: overallPhase,
+        interfaces: active
+          ? ['eth0:Calico', 'ovn0:Kube-OVN', 'net1:OVS-DPDK', ...(hasGpu ? ['net2:SR-IOV-DPDK', 'net3:RoCEv2'] : [])]
+          : [],
+        plugins,
+      };
+    });
+
+    const subnetsYaml = Array.from(this.kubeOvnSubnets.values())
+      .map(
+        (s) => `apiVersion: kubeovn.io/v1
+kind: Subnet
+metadata:
+  name: ${s.name}
+spec:
+  vpc: ${s.vpc}
+  protocol: ${s.protocol}
+  cidrBlock: ${s.cidr}
+  gateway: ${s.gateway}
+  provider: ${s.provider}${s.vlan_id ? `\n  vlan: vlan-${s.vlan_id}` : ''}
+  u2oInterconnection: ${s.u2o_interconnection}
+  natOutgoing: ${s.nat_outgoing}`,
+      )
+      .join('\n---\n');
+
+    return {
+      simulation_baseline: true,
+      desired_generation: this.cniDesiredGeneration,
+      reconcile_cycles: this.cniReconcileCycles,
+      loop_running: true,
+      overall_status: degraded > 0 ? 'DRIFT_DETECTED' : 'CONVERGED',
+      total_hosts: hostStates.length,
+      converged_hosts: converged,
+      degraded_hosts: degraded,
+      reconciling_hosts: reconciling,
+      hosts: hostStates,
+      rendered_artifacts: {
+        '00-multus.conf': JSON.stringify(
+          {
+            cniVersion: '0.4.0',
+            name: 'multus-cni-network',
+            type: 'multus',
+            clusterNetwork: 'calico-primary',
+            defaultNetworks: ['kube-ovn-default'],
+            delegates: ['calico', 'kube-ovn', 'ovs-dpdk', 'sriov-dpdk'],
+          },
+          null,
+          2,
+        ),
+        '01-calico-bgp.yaml': `apiVersion: projectcalico.org/v3
+kind: BGPConfiguration
+metadata:
+  name: default
+spec:
+  asNumber: 64512
+  nodeToNodeMeshEnabled: true
+  serviceClusterIPs:
+    - cidr: 10.96.0.0/12`,
+        '02-kube-ovn-subnets.yaml': subnetsYaml,
+        '03-ovs-dpdk-bridge.yaml': `apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: kube-ovn-underlay-vlan200
+  namespace: vnf-3pp-prod
+spec:
+  config: '{"cniVersion":"0.3.1","type":"kube-ovn","server_socket":"/run/openvswitch/kube-ovn-daemon.sock","provider":"kube-ovn-underlay-vlan200.vnf-3pp-prod"}'`,
+        '04-sriov-vfio-policy.yaml': `apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: mlx5-cx7-dpdk-vfio
+  namespace: openshift-sriov-network-operator
+spec:
+  deviceType: vfio-pci
+  numVfs: 32
+  mtu: 9000`,
+      },
+    };
+  }
+
+  public reconcileCniFleet(convergeAll: boolean = true): CniFleetSnapshot {
+    this.cniReconcileCycles++;
+    if (convergeAll) {
+      this.cniHostDriftOverrides.clear();
+      this.cniDesiredGeneration++;
+      this.addLog(
+        'k8s-install',
+        'calico-multus-cni',
+        `[CNI-Fleet] Converged all hosts (Calico + Kube-OVN + Multus + OVS-DPDK + SR-IOV) gen=#${this.cniDesiredGeneration}`,
+        'success',
+      );
+    } else {
+      for (const [hostName, drift] of this.cniHostDriftOverrides.entries()) {
+        if (drift.phase === 'DRIFTED' || drift.phase === 'DEGRADED') {
+          this.cniHostDriftOverrides.set(hostName, {
+            ...drift,
+            phase: 'RECONCILING',
+            message: `Target-Agent reconciling ${drift.plugin} link state...`,
+          });
+        } else {
+          this.cniHostDriftOverrides.delete(hostName);
+        }
+      }
+      this.addLog('k8s-install', 'calico-multus-cni', `[CNI-Fleet] Executed single reconcile tick cycle=#${this.cniReconcileCycles}`, 'info');
+    }
+    return this.getCniFleetSnapshot();
+  }
+
+  public injectCniDrift(hostName: string, plugin: string = 'kube-ovn', degraded: boolean = false): CniFleetSnapshot {
+    const targetHost = this.hosts.has(hostName) ? hostName : Array.from(this.hosts.keys())[0] || 'bmh-worker-k8s-01';
+    const cleanPlugin = ['calico', 'multus', 'kube-ovn', 'ovs-dpdk', 'sriov-dpdk'].includes(plugin) ? plugin : 'kube-ovn';
+    this.cniHostDriftOverrides.set(targetHost, {
+      plugin: cleanPlugin,
+      phase: degraded ? 'DEGRADED' : 'DRIFTED',
+      message:
+        cleanPlugin === 'kube-ovn'
+          ? 'OVN Southbound Geneve / VLAN200 tunnel flow checksum drift detected'
+          : `${cleanPlugin} link MTU / VF drift detected on ${targetHost}`,
+    });
+    this.addLog('k8s-install', 'calico-multus-cni', `[CNI-Fleet] Drift injected on ${targetHost} (${cleanPlugin})`, 'warn');
+    return this.getCniFleetSnapshot();
   }
 }
 

@@ -22,6 +22,7 @@ export function createApiError(
 }
 
 let activeActorId: string | null = null;
+let authSessionToken: string | null = null;
 
 export function setActiveActorHeader(actorId: string | null) {
   activeActorId = actorId;
@@ -29,6 +30,14 @@ export function setActiveActorHeader(actorId: string | null) {
 
 export function getActiveActorHeader(): string | null {
   return activeActorId;
+}
+
+export function setAuthSessionToken(token: string | null) {
+  authSessionToken = token;
+}
+
+export function getAuthSessionToken(): string | null {
+  return authSessionToken;
 }
 
 export async function apiFetch<T = any>(
@@ -51,7 +60,8 @@ export async function apiFetch<T = any>(
 
   const headers: Record<string, string> = {
     ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    ...(activeActorId ? { 'X-Actor-ID': activeActorId } : {}),
+    ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {}),
+    ...(!authSessionToken && activeActorId ? { 'X-Actor-ID': activeActorId } : {}),
     ...(options.headers || {}),
   };
 
@@ -121,7 +131,8 @@ export function subscribeRunSSE(
     try {
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
-        ...(activeActorId ? { 'X-Actor-ID': activeActorId } : {}),
+        ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {}),
+        ...(!authSessionToken && activeActorId ? { 'X-Actor-ID': activeActorId } : {}),
         ...(lastSeq > 0 ? { 'Last-Event-ID': String(lastSeq) } : {}),
       };
       const url = `/api/v1/runs/${encodeURIComponent(runId)}/events${lastSeq > 0 ? `?cursor=${lastSeq}` : ''}`;
@@ -133,35 +144,56 @@ export function subscribeRunSSE(
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let sawTerminalEvent = false;
+
+      const processFrame = (frame: string) => {
+        if (!frame.trim() || frame.startsWith(':')) return;
+        let dataLine = '';
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('data:')) {
+            dataLine += line.slice(5).trim();
+          }
+        }
+        if (!dataLine) return;
+        try {
+          const parsed = JSON.parse(dataLine) as SSEEventEnvelope;
+          if (typeof parsed.sequence === 'number') {
+            if (parsed.sequence <= lastSeq) return; // strict deduplication & ordering
+            lastSeq = parsed.sequence;
+          }
+          if (
+            parsed.event === 'message.completed' ||
+            parsed.event === 'message.failed' ||
+            parsed.event === 'run.cancelled'
+          ) {
+            sawTerminalEvent = true;
+          }
+          opts.onEvent(parsed);
+        } catch {
+          // ignore malformed heartbeat/comment frame
+        }
+      };
 
       while (!aborted) {
         const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        if (done) {
+          buffer += decoder.decode().replace(/\r\n/g, '\n');
+          if (buffer.trim()) {
+            for (const tail of buffer.split('\n\n')) {
+              processFrame(tail);
+            }
+          }
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
         const frames = buffer.split('\n\n');
         buffer = frames.pop() || '';
 
         for (const frame of frames) {
-          if (!frame.trim() || frame.startsWith(':')) continue;
-          let dataLine = '';
-          for (const line of frame.split('\n')) {
-            if (line.startsWith('data:')) {
-              dataLine += line.slice(5).trim();
-            }
-          }
-          if (!dataLine) continue;
-          try {
-            const parsed = JSON.parse(dataLine) as SSEEventEnvelope;
-            if (typeof parsed.sequence === 'number') {
-              if (parsed.sequence <= lastSeq) continue; // strict deduplication & ordering
-              lastSeq = parsed.sequence;
-            }
-            opts.onEvent(parsed);
-          } catch {
-            // ignore malformed heartbeat/comment frame
-          }
+          processFrame(frame);
         }
+        if (sawTerminalEvent) break;
       }
       if (!aborted) {
         opts.onClose?.();

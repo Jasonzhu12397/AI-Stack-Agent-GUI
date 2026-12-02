@@ -7,7 +7,7 @@ const SECRET_PATTERNS = [
   /Bearer\s+[A-Za-z0-9\-_.]+/gi,
   /(?:api[_-]?key|secret|token|password|passwd|auth)[ =:]+['"]?([A-Za-z0-9\-_.]{8,})['"]?/gi,
   /AIza[0-9A-Za-z\-_]{35}/g, // Google API Key
-  /sk-[a-zA-Z0-9]{32,}/g,    // OpenAI key
+  /sk-(?:proj-)?[a-zA-Z0-9_-]{24,}/g,    // OpenAI / Partner API key
   /ghp_[a-zA-Z0-9]{36}/g,    // GitHub PAT
 ];
 

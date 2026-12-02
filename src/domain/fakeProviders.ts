@@ -1,6 +1,7 @@
 import { ToolDefinition, ToolResult, ToolCall, ModelConfig } from '../contracts/types';
 import { DataSanitizer } from './sanitizer';
 import { WeatherEngine } from './plugins';
+import { globalPaymentGateway, PaymentProviderId } from './paymentGateway';
 
 export interface FakeModelGenerateOptions {
   modelConfig: ModelConfig;
@@ -80,7 +81,11 @@ export class FakeToolExecutor {
   /**
    * Executes a tool with sandboxing, schema checking, and idempotency cache
    */
-  public static async execute(call: ToolCall, definition: ToolDefinition): Promise<ToolResult> {
+  public static async execute(
+    call: ToolCall,
+    definition: ToolDefinition,
+    options?: { approvedHighRisk?: boolean },
+  ): Promise<ToolResult> {
     const startTime = Date.now();
 
     // Check idempotency cache if key provided
@@ -348,14 +353,78 @@ export class FakeToolExecutor {
           break;
         }
 
-        case 'alipay_create_trade': {
+        case 'alipay_create_trade':
+        case 'wechat_pay_create_order':
+        case 'stripe_create_payment_intent': {
+          const providerId: PaymentProviderId =
+            call.tool_id === 'wechat_pay_create_order'
+              ? 'wechat_pay'
+              : call.tool_id === 'stripe_create_payment_intent'
+                ? 'stripe'
+                : 'alipay';
+          const created = globalPaymentGateway.createOrder(call.actor, {
+            provider_id: providerId,
+            out_trade_no: call.args.out_trade_no,
+            total_amount: call.args.total_amount,
+            currency: call.args.currency,
+            subject: call.args.subject,
+            idempotency_key: call.idempotency_key || call.args.idempotency_key,
+            auto_settle: call.args.auto_settle,
+            confirmed_plan_hash: call.args.confirmed_plan_hash,
+          });
+          if (created.ok === false) {
+            throw new Error(`[${created.code}] ${created.message}`);
+          }
           output = {
-            out_trade_no: call.args.out_trade_no || `ALI_${Date.now()}`,
-            trade_no: `20261103220014${Math.floor(Math.random() * 900000 + 100000)}`,
-            total_amount: call.args.total_amount || '128.50',
-            trade_status: 'TRADE_SUCCESS',
-            buyer_logon_id: 'usr***@alipay.com',
-            gmt_payment: new Date().toISOString(),
+            ...created.order,
+            trade_status: created.order.status,
+            idempotent_replay: created.idempotent_replay,
+          };
+          break;
+        }
+
+        case 'alipay_query_trade': {
+          const order = globalPaymentGateway.getOrder(call.actor, String(call.args.out_trade_no || '').trim());
+          if (!order) {
+            throw new Error(`[ORDER_NOT_FOUND] Order '${call.args.out_trade_no}' not found in current tenant.`);
+          }
+          output = order;
+          break;
+        }
+
+        case 'alipay_refund_trade':
+        case 'wechat_pay_refund':
+        case 'stripe_refund_payment': {
+          const outTradeNo = String(call.args.out_trade_no || '').trim();
+          const refundAmount = String(call.args.refund_amount || '').trim();
+          const existingOrder = globalPaymentGateway.getOrder(call.actor, outTradeNo);
+          const outRefundNo =
+            String(call.args.out_refund_no || '').trim() ||
+            `REF_${outTradeNo}_${(existingOrder?.refunds.length || 0) + 1}`;
+          const effectivePlanHash = options?.approvedHighRisk
+            ? globalPaymentGateway.computeRefundPlanHash({
+                out_trade_no: outTradeNo,
+                refund_amount: Number(refundAmount).toFixed(2),
+                out_refund_no: outRefundNo,
+              })
+            : call.args.confirmed_plan_hash;
+
+          const refunded = globalPaymentGateway.refundOrder(call.actor, {
+            out_trade_no: outTradeNo,
+            refund_amount: refundAmount,
+            out_refund_no: outRefundNo,
+            reason: call.args.reason,
+            confirmed_plan_hash: effectivePlanHash,
+          });
+          if (refunded.ok === false) {
+            throw new Error(`[${refunded.code}] ${refunded.message}`);
+          }
+          output = {
+            order_status: refunded.order.status,
+            out_trade_no: refunded.order.out_trade_no,
+            refunded_total: refunded.order.refunded_amount,
+            refund: refunded.refund,
+            idempotent_replay: refunded.idempotent_replay,
           };
           break;
         }

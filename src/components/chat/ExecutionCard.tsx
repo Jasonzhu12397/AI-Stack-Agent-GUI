@@ -19,13 +19,27 @@ interface ExecutionCardProps {
   onCancelRun?: (runId: string) => void;
 }
 
+export function shouldShowExecutionCard(run?: ChatRunDetails | null): boolean {
+  if (!run) return false;
+  const isPureChatRole = run.agent_role === 'External AI' || run.agent_role === 'Cloud Control Agent';
+  if (!isPureChatRole) return true;
+  return run.tool_calls.length > 0 || Boolean(run.confirmation?.required);
+}
+
 export const ExecutionCard: React.FC<ExecutionCardProps> = ({
   run,
   onOpenDetails,
   onConfirmPlanHash,
   onCancelRun,
 }) => {
+  const isGeneralChatCompleted =
+    (run.agent_role === 'Cloud Control Agent' || run.agent_role === 'External AI') &&
+    run.status === 'SUCCEEDED' &&
+    run.tool_calls.length === 0 &&
+    !run.confirmation?.required;
+
   const [expandedTools, setExpandedTools] = useState(false);
+  const [expandedSteps, setExpandedSteps] = useState(!isGeneralChatCompleted);
 
   const completedSteps = run.steps.filter((s) => s.status === 'SUCCEEDED').length;
   const totalSteps = Math.max(run.steps.length, 1);
@@ -53,11 +67,19 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
       : '运行中';
 
   return (
-    <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900/75 p-4 space-y-3">
+    <div className="mt-2.5 rounded-xl border border-slate-800/80 bg-slate-900/60 px-4 py-3 space-y-2.5">
       {/* Top Row: Clean typographic summary */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold text-white">{run.agent_role}</span>
+          <button
+            type="button"
+            onClick={() => setExpandedSteps((v) => !v)}
+            className="inline-flex items-center gap-1 font-semibold text-white hover:text-indigo-300 transition-colors"
+            title="展开或收起执行步骤"
+          >
+            {expandedSteps ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+            <span>{run.agent_role}</span>
+          </button>
           <span className="text-slate-600" aria-hidden="true">·</span>
           <span className={`font-medium ${statusTextColor}`}>{statusLabel}</span>
           <span className="text-slate-600" aria-hidden="true">·</span>
@@ -95,7 +117,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
       </div>
 
       {/* Planned Steps List */}
-      {run.steps.length > 0 && (
+      {expandedSteps && run.steps.length > 0 && (
         <div className="space-y-1.5 border-t border-slate-800/80 pt-2.5">
           {run.steps.map((step) => (
             <div key={step.step_id} className="flex items-start justify-between gap-3 text-xs">

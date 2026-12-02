@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metal3-eph-agent-inmem
+  namespace: metal3-system
+  labels:
+    app.kubernetes.io/name: metal3-eph-agent
+    app.kubernetes.io/component: bootstrap-ai-agent
+    app.kubernetes.io/runtime: golang-1.22
+    eph-live-os/runtime: ram-tmpfs
+    eph-live-os/pod-mode: in-memory-static-pod
+    metal3.io/offline: "true"
+  annotations:
+    eph-live-os.metal3.io/disk-writes: "0"
+    eph-live-os.metal3.io/memory-medium: "tmpfs"
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  restartPolicy: Always
+  serviceAccountName: metal3-eph-agent-sa
+  nodeSelector:
+    node-role.kubernetes.io/bootstrap: "true"
+  tolerations:
+    - operator: Exists
+      effect: NoSchedule
+  containers:
+    - name: eph-agent
+      image: registry.enterprise.internal/metal3/eph-agent:v2.4.0-go
+      imagePullPolicy: Never
+      command: ["/bin/eph-agent"]
+      ports:
+        - name: probe
+          containerPort: 8081
+          protocol: TCP
+        - name: metrics
+          containerPort: 9091
+          protocol: TCP
+      env:
+        - name: EPH_LIVE_OS
+          value: "true"
+        - name: EPH_RUNTIME_MODE
+          value: "RAM_TMPFS"
+        - name: OFFLINE_AIRGAP
+          value: "true"
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: COORDINATOR_URL
+          value: "http://127.0.0.1:9090"
+        - name: IRONIC_ENDPOINT
+          value: "http://127.0.0.1:6385/v1"
+        - name: PROBE_PORT
+          value: "8081"
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: 8081
+        initialDelaySeconds: 2
+        periodSeconds: 4
+      readinessProbe:
+        httpGet:
+          path: /readyz
+          port: 8081
+        initialDelaySeconds: 1
+        periodSeconds: 3
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+      securityContext:
+        privileged: true
+        readOnlyRootFilesystem: true
+        capabilities:
+          add: ["NET_ADMIN", "SYS_ADMIN"]
+      volumeMounts:
+        - name: ram-eph-state
+          mountPath: /run/eph-agent
+        - name: ram-dnsmasq-leases
+          mountPath: /var/lib/dnsmasq
+        - name: ram-tftp-boot
+          mountPath: /tftpboot
+        - name: ram-tmp
+          mountPath: /tmp
+        - name: ram-logs
+          mountPath: /var/log/eph-agent
+  volumes:
+    - name: ram-eph-state
+      emptyDir:
+        medium: Memory
+        sizeLimit: 128Mi
+    - name: ram-dnsmasq-leases
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi
+    - name: ram-tftp-boot
+      emptyDir:
+        medium: Memory
+        sizeLimit: 256Mi
+    - name: ram-tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi
+    - name: ram-logs
+      emptyDir:
+        medium: Memory
+        sizeLimit: 64Mi
