@@ -145,67 +145,67 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & Callback URL Card */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-indigo-400" />
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#00A971]" />
               <span>插件 OAuth 2.0 授权网关（PKCE + State + 服务端令牌保管库）</span>
             </h2>
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-slate-600 mt-1">
               所有第三方连接器通过外部弹窗直连服务商授权页；Authorization Code 与 Client Secret 仅在服务端交换并加密留存，浏览器绝不接触访问令牌。
             </p>
           </div>
           <button
             type="button"
             onClick={() => void onRefreshList()}
-            className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>刷新状态</span>
           </button>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400">开发环境 OAuth 2.0 Callback URI（Development）</div>
-              <div className="font-mono text-cyan-300 truncate mt-0.5">{currentCallbackUrl}</div>
+              <div className="text-[11px] text-slate-500">开发环境 OAuth 2.0 Callback URI（Development）</div>
+              <div className="font-mono text-[#3B5F82] truncate mt-0.5">{currentCallbackUrl}</div>
             </div>
             <button
               type="button"
               onClick={() => void copyText('cb', currentCallbackUrl)}
-              className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200 inline-flex items-center gap-1 shrink-0"
+              className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
             >
-              {copiedKey === 'cb' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedKey === 'cb' ? <Check className="w-3.5 h-3.5 text-[#00A971]" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedKey === 'cb' ? '已复制' : '复制开发回调地址'}</span>
             </button>
           </div>
           {currentCallbackUrl !== sharedCallbackUrl && (
-            <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11px] text-slate-400">分享预览环境 OAuth 2.0 Callback URI（Shared Preview）</div>
-                <div className="font-mono text-indigo-300 truncate mt-0.5">{sharedCallbackUrl}</div>
+                <div className="text-[11px] text-slate-500">分享预览环境 OAuth 2.0 Callback URI（Shared Preview）</div>
+                <div className="font-mono text-[#3B5F82] truncate mt-0.5">{sharedCallbackUrl}</div>
               </div>
               <button
                 type="button"
                 onClick={() => void copyText('cb_shared', sharedCallbackUrl)}
-                className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-200 inline-flex items-center gap-1 shrink-0"
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
               >
-                {copiedKey === 'cb_shared' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === 'cb_shared' ? <Check className="w-3.5 h-3.5 text-[#00A971]" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedKey === 'cb_shared' ? '已复制' : '复制共享回调地址'}</span>
               </button>
             </div>
           )}
         </div>
 
-        <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 p-3 text-[11px] text-slate-300 space-y-1.5">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-slate-200">
+            <span className="font-medium text-slate-800">
               AI Studio Secrets 变量名参考（点击复制键名，Secret 仅填写在服务端环境变量，勿在浏览器提交）
             </span>
             {!isAdmin && (
-              <span className="text-[10px] font-mono text-amber-300">
+              <span className="text-[10px] font-mono text-amber-700">
                 当前角色 {currentPrincipal?.role || 'GUEST'}（仅 PLATFORM_ADMIN / CONNECTOR_ADMIN 可登记公开 Client ID）
               </span>
             )}
@@ -227,10 +227,10 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                 key={envName}
                 type="button"
                 onClick={() => void copyText(envName, envName)}
-                className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 inline-flex items-center gap-1"
+                className="px-2 py-0.5 rounded bg-white border border-slate-200 hover:border-[#00A971] text-slate-700 inline-flex items-center gap-1 cursor-pointer"
               >
                 <span>{envName}</span>
-                {copiedKey === envName && <Check className="w-2.5 h-2.5 text-emerald-400" />}
+                {copiedKey === envName && <Check className="w-2.5 h-2.5 text-[#00A971]" />}
               </button>
             ))}
           </div>
@@ -242,8 +242,8 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
         <div
           className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
             oauthNotice?.type === 'success'
-              ? 'border-emerald-800/70 bg-emerald-950/30 text-emerald-200'
-              : 'border-amber-800/70 bg-amber-950/30 text-amber-200'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
           }`}
         >
           <div className="flex items-start justify-between gap-3">
@@ -252,12 +252,12 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
               <div className="space-y-1">
                 <div className="font-medium">{actionError || oauthNotice?.message}</div>
                 {oauthNotice?.redirectUri && (
-                  <div className="font-mono text-[11px] text-cyan-300">
+                  <div className="font-mono text-[11px] text-[#3B5F82]">
                     Callback URL: {oauthNotice.redirectUri}
                   </div>
                 )}
                 {oauthNotice?.requiredEnv && oauthNotice.requiredEnv.length > 0 && (
-                  <div className="font-mono text-[11px] text-slate-300">
+                  <div className="font-mono text-[11px] text-slate-700">
                     需要配置服务端环境变量: {oauthNotice.requiredEnv.join(', ')}
                   </div>
                 )}
@@ -270,7 +270,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                   setActionError(null);
                   onDismissNotice();
                 }}
-                className="text-slate-400 hover:text-white text-[11px] whitespace-nowrap"
+                className="text-slate-500 hover:text-slate-900 text-[11px] whitespace-nowrap cursor-pointer"
               >
                 关闭
               </button>
@@ -293,22 +293,22 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
 
           const statusClass =
             prov.status === 'CONNECTED'
-              ? 'text-emerald-400'
+              ? 'text-[#00875A]'
               : prov.status === 'EXPIRED'
-                ? 'text-amber-400'
+                ? 'text-amber-600'
                 : prov.status === 'NEEDS_AUTH'
-                  ? 'text-cyan-400'
-                  : 'text-slate-400';
+                  ? 'text-[#3B5F82]'
+                  : 'text-slate-500';
 
           return (
             <div
               key={prov.plugin_id}
-              className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col justify-between gap-3"
+              className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3 shadow-sm"
             >
               <div className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold text-white">{prov.name_zh}</div>
+                    <div className="text-sm font-semibold text-slate-900">{prov.name_zh}</div>
                     <div className="text-[11px] font-mono text-slate-500 mt-0.5">
                       {prov.plugin_id} · <span className={statusClass}>{statusLabel}</span>
                     </div>
@@ -317,33 +317,33 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     href={prov.dashboard_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1 whitespace-nowrap"
+                    className="text-[11px] text-[#3B5F82] hover:text-[#2c4a69] inline-flex items-center gap-1 whitespace-nowrap font-medium"
                   >
                     <span>控制台</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
 
-                <div className="text-[11px] font-mono text-slate-400 space-y-0.5">
+                <div className="text-[11px] font-mono text-slate-600 space-y-0.5">
                   <div>Scopes: {prov.scopes.join(', ')}</div>
                   <div>
                     服务端 Env: {prov.client_id_env} ({prov.client_configured ? '已配置' : '未配置'}) /{' '}
                     {prov.client_secret_env} ({prov.secret_configured ? '已配置' : '未配置'})
                   </div>
                   {prov.status === 'CONNECTED' && prov.expires_at && (
-                    <div className="text-emerald-300">
+                    <div className="text-[#00875A]">
                       过期时间: {new Date(prov.expires_at).toLocaleString()}
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
                   disabled={busyPluginId === prov.plugin_id}
                   onClick={() => void onStartOAuthPopup(prov.plugin_id)}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>{prov.status === 'CONNECTED' ? '重新授权' : '发起 OAuth 2.0 授权'}</span>
@@ -354,7 +354,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     type="button"
                     disabled={busyPluginId === prov.plugin_id}
                     onClick={() => void handleRefreshToken(prov.plugin_id)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>刷新令牌</span>
@@ -366,7 +366,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     type="button"
                     disabled={busyPluginId === prov.plugin_id}
                     onClick={() => void handleRevokeToken(prov.plugin_id)}
-                    className="px-2.5 py-1.5 rounded-lg border border-rose-800/60 hover:bg-rose-950/40 text-xs text-rose-300 inline-flex items-center gap-1 whitespace-nowrap"
+                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs text-rose-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>撤销授权</span>
@@ -384,7 +384,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                       setTokenUrlInput(prov.token_url);
                       setUserinfoUrlInput('');
                     }}
-                    className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap"
+                    className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                   >
                     <Settings2 className="w-3 h-3" />
                     <span>登记 Client ID</span>
@@ -395,10 +395,10 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
               {editingPluginId === prov.plugin_id && isAdmin && (
                 <form
                   onSubmit={(e) => void handleSaveClientConfig(e)}
-                  className="pt-3 border-t border-slate-800 space-y-2 text-xs"
+                  className="pt-3 border-t border-slate-200 space-y-2 text-xs"
                 >
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label className="block text-[11px] text-slate-600 mb-1">
                       公开 Client ID（Client Secret 请在服务端 AI Studio Secrets 设置）
                     </label>
                     <input
@@ -407,16 +407,16 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                       value={clientIdInput}
                       onChange={(e) => setClientIdInput(e.target.value)}
                       placeholder="例如: Ov23liXXXXXXXXXXXXXX"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">授权 Scopes（空格分隔）</label>
+                    <label className="block text-[11px] text-slate-600 mb-1">授权 Scopes（空格分隔）</label>
                     <input
                       type="text"
                       value={scopesInput}
                       onChange={(e) => setScopesInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                   {prov.plugin_id === 'custom_oauth_connector' && (
@@ -426,21 +426,21 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                         value={authUrlInput}
                         onChange={(e) => setAuthUrlInput(e.target.value)}
                         placeholder="https://provider.example.com/oauth/authorize"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono"
                       />
                       <input
                         type="url"
                         value={tokenUrlInput}
                         onChange={(e) => setTokenUrlInput(e.target.value)}
                         placeholder="https://provider.example.com/oauth/token"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono"
                       />
                       <input
                         type="url"
                         value={userinfoUrlInput}
                         onChange={(e) => setUserinfoUrlInput(e.target.value)}
                         placeholder="https://provider.example.com/oauth/userinfo (可选)"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-100 font-mono"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono"
                       />
                     </div>
                   )}
@@ -448,14 +448,14 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setEditingPluginId(null)}
-                      className="px-2.5 py-1 rounded border border-slate-700 text-slate-300"
+                      className="px-2.5 py-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                     >
                       取消
                     </button>
                     <button
                       type="submit"
                       disabled={busyPluginId === prov.plugin_id}
-                      className="px-3 py-1 rounded bg-indigo-600 text-white font-medium"
+                      className="px-3 py-1 rounded bg-[#00A971] hover:bg-[#009463] text-white font-medium cursor-pointer"
                     >
                       保存 Client ID
                     </button>

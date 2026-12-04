@@ -32,7 +32,11 @@ func main() {
 	}
 	coordURL := os.Getenv("COORDINATOR_URL")
 	if coordURL == "" {
-		coordURL = "http://10.240.10.1:9090"
+		coordURL = "http://10.240.10.20:9090"
+	}
+	ironicEndpoint := os.Getenv("IRONIC_ENDPOINT")
+	if ironicEndpoint == "" {
+		ironicEndpoint = "http://10.240.10.20:6385/v1"
 	}
 	probePort := 8081
 
@@ -41,7 +45,7 @@ func main() {
 		PodName:           podName,
 		Namespace:         namespace,
 		NodeName:          nodeName,
-		IronicEndpoint:    "http://10.240.10.1:6385/v1",
+		IronicEndpoint:    ironicEndpoint,
 		DnsmasqLeaseFile:  "/var/lib/dnsmasq/dnsmasq.leases",
 		ProbePort:         probePort,
 		HeartbeatInterval: 4 * time.Second,

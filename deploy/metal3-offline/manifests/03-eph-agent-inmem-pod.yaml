@@ -13,6 +13,7 @@ metadata:
   annotations:
     eph-live-os.metal3.io/disk-writes: "0"
     eph-live-os.metal3.io/memory-medium: "tmpfs"
+    metal3.io/github-access: "disabled"
 spec:
   hostNetwork: true
   dnsPolicy: ClusterFirstWithHostNet
@@ -25,7 +26,7 @@ spec:
       effect: NoSchedule
   containers:
     - name: eph-agent
-      image: registry.enterprise.internal/metal3/eph-agent:v2.4.0-go
+      image: registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0
       imagePullPolicy: Never
       command: ["/bin/eph-agent"]
       ports:
@@ -42,6 +43,14 @@ spec:
           value: "RAM_TMPFS"
         - name: OFFLINE_AIRGAP
           value: "true"
+        - name: GITHUB_ACCESS
+          value: "false"
+        - name: PREBAKED_KUBEADM
+          value: "/usr/bin/kubeadm"
+        - name: PREBAKED_KUBELET
+          value: "/usr/bin/kubelet"
+        - name: CHRONYD_UPSTREAM
+          value: "ntp1.upstream.corp,ntp2.upstream.corp"
         - name: POD_NAME
           valueFrom:
             fieldRef:
@@ -55,9 +64,9 @@ spec:
             fieldRef:
               fieldPath: spec.nodeName
         - name: COORDINATOR_URL
-          value: "http://127.0.0.1:9090"
+          value: "http://10.240.10.1:9090"
         - name: IRONIC_ENDPOINT
-          value: "http://127.0.0.1:6385/v1"
+          value: "http://10.240.10.20:6385/v1"
         - name: PROBE_PORT
           value: "8081"
       livenessProbe:

@@ -5,23 +5,18 @@ import {
   Server,
   Terminal,
   Database,
-  Cpu,
   Layers,
-  Activity,
   Play,
-  Copy,
   Check,
   Download,
   Shield,
-  FileCode,
   Radio,
   ExternalLink,
   Boxes,
-  Zap,
   RefreshCw,
   FolderTree,
-  Send,
-  Code2,
+  Cpu,
+  HardDrive,
 } from 'lucide-react';
 
 interface BackendConsoleViewProps {
@@ -37,17 +32,26 @@ interface BackendRoute {
   description: string;
 }
 
+const DATABASE_TABLE_CATALOG = [
+  { table: 'tenants', domain: '多租户与隔离', partition: 'tenant_id', constraint: 'PK + Status Check', desc: '企业租户主档案、配额策略与合规边界' },
+  { table: 'projects', domain: '多租户与隔离', partition: 'tenant_id, project_id', constraint: 'FK -> tenants', desc: '项目空间与资源配额隔离单元' },
+  { table: 'principals / members', domain: '身份与 RBAC', partition: 'tenant_id, actor_id', constraint: 'Unique Email + Role Enum', desc: '系统主体、RBAC 角色授权及审计身份' },
+  { table: 'agents & agent_versions', domain: '智能体编排', partition: 'project_id', constraint: 'Immutable Release Hash', desc: '智能体定义草稿与不可变发布版本' },
+  { table: 'workflows & workflow_edges', domain: 'DAG 工作流引擎', partition: 'workflow_id', constraint: 'Kahn Acyclic Verified', desc: '多节点有向无环拓扑定义与边依赖矩阵' },
+  { table: 'runs & run_steps', domain: '运行时调度', partition: 'run_id', constraint: 'Deterministic FSM', desc: '执行状态机实例、步骤进度与时长遥测' },
+  { table: 'approvals', domain: '零信任治理', partition: 'approval_id', constraint: 'SHA-256 Plan Hash Binding', desc: '高危工具人工审批记录与防篡改哈希绑定' },
+  { table: 'tools & mcp_servers', domain: '工具与 MCP 网关', partition: 'tool_id', constraint: 'ACL + Risk Tier', desc: '受控工具沙箱注册表、OAuth 与 MCP 服务元数据' },
+  { table: 'bare_metal_hosts', domain: 'Metal3 裸金属', partition: 'host_name, node_pool', constraint: 'BMC Unique + Pool Tag', desc: 'BareMetalHost 资产台账、KubeVirt/CNF 池归属' },
+  { table: 'cni_profiles & kube_ovn', domain: '多平面网络', partition: 'subnet_id', constraint: 'VLAN + CIDR Unique', desc: 'Multus / Calico / Kube-OVN / OVS-DPDK / SR-IOV 状态' },
+  { table: 'conversations & messages', domain: '对话工作区', partition: 'conversation_id', constraint: 'FK + Sequence Index', desc: '多模态工作任务会话、流式 SSE 事件与工具轨迹' },
+  { table: 'audit_events', domain: '不可变 WAL 审计', partition: 'created_at, actor_id', constraint: 'Append-Only + Secret Scrub', desc: '全链路零信任防篡改操作日志与密钥自动脱敏' },
+];
+
 export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
-  currentPrincipal,
   onRefresh,
 }) => {
   const { t, language } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<'polyglot' | 'arch' | 'api' | 'db' | 'deploy'>('polyglot');
-
-  // Pure Golang 1.22+ Native Backend Modules State
-  const [goModule, setGoModule] = useState<string>('go-main');
-  const [goCode, setGoCode] = useState<string>('');
-  const [loadingGoCode, setLoadingGoCode] = useState<boolean>(false);
 
   // Backend Overview Telemetry State
   const [backendOverview, setBackendOverview] = useState<any>(null);
@@ -66,40 +70,14 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
   const [responseStatus, setResponseStatus] = useState<number | null>(null);
   const [responseLatency, setResponseLatency] = useState<number | null>(null);
   const [responseHeaders, setResponseHeaders] = useState<Record<string, string>>({});
-  const [copiedCurl, setCopiedCurl] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [codeLang, setCodeLang] = useState<'curl' | 'node' | 'python'>('curl');
-
-  // Database Schema State
-  const [sqlSchema, setSqlSchema] = useState<string>('');
-
-  // Fetch Go Backend Code
-  const fetchGoCode = async (moduleKey: string) => {
-    try {
-      setLoadingGoCode(true);
-      const res = await fetch(`/api/v1/system/backend-code?lang=${moduleKey}`).then(r => r.json());
-      if (res?.code) {
-        setGoCode(res.code);
-      }
-    } catch (err) {
-      console.error('Failed to load Go source code:', err);
-    } finally {
-      setLoadingGoCode(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchGoCode(goModule);
-  }, [goModule]);
 
   // Fetch Backend Overview
   const fetchOverview = async () => {
     try {
       setLoadingOverview(true);
-      const [ovRes, routesRes, sqlRes] = await Promise.all([
+      const [ovRes, routesRes] = await Promise.all([
         fetch('/api/v1/system/backend-overview').then(r => r.json()).catch(() => null),
         fetch('/api/v1/system/routes').then(r => r.json()).catch(() => null),
-        fetch('/api/v1/system/sql-schema').then(r => r.json()).catch(() => null),
       ]);
 
       if (ovRes?.data) setBackendOverview(ovRes.data);
@@ -109,7 +87,6 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           handleSelectRoute(routesRes.data[0]);
         }
       }
-      if (sqlRes?.sql) setSqlSchema(sqlRes.sql);
     } catch (err) {
       console.error('Failed to load backend telemetry:', err);
     } finally {
@@ -130,7 +107,6 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
     setResponseStatus(null);
     setResponseLatency(null);
 
-    // Preset sensible JSON payload for test requests
     if (route.method === 'POST') {
       if (route.path.includes('/switch')) {
         setRequestBody(JSON.stringify({ actor_id: 'usr_elena_admin' }, null, 2));
@@ -158,8 +134,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
               risk: 'LOW',
             },
             null,
-            2
-          )
+            2,
+          ),
         );
       } else {
         setRequestBody('{}');
@@ -184,9 +160,7 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
       };
 
       if (selectedRoute.method !== 'GET') {
-        try {
-          options.body = requestBody;
-        } catch (_) {}
+        options.body = requestBody;
       }
 
       const res = await fetch(requestUrl, options);
@@ -212,90 +186,50 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
     }
   };
 
-  // Generate cURL command
-  const getCurlSnippet = () => {
-    if (!selectedRoute) return '';
-    const host = window.location.origin;
-    if (selectedRoute.method === 'GET') {
-      return `curl -X GET "${host}${requestUrl}" \\\n  -H "Accept: application/json"`;
-    }
-    return `curl -X ${selectedRoute.method} "${host}${requestUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '${requestBody.replace(/\n/g, '')}'`;
-  };
-
-  // Generate Node.js code
-  const getNodeSnippet = () => {
-    if (!selectedRoute) return '';
-    const host = window.location.origin;
-    return `const res = await fetch("${host}${requestUrl}", {\n  method: "${selectedRoute.method}",\n  headers: { "Content-Type": "application/json" },\n${
-      selectedRoute.method !== 'GET' ? `  body: JSON.stringify(${requestBody.trim()}),\n` : ''
-    }});\nconst data = await res.json();\nconsole.log(data);`;
-  };
-
-  // Generate Python code
-  const getPythonSnippet = () => {
-    if (!selectedRoute) return '';
-    const host = window.location.origin;
-    if (selectedRoute.method === 'GET') {
-      return `import requests\n\nres = requests.get("${host}${requestUrl}")\nprint(res.status_code, res.json())`;
-    }
-    return `import requests\n\npayload = ${requestBody.trim() || '{}'}\nres = requests.${selectedRoute.method.toLowerCase()}("${host}${requestUrl}", json=payload)\nprint(res.status_code, res.json())`;
-  };
-
-  const handleCopyCode = (text: string, type: 'curl' | 'code') => {
-    navigator.clipboard.writeText(text);
-    if (type === 'curl') {
-      setCopiedCurl(true);
-      setTimeout(() => setCopiedCurl(false), 2000);
-    } else {
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    }
-  };
-
   const filteredRoutes = routes.filter(
-    r => selectedCategory === 'ALL' || r.category === selectedCategory
+    r => selectedCategory === 'ALL' || r.category === selectedCategory,
   );
 
   const categories = ['ALL', 'SYSTEM', 'IDENTITY', 'AGENT', 'WORKFLOW', 'RUNS', 'APPROVALS', 'METAL3', 'PLUGINS', 'AUDIT'];
 
   return (
     <div className="space-y-6">
-      {/* Top Banner & Backend Runtime Telemetry */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-slate-800 rounded-2xl p-6 relative overflow-hidden shadow-xl">
+      {/* QingCloud Steel-Slate Hero Banner & Charcoal Contrast Telemetry Strip */}
+      <div className="bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] rounded-2xl p-6 text-white shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="px-2.5 py-0.5 rounded bg-cyan-950/90 border border-cyan-600 text-cyan-300 text-[10px] font-mono font-bold flex items-center gap-1.5 shadow-sm">
-                <span className="w-2 h-2 rounded-full bg-cyan-400" />
+              <span className="px-2.5 py-0.5 rounded bg-white/15 border border-white/25 text-white text-[10px] font-mono font-semibold flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00A971]" />
                 GOLANG 1.22+ NATIVE CONTROL PLANE (PORT 9090 / GATEWAY 3000)
               </span>
-              <span className="text-slate-500 text-xs">|</span>
-              <span className="text-xs text-cyan-300 font-mono font-semibold">
+              <span className="text-white/50 text-xs">|</span>
+              <span className="text-xs text-sky-100 font-mono font-medium">
                 Go {backendOverview?.server?.go_version || '1.22.5'} ({backendOverview?.server?.platform || 'linux'}/{backendOverview?.server?.arch || 'amd64'})
               </span>
-              <span className="text-slate-500 text-xs">|</span>
-              <span className="text-[11px] text-emerald-400 font-mono flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="text-white/50 text-xs">|</span>
+              <span className="text-[11px] text-emerald-200 font-mono flex items-center gap-1">
+                <Radio className="w-3 h-3" />
                 {backendOverview?.server?.goroutines ?? 5} Goroutines Active
               </span>
             </div>
             <h1 className="text-xl font-bold text-white tracking-tight">{t.backendTitle}</h1>
-            <p className="text-xs text-slate-300 max-w-3xl mt-1 leading-relaxed">{t.backendSubtitle}</p>
+            <p className="text-xs text-slate-100/90 max-w-3xl mt-1 leading-relaxed">{t.backendSubtitle}</p>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               onClick={fetchOverview}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-mono flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin text-indigo-400' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} />
               <span>{language === 'zh' ? '刷新探针指标' : 'Sync Telemetry'}</span>
             </button>
             <a
               href="/api/v1/openapi.json"
               target="_blank"
               rel="noreferrer"
-              className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-cyan-600/30 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>OpenAPI 3.1 Spec</span>
@@ -303,72 +237,76 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           </div>
         </div>
 
-        {/* Live System Resource KPI Row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-slate-800/80">
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+        {/* Contrast Carbon Charcoal KPI Dock Strip (QingCloud Hero Style) */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 bg-[#14171C] border border-[#232830] rounded-xl p-4">
+          <div className="border-r border-white/10 pr-3 last:border-r-0">
             <span className="text-[11px] text-slate-400 block mb-1">
               {language === 'zh' ? 'Go 进程常驻内存 (RSS)' : 'Go Native Memory (RSS)'}
             </span>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono text-cyan-300">
+              <span className="text-lg font-bold font-mono tabular-nums text-white">
                 {backendOverview?.memory?.rss_mb || 6} MB
               </span>
-              <span className="text-[10px] text-emerald-400 font-mono">
-                Heap: {backendOverview?.memory?.heap_used_mb || 0} MB (Ultra Low)
+              <span className="text-[10px] text-[#00A971] font-mono">
+                Heap: {backendOverview?.memory?.heap_used_mb || 0} MB
               </span>
             </div>
           </div>
 
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+          <div className="border-r border-white/10 pr-3 last:border-r-0">
             <span className="text-[11px] text-slate-400 block mb-1">
               {language === 'zh' ? 'Go 引擎运行时间' : 'Go Process Uptime'}
             </span>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono text-emerald-400">
+              <span className="text-lg font-bold font-mono tabular-nums text-[#00A971]">
                 {backendOverview?.server?.uptime_seconds || 120}s
               </span>
               <span className="text-[10px] text-slate-400 font-mono">PID {backendOverview?.server?.pid || 1}</span>
             </div>
           </div>
 
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+          <div className="border-r border-white/10 pr-3 last:border-r-0">
             <span className="text-[11px] text-slate-400 block mb-1">
-              {language === 'zh' ? 'Go 原生 RESTful 路由' : 'Go RESTful Routes'}
+              {language === 'zh' ? 'RESTful 接口注册数' : 'RESTful Routes'}
             </span>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono text-cyan-400">{routes.length || 34}</span>
+              <span className="text-lg font-bold font-mono tabular-nums text-white">{routes.length || 34}</span>
               <span className="text-[10px] text-slate-400">Endpoints</span>
             </div>
           </div>
 
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+          <div>
             <span className="text-[11px] text-slate-400 block mb-1">
-              {language === 'zh' ? 'Go 协程并发通道 (Goroutines)' : 'Go Goroutines & Workers'}
+              {language === 'zh' ? '并发协程调度 (Goroutines)' : 'Go Goroutines & Workers'}
             </span>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono text-purple-400">
+              <span className="text-lg font-bold font-mono tabular-nums text-sky-300">
                 {backendOverview?.server?.goroutines || 5}
               </span>
-              <span className="text-[10px] text-purple-300 font-mono">CSP Channel Loop</span>
+              <span className="text-[10px] text-slate-400 font-mono">CSP Channel Loop</span>
             </div>
           </div>
         </div>
       </div>
 
       {/* Sub Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-1.5 shadow-2xs">
         <button
           onClick={() => setActiveSubTab('polyglot')}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
             activeSubTab === 'polyglot'
-              ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              ? 'bg-[#00A971] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
-          <Code2 className="w-4 h-4 text-cyan-300" />
+          <Cpu className="w-4 h-4" />
           <span>{t.tabBackendPolyglot}</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 text-[10px] font-mono">
-            100% Pure Go 1.22+
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+              activeSubTab === 'polyglot' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+            }`}
+          >
+            Go 1.22+
           </span>
         </button>
 
@@ -376,8 +314,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           onClick={() => setActiveSubTab('arch')}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
             activeSubTab === 'arch'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              ? 'bg-[#00A971] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
           <Layers className="w-4 h-4" />
@@ -388,13 +326,17 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           onClick={() => setActiveSubTab('api')}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
             activeSubTab === 'api'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              ? 'bg-[#00A971] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
           <Terminal className="w-4 h-4" />
           <span>{t.tabBackendApiWorkbench}</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-indigo-950 text-indigo-200 text-[10px] font-mono">
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+              activeSubTab === 'api' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
             {routes.length} APIs
           </span>
         </button>
@@ -403,8 +345,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           onClick={() => setActiveSubTab('db')}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
             activeSubTab === 'db'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              ? 'bg-[#00A971] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
           <Database className="w-4 h-4" />
@@ -415,8 +357,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           onClick={() => setActiveSubTab('deploy')}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer ${
             activeSubTab === 'deploy'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              ? 'bg-[#00A971] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
           }`}
         >
           <Boxes className="w-4 h-4" />
@@ -425,299 +367,201 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
       </div>
 
       {/* ------------------------------------------------------------------------- */}
-      {/* --- SUBTAB 0: 100% PURE GOLANG 1.22+ NATIVE PRODUCTION BACKEND ENGINE --- */}
+      {/* --- SUBTAB 0: NATIVE BACKEND ENGINE CAPABILITIES (NO SOURCE CODE WALL) --- */}
       {/* ------------------------------------------------------------------------- */}
       {activeSubTab === 'polyglot' && (
         <div className="space-y-6">
-          {/* Rationale Banner */}
-          <div className="bg-gradient-to-r from-slate-900 via-cyan-950/30 to-slate-900 border border-cyan-800/50 rounded-2xl p-5 space-y-3 shadow-lg">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 shadow-2xs">
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-700 text-cyan-300 text-[10px] font-mono font-bold">
-                100% PURE GOLANG PRODUCTION BACKEND
+              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] text-[10px] font-mono font-bold">
+                NATIVE GOLANG CONTROL PLANE
               </span>
-              <span className="text-slate-500 text-xs">•</span>
-              <span className="text-xs text-slate-300 font-mono">Golang 1.22+ • CSP Goroutines • Client-Go Native</span>
+              <span className="text-slate-300 text-xs">•</span>
+              <span className="text-xs text-slate-500 font-mono">Golang 1.22+ • CSP Goroutines • Client-Go Native</span>
             </div>
-            <h2 className="text-base font-bold text-white tracking-tight">{t.polyglotTitle}</h2>
-            <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">{t.polyglotDesc}</p>
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">{t.polyglotTitle}</h2>
+            <p className="text-xs text-slate-600 leading-relaxed max-w-4xl">{t.polyglotDesc}</p>
           </div>
 
           {/* 3 Core Architecture Pillar Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* 1. Metal3 & Operator Engine */}
-            <div
-              onClick={() => setGoModule('go-metal3')}
-              className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between space-y-4 ${
-                goModule === 'go-metal3'
-                  ? 'bg-cyan-950/40 border-cyan-500 ring-2 ring-cyan-500/20 shadow-xl'
-                  : 'bg-slate-900 border-slate-800 hover:border-slate-700'
-              }`}
-            >
+            <div className="p-5 rounded-xl border border-slate-200 bg-white flex flex-col justify-between space-y-4 shadow-2xs">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-                    pkg/metal3
+                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">
+                    Metal3 &amp; BMO 控制核
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
-                    Dual-Agent & BMO
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200">
+                    Dual-Agent
                   </span>
                 </div>
-                <h3 className="text-base font-bold text-white">Metal3 双 Agent 机群控制器</h3>
-                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  专为 Kubernetes Operator (controller-runtime / client-go) 与 Metal3 Ironic BareMetalHost Reconciler 打造。
+                <h3 className="text-base font-bold text-slate-900">Metal3 双 Agent 机群控制器</h3>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  专为 Kubernetes Operator 与 Metal3 Ironic BareMetalHost 调谐器打造，支持离线环境零 GitHub 全自动裸机装机与自托管切换。
                 </p>
-                <div className="mt-4 space-y-1.5 text-[11px] text-slate-300 font-mono">
-                  <div className="flex items-center gap-1.5 text-cyan-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
+                <div className="mt-4 space-y-1.5 text-[11px] text-slate-700">
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
                     <span>双 Agent 协同：Eph-Node 引导与目标集群 Pivot 自托管</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-cyan-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>多 CNI 点火：Multus + Calico + OVS-DPDK + 多路 DPDK/SR-IOV</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>多 CNI 点火：Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-cyan-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>Talos Omni 级 98 秒声明式全自动裸机装机</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>混合工作负载：Pool 1 (KubeVirt VNF VM) 与 Pool 2 (CNF Pod)</span>
                   </div>
                 </div>
               </div>
-
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
-                <span className="text-slate-400">Lines: ~1,300+ Go LOC</span>
-                <span className={goModule === 'go-metal3' ? 'text-cyan-400 font-bold' : 'text-slate-500'}>
-                  {goModule === 'go-metal3' ? '● Active Inspect' : 'Click to View'}
-                </span>
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span>并发协强调谐</span>
+                <span className="text-[#00875A] font-semibold">HEALTHY</span>
               </div>
             </div>
 
-            {/* 2. Routing & Connectors Gateway */}
-            <div
-              onClick={() => setGoModule('go-router')}
-              className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between space-y-4 ${
-                goModule === 'go-router'
-                  ? 'bg-indigo-950/40 border-indigo-500 ring-2 ring-indigo-500/20 shadow-xl'
-                  : 'bg-slate-900 border-slate-800 hover:border-slate-700'
-              }`}
-            >
+            <div className="p-5 rounded-xl border border-slate-200 bg-white flex flex-col justify-between space-y-4 shadow-2xs">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
-                    pkg/api & pkg/connectors
+                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-[#4A7096]/10 text-[#3B5F82] border border-[#4A7096]/25">
+                    API 路由与企业网关
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                     High-Throughput REST
                   </span>
                 </div>
-                <h3 className="text-base font-bold text-white">RESTful 路由与国内连接器</h3>
-                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  基于 Go 1.22+ 新版 ServeMux，提供标准 JSON 错误保护机制，内建国内主流企业应用集成。
+                <h3 className="text-base font-bold text-slate-900">RESTful 路由与国内连接器</h3>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  基于统一结构化路由与标准 JSON 异常边界，内建支付、出行及国内协同办公网关签名调度通道。
                 </p>
-                <div className="mt-4 space-y-1.5 text-[11px] text-slate-300 font-mono">
-                  <div className="flex items-center gap-1.5 text-indigo-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>标准化 writeError JSON 异常结构 (杜绝文本崩溃)</span>
+                <div className="mt-4 space-y-1.5 text-[11px] text-slate-700">
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>统一 JSON 错误契约与 Request-ID 全链路关联</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-indigo-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>微信、QQ、美团、12306、民航航班、支付宝预置</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>微信支付、支付宝、12306、民航航班与国内连接器</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-indigo-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>飞书/企微/钉钉 HMAC-SHA256 签名调度网关</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>飞书/企微/钉钉 HMAC-SHA256 告警签发通道</span>
                   </div>
                 </div>
               </div>
-
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
-                <span className="text-slate-400">Routes: 48+ Endpoints</span>
-                <span className={goModule === 'go-router' ? 'text-indigo-400 font-bold' : 'text-slate-500'}>
-                  {goModule === 'go-router' ? '● Active Inspect' : 'Click to View'}
-                </span>
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span>Routes: {routes.length || 34}+ Endpoints</span>
+                <span className="text-[#00875A] font-semibold">HEALTHY</span>
               </div>
             </div>
 
-            {/* 3. Zero-Trust Security & DAG Engine */}
-            <div
-              onClick={() => setGoModule('go-policy')}
-              className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between space-y-4 ${
-                goModule === 'go-policy'
-                  ? 'bg-emerald-950/40 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xl'
-                  : 'bg-slate-900 border-slate-800 hover:border-slate-700'
-              }`}
-            >
+            <div className="p-5 rounded-xl border border-slate-200 bg-white flex flex-col justify-between space-y-4 shadow-2xs">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
-                    pkg/policy & pkg/dag
+                  <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200">
+                    零信任与 DAG 引擎
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800">
-                    Zero-Trust & DAG
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                    Zero-Trust
                   </span>
                 </div>
-                <h3 className="text-base font-bold text-white">零信任安全守卫与 DAG 调度</h3>
-                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  提供基于 SHA-256 计划哈希的防篡改鉴权体系，结合 Kahn 算法实现高并发有向无环图执行。
+                <h3 className="text-base font-bold text-slate-900">零信任安全守卫与 DAG 调度</h3>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  提供基于 SHA-256 计划哈希的防篡改鉴权体系，结合 Kahn 拓扑排序引擎实现有向无环图高并发执行。
                 </p>
-                <div className="mt-4 space-y-1.5 text-[11px] text-slate-300 font-mono">
-                  <div className="flex items-center gap-1.5 text-emerald-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>默认拒绝策略 (Default Deny) 与动态角色即时封禁</span>
+                <div className="mt-4 space-y-1.5 text-[11px] text-slate-700">
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>默认拒绝策略 (Default Deny) 与动态角色实时隔离</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-emerald-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>高危操作 SHA-256 哈希校验与人工决策防伪审计</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>高危操作 SHA-256 审批校验与加密脱敏审计</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-emerald-300">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>Kahn 拓扑排序多协程并发批量执行无环流</span>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <span>Kahn 拓扑排序并发调度与确定性状态机流转</span>
                   </div>
                 </div>
               </div>
-
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
-                <span className="text-slate-400">Security: Strict Zero-Trust</span>
-                <span className={goModule === 'go-policy' ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
-                  {goModule === 'go-policy' ? '● Active Inspect' : 'Click to View'}
-                </span>
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span>Security: Strict Zero-Trust</span>
+                <span className="text-[#00875A] font-semibold">ENFORCED</span>
               </div>
             </div>
           </div>
 
-          {/* Go Module Code Inspector */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          {/* Core Runtime Subsystems Specification Table (No Source Code Viewer) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 text-[10px] font-mono font-bold">
-                    GOLANG 1.22+ PRODUCTION SOURCE
-                  </span>
-                  <span className="text-xs text-white font-mono font-bold">
-                    {goModule === 'go-docker'
-                      ? 'backend-go/Dockerfile'
-                      : `backend-go/${
-                          goModule === 'go-main'
-                            ? 'cmd/server/main.go'
-                            : goModule === 'go-metal3'
-                            ? 'pkg/metal3/metal3.go'
-                            : goModule === 'go-cni'
-                            ? 'pkg/cni/statemachine.go'
-                            : goModule === 'go-cni-config'
-                            ? 'pkg/cni/config.go'
-                            : goModule === 'go-router'
-                            ? 'pkg/api/router.go'
-                            : goModule === 'go-ratelimit'
-                            ? 'pkg/api/ratelimit.go'
-                            : goModule === 'go-telemetry'
-                            ? 'pkg/telemetry/collector.go'
-                            : goModule === 'go-mcp'
-                            ? 'pkg/mcp/mcp.go'
-                            : goModule === 'go-policy'
-                            ? 'pkg/policy/policy.go'
-                            : goModule === 'go-connectors'
-                            ? 'pkg/connectors/connectors.go'
-                            : goModule === 'go-dag'
-                            ? 'pkg/dag/dag.go'
-                            : 'pkg/store/store.go'
-                        }`}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  100% 完整纯 Go 原生生产源码，无 Node.js / Python 替代，编译为单一静态二进制文件运行。
+                <h3 className="text-sm font-bold text-slate-900">
+                  {language === 'zh' ? '控制面核心运行时子系统规格矩阵' : 'Core Control Plane Runtime Subsystems'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  全量后端服务以静态单一可执行文件与异步状态机协同运转，所有能力通过标准 API 暴露。
                 </p>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => handleCopyCode(goCode, 'code')}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedCode ? t.copiedNotice : 'Copy Code'}</span>
-                </button>
-
-                <a
-                  href={`/api/v1/system/backend-code?lang=${goModule}`}
-                  download={goModule === 'go-docker' ? 'Dockerfile' : `${goModule}.go`}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-cyan-600/30 transition cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download .go</span>
-                </a>
-              </div>
+              <span className="px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-[#00875A] text-[11px] font-mono font-semibold whitespace-nowrap">
+                Runtime Baseline Verified
+              </span>
             </div>
 
-            {/* Go Package Selector Bar */}
-            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 p-2 rounded-xl border border-slate-800/80">
-              {[
-                { id: 'go-main', name: 'cmd/server/main.go', label: 'Go Server 入口' },
-                { id: 'go-metal3', name: 'pkg/metal3/metal3.go', label: 'Metal3 双 Agent' },
-                { id: 'go-telemetry', name: 'pkg/telemetry/collector.go', label: '集群遥测与预测' },
-                { id: 'go-mcp', name: 'pkg/mcp/mcp.go', label: 'MCP/Skills/ACL-RAG' },
-                { id: 'go-cni', name: 'pkg/cni/statemachine.go', label: 'CNI 状态机引擎' },
-                { id: 'go-cni-config', name: 'pkg/cni/config.go', label: 'Calico/Multus/SR-IOV 配置' },
-                { id: 'go-router', name: 'pkg/api/router.go', label: 'RESTful 路由 Mux' },
-                { id: 'go-ratelimit', name: 'pkg/api/ratelimit.go', label: 'Per-Principal 限流器' },
-                { id: 'go-policy', name: 'pkg/policy/policy.go', label: '零信任安全策略' },
-                { id: 'go-connectors', name: 'pkg/connectors/connectors.go', label: '国内企业连接器' },
-                { id: 'go-dag', name: 'pkg/dag/dag.go', label: 'DAG 拓扑调度器' },
-                { id: 'go-store', name: 'pkg/store/store.go', label: '并发 WAL 存储' },
-                { id: 'go-docker', name: 'Dockerfile', label: 'Scratch 极简构建' },
-              ].map(mod => (
-                <button
-                  key={mod.id}
-                  onClick={() => setGoModule(mod.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-mono transition cursor-pointer flex items-center gap-1.5 ${
-                    goModule === mod.id
-                      ? 'bg-cyan-600 text-white font-bold shadow-sm'
-                      : 'bg-slate-900 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-                  }`}
-                >
-                  <FileCode className="w-3.5 h-3.5" />
-                  <span>{mod.name}</span>
-                  <span className="text-[10px] opacity-75 hidden sm:inline">({mod.label})</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Quick Build & Run Snippet */}
-            <div className="bg-slate-950 rounded-xl p-3 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono">
-              <span className="text-slate-400">Go 官方工具链编译与启停指令:</span>
-              <code className="text-cyan-300 font-bold bg-slate-900 px-3 py-1 rounded border border-slate-800">
-                cd backend-go && go build -ldflags="-w -s" -o ../bin/agent-studio-go-server ./cmd/server
-              </code>
-            </div>
-
-            {/* Code Body */}
-            <div className="bg-slate-950 rounded-xl p-4 border border-slate-800 max-h-96 overflow-y-auto text-xs font-mono">
-              {loadingGoCode ? (
-                <div className="py-12 text-center text-slate-500 animate-pulse">Loading Golang source code...</div>
-              ) : (
-                <pre className="text-slate-200 whitespace-pre-wrap leading-relaxed">{goCode}</pre>
-              )}
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 font-semibold">
+                  <tr>
+                    <th className="px-4 py-2.5">子系统名称</th>
+                    <th className="px-4 py-2.5">协议与并发模型</th>
+                    <th className="px-4 py-2.5">核心职责</th>
+                    <th className="px-4 py-2.5 text-right">运行状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {[
+                    { name: 'Metal3 & BMO Orchestrator', model: 'Reconciler Loop + mTLS 1.3', desc: '双 Agent 生命周期编排、Redfish 带外控制与离线 ConfigDrive 下发', status: 'ACTIVE' },
+                    { name: 'Hybrid Pool & KubeVirt Engine', model: 'NodeSelector + CRD FSM', desc: 'Pool 1 (3PP VNF 虚机) 与 Pool 2 (云原生 CNF Pod) 严格调度隔离', status: 'ACTIVE' },
+                    { name: 'Zero-Trust Policy & RBAC Guard', model: 'Default-Deny + SHA-256 Hash', desc: '多租户隔离、敏感凭据脱敏与高危变更审批 Hash 校验', status: 'ENFORCED' },
+                    { name: 'DAG Scheduler & Chat SSE Stream', model: 'Kahn Topological Sort + SSE', desc: '多步骤工作流拓扑执行与实时断线游标续传事件流', status: 'ACTIVE' },
+                    { name: 'WAL Storage & Audit Ledger', model: 'Append-Only Log + Snapshots', desc: '强一致状态持久化、全量操作审计流水与加密脱敏存证', status: 'ACTIVE' },
+                  ].map((sub) => (
+                    <tr key={sub.name} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5 font-semibold text-slate-900 whitespace-nowrap">{sub.name}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[#3B5F82] whitespace-nowrap">{sub.model}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{sub.desc}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] font-mono text-[10px] font-semibold">
+                          {sub.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
             {/* Live Per-Principal API Rate Limiter Telemetry Strip */}
             {backendOverview?.rate_limiter && (
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
                 <div className="flex items-center gap-2.5">
-                  <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <Shield className="w-4 h-4 text-[#00A971] shrink-0" />
                   <div>
-                    <div className="text-white font-semibold">
-                      {language === 'zh' ? 'Go Per-Principal 令牌桶 API 限流中间件' : 'Go Per-Principal Token-Bucket Rate Limiter'}
+                    <div className="text-slate-900 font-semibold font-sans">
+                      {language === 'zh' ? 'Per-Principal 令牌桶 API 限流中间件' : 'Per-Principal Token-Bucket Rate Limiter'}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-slate-500">
                       {backendOverview.rate_limiter.algorithm} • Default {backendOverview.rate_limiter.default_rpm} RPM • Burst {backendOverview.rate_limiter.burst_capacity}
                     </div>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                  <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-cyan-300">
+                <div className="flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
+                  <span className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700">
                     Tracked Principals: {backendOverview.rate_limiter.tracked_principals ?? 0}
                   </span>
-                  <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300">
+                  <span className="px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-[#00875A]">
                     Evaluated: {backendOverview.rate_limiter.total_evaluated ?? 0}
                   </span>
-                  <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-amber-300">
+                  <span className="px-2.5 py-1 rounded bg-amber-50 border border-amber-200 text-amber-700">
                     Throttled (429): {backendOverview.rate_limiter.total_throttled ?? 0}
                   </span>
                 </div>
@@ -736,73 +580,72 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
             {backendOverview?.microservices?.map((svc: any, idx: number) => (
               <div
                 key={idx}
-                className="bg-slate-900 border border-slate-800 hover:border-indigo-600/50 rounded-2xl p-5 flex flex-col justify-between space-y-4 shadow-sm transition"
+                className="bg-white border border-slate-200 hover:border-[#00A971]/60 rounded-xl p-5 flex flex-col justify-between space-y-4 shadow-2xs transition"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-semibold">
                       LAYER 0{idx + 1}
                     </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-bold">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200 font-bold">
                       {svc.status}
                     </span>
                   </div>
 
-                  <h3 className="text-base font-bold text-white tracking-tight">{svc.name}</h3>
-                  <div className="text-xs text-indigo-400 font-mono mt-1">{svc.protocol}</div>
-                  <p className="text-xs text-slate-400 mt-2.5 leading-relaxed">{svc.details}</p>
+                  <h3 className="text-base font-bold text-slate-900 tracking-tight">{svc.name}</h3>
+                  <div className="text-xs text-[#3B5F82] font-mono mt-1">{svc.protocol}</div>
+                  <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">{svc.details}</p>
                 </div>
 
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
                   <span>Port: {svc.port || 'In-Process'}</span>
-                  <span className="text-emerald-400">Heartbeat: OK</span>
+                  <span className="text-[#00875A] font-semibold">Heartbeat: OK</span>
                 </div>
               </div>
             ))}
           </div>
 
-          {/* Architecture Pipeline Explainer */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <FolderTree className="w-4 h-4 text-indigo-400" />
-              <span>{language === 'zh' ? '后端控制面执行生命周期与核心模块分布' : 'Control Plane Request Lifecycle & Module Map'}</span>
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-2xs">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <FolderTree className="w-4 h-4 text-[#00A971]" />
+              <span>{language === 'zh' ? '控制面请求全链路生命周期与分级能力' : 'Control Plane Request Lifecycle & Capability Pipeline'}</span>
             </h3>
 
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 text-xs font-mono">
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <div className="font-bold text-indigo-300">1. 入口与安全中间件</div>
-                <div className="text-slate-400 text-[11px]">
-                  • <code>server.ts</code> (Express HTTP 宿主)<br />
-                  • <code>src/server/api.ts</code> (路由聚合)<br />
-                  • <code>src/domain/identity.ts</code> (多租户隔离与 OIDC 生产拦截)
-                </div>
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 text-xs">
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="font-bold text-[#3B5F82]">1. 入口网关与身份鉴权</div>
+                <ul className="text-slate-600 text-[11px] space-y-1 list-disc list-inside">
+                  <li>HTTP / SSE 流式控制面网关</li>
+                  <li>统一 RESTful v1 路由分发</li>
+                  <li>多租户隔离与 OIDC 身份核验</li>
+                </ul>
               </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <div className="font-bold text-indigo-300">2. 策略引擎与零信任</div>
-                <div className="text-slate-400 text-[11px]">
-                  • <code>src/domain/policyEngine.ts</code> (默认拒绝规则)<br />
-                  • <code>src/domain/sanitizer.ts</code> (递归密钥脱敏)<br />
-                  • SHA-256 审批入参加密 Hash 验签
-                </div>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="font-bold text-[#3B5F82]">2. 策略引擎与零信任</div>
+                <ul className="text-slate-600 text-[11px] space-y-1 list-disc list-inside">
+                  <li>默认拒绝策略评估与 RBAC 校验</li>
+                  <li>响应载荷自动递归密钥脱敏</li>
+                  <li>SHA-256 审批入参哈希验签</li>
+                </ul>
               </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <div className="font-bold text-indigo-300">3. 调度引擎与状态机</div>
-                <div className="text-slate-400 text-[11px]">
-                  • <code>src/domain/stateMachine.ts</code> (确定性状态流转)<br />
-                  • <code>src/domain/dagValidator.ts</code> (拓扑排序与无环校验)<br />
-                  • 4 线程并发调度池
-                </div>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="font-bold text-[#3B5F82]">3. 调度引擎与状态机</div>
+                <ul className="text-slate-600 text-[11px] space-y-1 list-disc list-inside">
+                  <li>确定性运行态生命周期状态机</li>
+                  <li>Kahn 拓扑排序与无环依赖检测</li>
+                  <li>多协程并发安全调度队列</li>
+                </ul>
               </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <div className="font-bold text-indigo-300">4. 裸金属与外部连接器</div>
-                <div className="text-slate-400 text-[11px]">
-                  • <code>src/domain/metal3.ts</code> (Ironic & eph-node 编排)<br />
-                  • <code>src/domain/plugins.ts</code> (微信/QQ/美团/高铁/支付宝)<br />
-                  • <code>src/server/store.ts</code> (不可变 WAL 审计库)
-                </div>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="font-bold text-[#3B5F82]">4. 裸金属与连接器持久化</div>
+                <ul className="text-slate-600 text-[11px] space-y-1 list-disc list-inside">
+                  <li>Metal3 Ironic / KubeVirt / Kube-OVN 编排</li>
+                  <li>支付、微信、钉钉/飞书与 OAuth 网关</li>
+                  <li>不可变 WAL 全链路审计账本</li>
+                </ul>
               </div>
             </div>
           </div>
@@ -810,20 +653,20 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
       )}
 
       {/* ------------------------------------------------------------------------- */}
-      {/* --- SUBTAB 2: INTERACTIVE API WORKBENCH & SANDBOX --- */}
+      {/* --- SUBTAB 2: INTERACTIVE API WORKBENCH & SANDBOX (NO CODE SNIPPETS) --- */}
       {/* ------------------------------------------------------------------------- */}
       {activeSubTab === 'api' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: API Endpoints Navigator */}
-          <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-4 shadow-2xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-sm font-semibold text-white">
+                <Terminal className="w-4 h-4 text-[#00A971]" />
+                <h3 className="text-sm font-semibold text-slate-900">
                   {language === 'zh' ? 'API 路由清单' : 'API Endpoints'} ({filteredRoutes.length})
                 </h3>
               </div>
-              <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/70 border border-emerald-800 px-2 py-0.5 rounded">
+              <span className="text-[10px] font-mono text-[#00875A] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-semibold">
                 RESTful v1
               </span>
             </div>
@@ -836,8 +679,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                   onClick={() => setSelectedCategory(cat)}
                   className={`px-2 py-1 rounded text-[10px] font-mono transition cursor-pointer ${
                     selectedCategory === cat
-                      ? 'bg-indigo-600 text-white font-bold'
-                      : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                      ? 'bg-[#00A971] text-white font-bold'
+                      : 'bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200'
                   }`}
                 >
                   {cat}
@@ -851,12 +694,12 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                 const isSelected = selectedRoute?.path === r.path && selectedRoute?.method === r.method;
                 const methodColor =
                   r.method === 'GET'
-                    ? 'text-emerald-400 bg-emerald-950/80 border-emerald-800'
+                    ? 'text-[#00875A] bg-emerald-50 border-emerald-200'
                     : r.method === 'POST'
-                      ? 'text-indigo-300 bg-indigo-950/80 border-indigo-800'
+                      ? 'text-sky-700 bg-sky-50 border-sky-200'
                       : r.method === 'PUT'
-                        ? 'text-amber-400 bg-amber-950/80 border-amber-800'
-                        : 'text-rose-400 bg-rose-950/80 border-rose-800';
+                        ? 'text-amber-700 bg-amber-50 border-amber-200'
+                        : 'text-rose-700 bg-rose-50 border-rose-200';
 
                 return (
                   <div
@@ -864,61 +707,38 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                     onClick={() => handleSelectRoute(r)}
                     className={`p-2.5 rounded-xl border text-xs cursor-pointer transition ${
                       isSelected
-                        ? 'bg-slate-950 border-indigo-500 shadow-md shadow-indigo-950/50'
-                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'
+                        ? 'bg-emerald-50/50 border-[#00A971] shadow-2xs'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     <div className="flex items-center gap-2 font-mono">
-                      <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${methodColor}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${methodColor}`}>
                         {r.method}
                       </span>
-                      <span className="font-semibold text-white truncate text-[11px]">{r.path}</span>
+                      <span className="font-semibold text-slate-900 truncate text-[11px]">{r.path}</span>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1 truncate">{r.description}</div>
+                    <div className="text-[11px] text-slate-500 mt-1 truncate">{r.description}</div>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Right Column: Interactive Test Bench & Code Generator */}
-          <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          {/* Right Column: Interactive Test Bench */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Play className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>{language === 'zh' ? '交互式调试台' : 'Interactive Workbench'}</span>
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Play className="w-3.5 h-3.5 text-[#00A971]" />
+                  <span>{language === 'zh' ? '交互式接口在线调试台' : 'Interactive API Workbench'}</span>
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">{selectedRoute?.description}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">{selectedRoute?.description}</p>
               </div>
-
-              {/* Code Snippet Language Switcher */}
-              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-[10px] font-mono">
-                <button
-                  onClick={() => setCodeLang('curl')}
-                  className={`px-2 py-0.5 rounded cursor-pointer ${
-                    codeLang === 'curl' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  cURL
-                </button>
-                <button
-                  onClick={() => setCodeLang('node')}
-                  className={`px-2 py-0.5 rounded cursor-pointer ${
-                    codeLang === 'node' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Node.js
-                </button>
-                <button
-                  onClick={() => setCodeLang('python')}
-                  className={`px-2 py-0.5 rounded cursor-pointer ${
-                    codeLang === 'python' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Python
-                </button>
-              </div>
+              {selectedRoute?.auth && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                  Auth: {selectedRoute.auth}
+                </span>
+              )}
             </div>
 
             {/* Request URL Input & Execute Button */}
@@ -926,10 +746,10 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
               <span
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border ${
                   selectedRoute?.method === 'GET'
-                    ? 'text-emerald-400 bg-emerald-950/80 border-emerald-800'
+                    ? 'text-[#00875A] bg-emerald-50 border-emerald-200'
                     : selectedRoute?.method === 'POST'
-                      ? 'text-indigo-300 bg-indigo-950/80 border-indigo-800'
-                      : 'text-amber-400 bg-amber-950/80 border-amber-800'
+                      ? 'text-sky-700 bg-sky-50 border-sky-200'
+                      : 'text-amber-700 bg-amber-50 border-amber-200'
                 }`}
               >
                 {selectedRoute?.method || 'GET'}
@@ -939,75 +759,49 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                 type="text"
                 value={requestUrl}
                 onChange={e => setRequestUrl(e.target.value)}
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971]"
               />
 
               <button
                 onClick={handleExecuteRequest}
                 disabled={executingReq}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/30 flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer shrink-0"
+                className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>{executingReq ? '...' : t.btnSendRequest}</span>
               </button>
             </div>
 
-            {/* JSON Request Body (for POST/PUT) */}
+            {/* JSON Request Body */}
             {selectedRoute?.method !== 'GET' && (
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1 font-mono">
+                <label className="block text-xs font-medium text-slate-700 mb-1 font-mono">
                   JSON Request Payload
                 </label>
                 <textarea
-                  rows={4}
+                  rows={5}
                   value={requestBody}
                   onChange={e => setRequestBody(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971]"
                 />
               </div>
             )}
 
-            {/* Generated Code Snippet */}
-            <div className="relative bg-slate-950 rounded-xl p-3 border border-slate-800 font-mono text-[11px] text-slate-300">
-              <div className="flex items-center justify-between text-slate-500 text-[10px] mb-1.5">
-                <span>GENERATED {codeLang.toUpperCase()} SNIPPET</span>
-                <button
-                  onClick={() =>
-                    handleCopyCode(
-                      codeLang === 'curl'
-                        ? getCurlSnippet()
-                        : codeLang === 'node'
-                          ? getNodeSnippet()
-                          : getPythonSnippet(),
-                      'code'
-                    )
-                  }
-                  className="flex items-center gap-1 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  {copiedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedCode ? t.copiedNotice : 'Copy'}</span>
-                </button>
-              </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap max-h-28 text-indigo-300">
-                {codeLang === 'curl' ? getCurlSnippet() : codeLang === 'node' ? getNodeSnippet() : getPythonSnippet()}
-              </pre>
-            </div>
-
             {/* Live Response Panel */}
-            {responseOutput && (
-              <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800 space-y-2 text-xs font-mono">
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+            {responseOutput ? (
+              <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <div className="flex items-center gap-3">
                     <span
                       className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                         responseStatus && responseStatus < 300
-                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                          : 'bg-rose-950 text-rose-400 border border-rose-800'
+                          ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200'
                       }`}
                     >
                       {responseStatus} {responseStatus === 200 ? 'OK' : ''}
                     </span>
-                    <span className="text-slate-400 text-[11px]">{responseLatency}ms latency</span>
+                    <span className="text-slate-600 text-[11px] tabular-nums">{responseLatency}ms latency</span>
                   </div>
                   <span className="text-[10px] text-slate-500">HTTP/1.1 response</span>
                 </div>
@@ -1016,9 +810,13 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
                   content-type: {responseHeaders['content-type'] || 'application/json'}
                 </div>
 
-                <pre className="text-[11px] text-slate-200 overflow-x-auto max-h-64 p-2 bg-slate-900/60 rounded border border-slate-800/60">
+                <pre className="text-[11px] text-slate-800 overflow-x-auto max-h-72 p-3 bg-white rounded-lg border border-slate-200">
                   {JSON.stringify(responseOutput, null, 2)}
                 </pre>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center text-xs text-slate-500">
+                在左侧选择目标 API 路由后点击「{t.btnSendRequest}」，将实时返回接口响应状态、耗时及 JSON 载荷。
               </div>
             )}
           </div>
@@ -1026,221 +824,197 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
       )}
 
       {/* ------------------------------------------------------------------------- */}
-      {/* --- SUBTAB 3: DATABASE & WRITE-AHEAD-LOG (WAL) SCHEMA --- */}
+      {/* --- SUBTAB 3: DATABASE & WAL SCHEMA CATALOG (NO SQL SOURCE VIEWER) --- */}
       {/* ------------------------------------------------------------------------- */}
       {activeSubTab === 'db' && (
         <div className="space-y-6">
           {/* Database Live State KPI */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Database className="w-4 h-4 text-emerald-400" />
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#00A971]" />
               <span>{t.dbStatsTitle}</span>
             </h3>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 font-mono text-xs">
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 font-mono text-xs tabular-nums">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">tenants</span>
-                <span className="text-lg font-bold text-white">{backendOverview?.database?.tables?.tenants || 2}</span>
+                <span className="text-lg font-bold text-slate-900">{backendOverview?.database?.tables?.tenants || 2}</span>
               </div>
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">projects</span>
-                <span className="text-lg font-bold text-white">{backendOverview?.database?.tables?.projects || 2}</span>
+                <span className="text-lg font-bold text-slate-900">{backendOverview?.database?.tables?.projects || 2}</span>
               </div>
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">agents</span>
-                <span className="text-lg font-bold text-indigo-400">{backendOverview?.database?.tables?.agents || 3}</span>
+                <span className="text-lg font-bold text-[#3B5F82]">{backendOverview?.database?.tables?.agents || 3}</span>
               </div>
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">workflows</span>
-                <span className="text-lg font-bold text-cyan-400">{backendOverview?.database?.tables?.workflows || 2}</span>
+                <span className="text-lg font-bold text-sky-600">{backendOverview?.database?.tables?.workflows || 2}</span>
               </div>
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">bare_metal_hosts</span>
-                <span className="text-lg font-bold text-emerald-400">{backendOverview?.database?.tables?.bare_metal_hosts || 67}</span>
+                <span className="text-lg font-bold text-[#00A971]">{backendOverview?.database?.tables?.bare_metal_hosts || 67}</span>
               </div>
-              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <span className="text-slate-500 text-[10px] block">audit_events</span>
-                <span className="text-lg font-bold text-amber-400">{backendOverview?.database?.tables?.audits || 40}</span>
+                <span className="text-lg font-bold text-amber-600">{backendOverview?.database?.tables?.audits || 40}</span>
               </div>
             </div>
           </div>
 
-          {/* SQL Schema Definition Viewer */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          {/* Database Schema Structure Table */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <FileCode className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-[#3B5F82]" />
                   <span>{t.dbSchemaTitle}</span>
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  15 Tables • Multi-Tenant Partitioning • Cryptographic Hash Constraints • PostgreSQL & Cloud SQL
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Multi-Tenant Partitioning • Cryptographic Hash Constraints • PostgreSQL 16 &amp; Append-Only WAL
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleCopyCode(sqlSchema, 'code')}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedCode ? t.copiedNotice : 'Copy SQL'}</span>
-                </button>
-                <a
-                  href="/src/server/schema.sql"
-                  download="schema.sql"
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download .sql</span>
-                </a>
-              </div>
+              <a
+                href="/src/server/schema.sql"
+                download="schema.sql"
+                className="px-3.5 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer self-start sm:self-auto"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出数据库 Schema (.sql)</span>
+              </a>
             </div>
 
-            <pre className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-[500px] leading-relaxed">
-              {sqlSchema || '-- Loading database schema...'}
-            </pre>
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 font-semibold">
+                  <tr>
+                    <th className="px-4 py-2.5">数据表 / 实体集合</th>
+                    <th className="px-4 py-2.5">业务域</th>
+                    <th className="px-4 py-2.5">分区键</th>
+                    <th className="px-4 py-2.5">完整性约束</th>
+                    <th className="px-4 py-2.5">职责说明</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {DATABASE_TABLE_CATALOG.map((row) => (
+                    <tr key={row.table} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">{row.table}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-medium whitespace-nowrap">
+                          {row.domain}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[#3B5F82] whitespace-nowrap">{row.partition}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[#00875A] whitespace-nowrap">{row.constraint}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{row.desc}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
       {/* ------------------------------------------------------------------------- */}
-      {/* --- SUBTAB 4: STANDALONE BACKEND DEPLOYMENT & DOCKER --- */}
+      {/* --- SUBTAB 4: DEPLOYMENT & RUNTIME TOPOLOGY (NO DOCKERFILE CODE WALL) --- */}
       {/* ------------------------------------------------------------------------- */}
       {activeSubTab === 'deploy' && (
         <div className="space-y-6">
-          {/* CLI Run Commands Guide */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-emerald-400" />
-              <span>{language === 'zh' ? '独立后端 CLI 启动与测试指南' : 'Standalone Backend CLI Commands'}</span>
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-2xs">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Server className="w-4 h-4 text-[#00A971]" />
+              <span>{language === 'zh' ? '运行时服务拓扑与容器交付标准' : 'Runtime Service Topology & Container Delivery Spec'}</span>
             </h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono text-xs">
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
-                <span className="text-slate-400 text-[10px]">开发模式启动 (Hot Reload)</span>
-                <div className="text-indigo-400 font-bold">npm run dev:backend</div>
-                <p className="text-[10px] text-slate-500 font-sans">
-                  通过 <code>tsx server.ts</code> 运行全栈 Express 网关与微服务路由。
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5">
+                <span className="text-slate-500 text-[11px] font-medium">统一入口网关 (Gateway)</span>
+                <div className="text-slate-900 font-bold text-sm font-mono">Port 3000 (HTTP / SSE)</div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  承载前端 SPA 资源、OAuth 2.0 回调边界、流式对话 SSE 与控制面反向代理。
                 </p>
               </div>
 
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
-                <span className="text-slate-400 text-[10px]">生产模式启动 (Production)</span>
-                <div className="text-emerald-400 font-bold">npm run start:backend</div>
-                <p className="text-[10px] text-slate-500 font-sans">
-                  Node.js 原生运行生产级 Express 架构，搭载静态资源与高吞吐 WAL。
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5">
+                <span className="text-slate-500 text-[11px] font-medium">原生控制引擎 (Control Engine)</span>
+                <div className="text-[#00875A] font-bold text-sm font-mono">Port 9090 (High-Perf)</div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  负责高并发 DAG 拓扑调度、Metal3 双 Agent 状态对账与多平面网络策略校验。
                 </p>
               </div>
 
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
-                <span className="text-slate-400 text-[10px]">运行后端全量单元测试</span>
-                <div className="text-cyan-400 font-bold">npm test</div>
-                <p className="text-[10px] text-slate-500 font-sans">
-                  执行全部 29 项 Node:test 单元测试（DAG、状态机、策略脱敏与 Metal3）。
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5">
+                <span className="text-slate-500 text-[11px] font-medium">持久化账本 (PostgreSQL + WAL)</span>
+                <div className="text-[#3B5F82] font-bold text-sm font-mono">Port 5432 (ACID)</div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  支持多租户分区表与只追加写入审计日志（WAL），保障审批哈希不可篡改。
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Docker & Compose Split */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Dockerfile Box */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                <h4 className="text-xs font-bold text-white font-mono flex items-center gap-2">
-                  <Boxes className="w-4 h-4 text-indigo-400" />
-                  <span>Dockerfile (Multi-Stage)</span>
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                  <Boxes className="w-4 h-4 text-[#00A971]" />
+                  <span>多阶段容器镜像交付规格</span>
                 </h4>
-                <button
-                  onClick={() =>
-                    handleCopyCode(
-                      `FROM node:22-alpine AS builder\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM node:22-alpine AS runner\nWORKDIR /app\nENV NODE_ENV=production\nENV PORT=3000\nCOPY package*.json ./\nRUN npm ci --omit=dev\nCOPY --from=builder /app/dist ./dist\nCOPY --from=builder /app/src ./src\nCOPY --from=builder /app/server.ts ./server.ts\nCOPY --from=builder /app/tsconfig.json ./tsconfig.json\nEXPOSE 3000\nCMD ["node", "--loader", "tsx", "server.ts"]`,
-                      'code'
-                    )
-                  }
-                  className="text-slate-400 hover:text-white text-xs font-mono flex items-center gap-1 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </button>
+                <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] font-mono text-[10px]">
+                  Distroless / Alpine Minimal
+                </span>
               </div>
-
-              <pre className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-80 leading-relaxed">
-{`FROM node:22-alpine AS builder
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
-
-FROM node:22-alpine AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=3000
-COPY package*.json ./
-RUN npm ci --omit=dev
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/server.ts ./server.ts
-COPY --from=builder /app/tsconfig.json ./tsconfig.json
-EXPOSE 3000
-CMD ["node", "--loader", "tsx", "server.ts"]`}
-              </pre>
+              <dl className="divide-y divide-slate-100 text-xs">
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">基础运行时镜像</dt>
+                  <dd className="font-mono text-slate-900">node:22-alpine (Multi-Stage)</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">暴露服务端口</dt>
+                  <dd className="font-mono text-slate-900">3000 / 9090</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">就绪检查探针</dt>
+                  <dd className="font-mono text-[#00875A]">GET /api/v1/health (200 OK)</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">生产静态产物体积</dt>
+                  <dd className="font-mono text-slate-900">Zero DevDependencies + Pruned Dist</dd>
+                </div>
+              </dl>
             </div>
 
-            {/* Docker-compose.yml Box */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                <h4 className="text-xs font-bold text-white font-mono flex items-center gap-2">
-                  <Database className="w-4 h-4 text-emerald-400" />
-                  <span>docker-compose.yml</span>
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#3B5F82]" />
+                  <span>服务编排与持久化挂载规范</span>
                 </h4>
-                <button
-                  onClick={() =>
-                    handleCopyCode(
-                      `version: '3.8'\nservices:\n  agent-studio-backend:\n    build: .\n    ports:\n      - "3000:3000"\n    environment:\n      - NODE_ENV=production\n      - PORT=3000\n      - DATABASE_URL=postgres://agent_admin:SecretPass888@postgres-db:5432/agent_studio\n    depends_on:\n      - postgres-db\n  postgres-db:\n    image: postgres:16-alpine\n    ports:\n      - "5432:5432"\n    environment:\n      POSTGRES_USER: agent_admin\n      POSTGRES_PASSWORD: SecretPass888\n      POSTGRES_DB: agent_studio\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n      - ./src/server/schema.sql:/docker-entrypoint-initdb.d/init_schema.sql:ro\nvolumes:\n  pgdata:\n    driver: local`,
-                      'code'
-                    )
-                  }
-                  className="text-slate-400 hover:text-white text-xs font-mono flex items-center gap-1 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </button>
+                <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700 font-mono text-[10px]">
+                  High Availability Ready
+                </span>
               </div>
-
-              <pre className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-80 leading-relaxed">
-{`version: '3.8'
-
-services:
-  agent-studio-backend:
-    build: .
-    ports:
-      - "3000:3000"
-    environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - DATABASE_URL=postgres://agent_admin:SecretPass888@postgres-db:5432/agent_studio
-    depends_on:
-      - postgres-db
-
-  postgres-db:
-    image: postgres:16-alpine
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_USER: agent_admin
-      POSTGRES_PASSWORD: SecretPass888
-      POSTGRES_DB: agent_studio
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./src/server/schema.sql:/docker-entrypoint-initdb.d/init_schema.sql:ro
-
-volumes:
-  pgdata:
-    driver: local`}
-              </pre>
+              <dl className="divide-y divide-slate-100 text-xs">
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">应用服务容器</dt>
+                  <dd className="font-mono text-slate-900">agent-studio-backend (Port 3000)</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">关系数据库依赖</dt>
+                  <dd className="font-mono text-slate-900">postgres:16-alpine (pgdata Volume)</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">密钥与 OAuth 边界</dt>
+                  <dd className="font-mono text-slate-900">Server-Side Env + Encrypted Token Vault</dd>
+                </div>
+                <div className="py-2 flex justify-between gap-4">
+                  <dt className="text-slate-500">离线裸金属资源目录</dt>
+                  <dd className="font-mono text-[#00875A]">/opt/metal3/offline-repo (Read-Only)</dd>
+                </div>
+              </dl>
             </div>
           </div>
         </div>

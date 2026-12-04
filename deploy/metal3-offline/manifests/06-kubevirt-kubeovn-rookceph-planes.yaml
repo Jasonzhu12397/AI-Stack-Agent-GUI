@@ -1,0 +1,96 @@
+# 4-Plane Network & Hybrid Workloads:
+# 1) KubeVirt v1.4.0 (Strict Pool 1 Placement for 3PP VNF VMs)
+# 2) Kube-OVN v1.13.4 Underlay VLAN 200 (External / Data Plane: 10.250.0.0/16)
+# 3) Rook-Ceph Dual Storage Network:
+#    - Rook-Ceph Init (cluster_network): 10.242.20.0/24 (VLAN 301, MTU 9000)
+#    - Rook-Ceph External (public_network): 10.241.10.0/24 (VLAN 300, MTU 9000)
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+spec:
+  configuration:
+    developerConfiguration:
+      featureGates:
+        - CPUManager
+        - LiveMigration
+        - SRIOVLiveMigration
+  workloads:
+    nodePlacement:
+      nodeSelector:
+        metal3.io/node-pool: pool1
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool1-vnf-vm
+          effect: NoSchedule
+---
+apiVersion: kubeovn.io/v1
+kind: Subnet
+metadata:
+  name: vnf-underlay-vlan200
+spec:
+  protocol: IPv4
+  cidrBlock: 10.250.0.0/16
+  gateway: 10.250.0.1
+  provider: kube-ovn-underlay-vlan200.default
+  vlan: vlan200-external-data
+  u2oInterconnection: true
+---
+apiVersion: kubeovn.io/v1
+kind: Vlan
+metadata:
+  name: vlan200-external-data
+spec:
+  id: 200
+  provider: provider-external-data
+---
+apiVersion: ceph.rook.io/v1
+kind: CephCluster
+metadata:
+  name: rook-ceph-metal3
+  namespace: rook-ceph
+spec:
+  cephVersion:
+    image: registry.metal3.local:5000/rook/ceph:v18.2.4
+  dataDirHostPath: /var/lib/rook
+  network:
+    provider: host
+    addressRanges:
+      public:
+        - 10.241.10.0/24
+      cluster:
+        - 10.242.20.0/24
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+  storage:
+    useAllNodes: true
+    useAllDevices: false
+    deviceFilter: "^nvme[1-9]n1$"
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-ceph-rbd-external
+provisioner: rook-ceph.rbd.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  pool: replicapool-external
+  imageFormat: "2"
+  imageFeatures: layering
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-cephfs-external
+provisioner: rook-ceph.cephfs.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  fsName: cephfs-external
+  pool: cephfs-external-data0
+reclaimPolicy: Delete
+allowVolumeExpansion: true

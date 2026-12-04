@@ -562,4 +562,236 @@ test('Metal3 API: Kube-OVN SDN (VPC/Underlay VLAN), 5-CNI fleet drift/reconcile 
   }
 });
 
+test('Metal3 API: Hybrid Node Pools (Pool1 KubeVirt VMs vs Pool2 CNF Pods), strict pool isolation & CNF lifecycle', async () => {
+  globalMetal3Engine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Verify Pool overview (control-plane=3, pool1=4, pool2=8)
+    const poolsRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/pools`);
+    assert.equal(poolsRes.status, 200);
+    const poolsBody = await poolsRes.json();
+    assert.equal(poolsBody.success, true);
+    assert.equal(poolsBody.simulation_baseline, true);
+    assert.equal(poolsBody.data.summary.control_plane_hosts, 3);
+    assert.equal(poolsBody.data.summary.pool1_hosts, 4);
+    assert.equal(poolsBody.data.summary.pool2_hosts, 8);
+
+    const pool1 = poolsBody.data.pools.find((p: any) => p.id === 'pool1');
+    const pool2 = poolsBody.data.pools.find((p: any) => p.id === 'pool2');
+    assert.ok(pool1.assigned_hosts.some((h: any) => h.name === 'bmh-compute-worker-01'));
+    assert.ok(pool2.assigned_hosts.some((h: any) => h.name === 'bmh-gpu-supernode-01'));
+
+    // 2. RBAC blocks non-admin pool assignment, control-plane cannot be reassigned
+    const deniedAssign = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/pools/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_security_approver' },
+      body: JSON.stringify({ host_name: 'bmh-compute-worker-04', node_pool: 'pool2' }),
+    });
+    assert.equal(deniedAssign.status, 403);
+
+    const cpAssign = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/pools/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ host_name: 'bmh-cp-master-01', node_pool: 'pool1' }),
+    });
+    assert.equal(cpAssign.status, 400);
+
+    // 3. Reassign a worker host from pool1 -> pool2 -> pool1
+    const moveRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/pools/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ host_name: 'bmh-compute-worker-04', node_pool: 'pool2' }),
+    });
+    assert.equal(moveRes.status, 200);
+    const movedOverview = (await moveRes.json()).data;
+    assert.ok(movedOverview.pools.find((p: any) => p.id === 'pool2').assigned_hosts.some((h: any) => h.name === 'bmh-compute-worker-04'));
+
+    const moveBackRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/pools/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ host_name: 'bmh-compute-worker-04', node_pool: 'pool1' }),
+    });
+    assert.equal(moveBackRes.status, 200);
+    const movedBackOverview = (await moveBackRes.json()).data;
+    assert.ok(movedBackOverview.pools.find((p: any) => p.id === 'pool1').assigned_hosts.some((h: any) => h.name === 'bmh-compute-worker-04'));
+
+    // 4. Strict pool isolation: reject KubeVirt VM on pool2 and reject CNF Pod on pool1
+    const wrongVmPool = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/kubevirt/vms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'vnf-wrong-pool',
+        node_name: 'bmh-gpu-supernode-01',
+        vnf_role: '3PP_UPF',
+      }),
+    });
+    assert.equal(wrongVmPool.status, 400);
+
+    const wrongCnfPool = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'cnf-wrong-pool',
+        node_name: 'bmh-compute-worker-01',
+        cnf_role: '5GC_AMF',
+      }),
+    });
+    assert.equal(wrongCnfPool.status, 400);
+
+    // 5. Pool 2 CNF Pod lifecycle (list -> create -> scale/stop/start -> YAML -> delete)
+    const cnfListRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods`);
+    assert.equal(cnfListRes.status, 200);
+    const cnfListBody = await cnfListRes.json();
+    assert.equal(cnfListBody.simulation_baseline, true);
+    assert.ok(cnfListBody.data.pods.some((c: any) => c.name === 'cnf-5gc-amf-01' && c.node_pool === 'pool2'));
+
+    const cnfCreateRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'cnf-5gc-ausf-test',
+        namespace: 'cnf-5gc-core',
+        cnf_role: '5GC_AMF',
+        node_name: 'bmh-gpu-supernode-02',
+        replicas: 2,
+        cpu_cores: 8,
+        memory_gi: 16,
+        rook_ceph_storage_class: 'rook-ceph-rbd-external',
+      }),
+    });
+    assert.equal(cnfCreateRes.status, 200);
+    const cnfCreateBody = await cnfCreateRes.json();
+    assert.equal(cnfCreateBody.data.node_pool, 'pool2');
+    assert.equal(cnfCreateBody.data.rook_ceph_pvc.storage_class, 'rook-ceph-rbd-external');
+
+    const cnfScaleRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods/cnf-5gc-ausf-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'scale', replicas: 4 }),
+    });
+    assert.equal(cnfScaleRes.status, 200);
+    assert.equal((await cnfScaleRes.json()).data.replicas, 4);
+
+    const cnfStopRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods/cnf-5gc-ausf-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'stop' }),
+    });
+    assert.equal(cnfStopRes.status, 200);
+    assert.equal((await cnfStopRes.json()).data.status, 'ScaledDown');
+
+    const cnfStartRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods/cnf-5gc-ausf-test/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ action: 'start' }),
+    });
+    assert.equal(cnfStartRes.status, 200);
+    assert.equal((await cnfStartRes.json()).data.status, 'Running');
+
+    const cnfYamlRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods/cnf-5gc-ausf-test/manifest`);
+    assert.equal(cnfYamlRes.status, 200);
+    const cnfYamlBody = await cnfYamlRes.json();
+    assert.match(cnfYamlBody.data.yaml, /metal3\.io\/node-pool: pool2/);
+    assert.match(cnfYamlBody.data.yaml, /rook-ceph-rbd-external/);
+    assert.match(cnfYamlBody.data.yaml, /kind: PersistentVolumeClaim/);
+
+    const cnfDelRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/cnf-pods/cnf-5gc-ausf-test`, {
+      method: 'DELETE',
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(cnfDelRes.status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test('Metal3 API: Zero-GitHub Air-Gap, AI Agent Pods, pre-baked kubeadm/kubelet, chronyd hierarchy & Rook-Ceph 4-plane topology', async () => {
+  globalMetal3Engine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Agent Pods daemon endpoint confirms EPH-Agent & Target-Agent run inside K8s Pods with zero GitHub
+    const podsRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/pod-daemons`);
+    assert.equal(podsRes.status, 200);
+    const podsBody = await podsRes.json();
+    assert.equal(podsBody.data.agent_1_eph_node.agent_kind, 'AI_AGENT_INSIDE_POD');
+    assert.equal(podsBody.data.agent_1_eph_node.github_access_allowed, false);
+    assert.ok(podsBody.data.agent_1_eph_node.prebaked_os_binaries.includes('/usr/bin/kubeadm'));
+    assert.equal(podsBody.data.agent_2_target_capi.agent_kind, 'AI_AGENT_INSIDE_POD');
+    assert.equal(podsBody.data.agent_2_target_capi.github_access_allowed, false);
+    assert.ok(podsBody.data.agent_2_target_capi.prebaked_os_binaries.includes('/usr/bin/kubelet'));
+
+    // 2. Full airgap-chronyd-ceph topology endpoint
+    const topoRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/airgap-chronyd-ceph`);
+    assert.equal(topoRes.status, 200);
+    const topoBody = await topoRes.json();
+    assert.equal(topoBody.success, true);
+    assert.equal(topoBody.simulation_baseline, true);
+    assert.equal(topoBody.data.ai_agent_pods.length, 2);
+    assert.ok(topoBody.data.ai_agent_pods.every((p: any) => p.kind === 'Pod'));
+    assert.ok(topoBody.data.airgap_capi.blocked_domains.includes('github.com'));
+    assert.ok(topoBody.data.prebaked_os_images.length >= 4);
+    for (const img of topoBody.data.prebaked_os_images) {
+      assert.ok(img.prebaked_binaries.some((b: string) => b.includes('kubeadm')));
+      assert.ok(img.prebaked_binaries.some((b: string) => b.includes('kubelet')));
+      assert.ok(img.prebaked_binaries.some((b: string) => b.includes('chronyd')));
+    }
+
+    // 3. Verify chronyd NTP hierarchy (EPH & Master -> upstream NTP; Pool1 & Pool2 -> 10.240.10.20)
+    const rules = topoBody.data.chronyd_topology.rules;
+    const ephRule = rules.find((r: any) => r.node_group === 'eph-node');
+    const cpRule = rules.find((r: any) => r.node_group === 'control-plane');
+    const p1Rule = rules.find((r: any) => r.node_group === 'pool1-worker');
+    const p2Rule = rules.find((r: any) => r.node_group === 'pool2-worker');
+    assert.equal(ephRule.sync_mode, 'UPSTREAM_EXTERNAL_NTP');
+    assert.equal(cpRule.sync_mode, 'UPSTREAM_EXTERNAL_NTP');
+    assert.equal(p1Rule.sync_mode, 'IRONIC_K8S_INIT_IP');
+    assert.equal(p2Rule.sync_mode, 'IRONIC_K8S_INIT_IP');
+    assert.ok(p1Rule.upstream_servers.includes('10.240.10.20'));
+    assert.ok(p2Rule.upstream_servers.includes('10.240.10.20'));
+
+    // 4. Verify 4-plane network including Rook-Ceph Init (cluster_network) & Rook-Ceph External (public_network)
+    const planes = topoBody.data.network_planes;
+    assert.equal(planes.length, 4);
+    assert.ok(planes.some((p: any) => p.id === 'k8s-init' && p.cidr === '10.240.10.0/24'));
+    assert.ok(planes.some((p: any) => p.id === 'external-data' && p.cidr === '10.250.0.0/16'));
+    assert.ok(planes.some((p: any) => p.id === 'rook-ceph-init' && p.cidr === '10.242.20.0/24' && p.ceph_network_key === 'cluster_network'));
+    assert.ok(planes.some((p: any) => p.id === 'rook-ceph-external' && p.cidr === '10.241.10.0/24' && p.ceph_network_key === 'public_network'));
+
+    // 5. Interactive Zero-GitHub validation blocks github.com with 400 and allows local file:// + registry.metal3.local:5000
+    const blockedRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/airgap/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider_url: 'https://github.com/metal3-io/cluster-api-provider-metal3/releases/download/v1.8.0/infrastructure-components.yaml',
+        image_registry: 'ghcr.io/metal3-io',
+      }),
+    });
+    assert.equal(blockedRes.status, 400);
+    const blockedBody = await blockedRes.json();
+    assert.equal(blockedBody.error.code, 'AIRGAP_GITHUB_BLOCKED');
+
+    const localRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/airgap/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider_url: 'file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml',
+        image_registry: 'registry.metal3.local:5000',
+      }),
+    });
+    assert.equal(localRes.status, 200);
+    const localBody = await localRes.json();
+    assert.equal(localBody.data.allowed, true);
+    assert.equal(localBody.data.github_blocked, false);
+  } finally {
+    server.close();
+  }
+});
+
+
 

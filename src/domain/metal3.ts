@@ -400,6 +400,8 @@ function compareK8sSemver(a: string, b: string): number {
   return patA - patB;
 }
 
+export type BareMetalNodePool = 'control-plane' | 'pool1' | 'pool2' | 'unassigned';
+
 export interface BareMetalHost {
   name: string;
   rack_location: string;
@@ -410,6 +412,7 @@ export interface BareMetalHost {
   provisioning_status: ProvisioningStatus;
   hardware: BareMetalHostHardware;
   assigned_role: 'control-plane' | 'worker-gpu' | 'worker-compute' | 'unassigned';
+  node_pool?: BareMetalNodePool;
   target_cluster_id: string | null;
   boot_image: string;
   k8s_version?: string;
@@ -515,6 +518,7 @@ export interface KubeVirtVirtualMachine {
   namespace: string;
   vnf_vendor: string;
   vnf_role: '3PP_UPF' | '3PP_SBC' | '3PP_NGFW' | '3PP_BNG' | '3PP_IMS';
+  node_pool: 'pool1';
   status: 'Running' | 'Stopped' | 'Migrating' | 'Provisioning';
   run_strategy: 'Always' | 'Halted';
   node_name: string;
@@ -543,7 +547,159 @@ export interface KubeVirtOverview {
     allocated_memory_gi: number;
     allocated_hugepages_1gi: number;
     sriov_vf_count: number;
+    target_node_pool: 'pool1';
   };
+}
+
+export interface NodePoolProfile {
+  id: 'pool1' | 'pool2';
+  name: string;
+  name_zh: string;
+  workload_type: 'VM_VNF' | 'CNF_POD';
+  node_selector: string;
+  taint: string;
+  cni_bindings: string[];
+  storage_binding: string;
+  runtime_isolation: string;
+  chronyd_upstream: string;
+  assigned_hosts: Array<{
+    name: string;
+    assigned_role: BareMetalHost['assigned_role'];
+    provisioning_status: ProvisioningStatus;
+    cpu: string;
+    ram_gb: number;
+    k8s_init_ip: string;
+  }>;
+  workload_count: number;
+}
+
+export interface NodePoolsOverview {
+  simulation_baseline: true;
+  pools: NodePoolProfile[];
+  control_plane_hosts: Array<{
+    name: string;
+    provisioning_status: ProvisioningStatus;
+    k8s_init_ip: string;
+    chronyd_upstream: string;
+  }>;
+  summary: {
+    pool1_hosts: number;
+    pool2_hosts: number;
+    control_plane_hosts: number;
+    pool1_vm_vnfs: number;
+    pool2_cnf_pods: number;
+  };
+}
+
+export interface CnfPodWorkload {
+  name: string;
+  namespace: string;
+  cnf_vendor: string;
+  cnf_role: '5GC_AMF' | '5GC_SMF' | '5GC_UPF' | 'AI_RAN_DU' | 'CORE_IMS_CNF';
+  node_pool: 'pool2';
+  node_name: string;
+  replicas: number;
+  ready_replicas: number;
+  status: 'Running' | 'ScaledDown' | 'Restarting';
+  cpu_cores: number;
+  memory_gi: number;
+  hugepages_1gi: number;
+  kube_ovn_subnet: string;
+  multus_nads: string[];
+  rook_ceph_pvc?: {
+    claim_name: string;
+    storage_class: 'rook-ceph-rbd-external' | 'rook-cephfs-external';
+    size_gi: number;
+    access_network: string;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CnfPodOverview {
+  simulation_baseline: true;
+  pods: CnfPodWorkload[];
+  summary: {
+    total_cnfs: number;
+    running_cnfs: number;
+    total_replicas: number;
+    allocated_cpu_cores: number;
+    allocated_memory_gi: number;
+    rook_ceph_pvcs: number;
+    target_node_pool: 'pool2';
+  };
+}
+
+export interface AirgapChronydCephTopology {
+  simulation_baseline: true;
+  ai_agent_pods: Array<{
+    agent_id: 'eph-agent' | 'target-agent';
+    display_name: string;
+    kind: 'Pod';
+    pod_name: string;
+    namespace: string;
+    placement_node: string;
+    os_environment: string;
+    image: string;
+    image_pull_policy: string;
+    volume_mode: string;
+    ai_runtime_role: string;
+    status: 'Running';
+    capabilities: string[];
+  }>;
+  airgap_capi: {
+    github_access_allowed: false;
+    zero_github_policy: string;
+    blocked_domains: string[];
+    local_clusterctl_config: string;
+    local_offline_repo: string;
+    local_oci_registry: string;
+    providers: Array<{
+      name: string;
+      type: 'Core' | 'Bootstrap' | 'ControlPlane' | 'Infrastructure' | 'AddOn';
+      version: string;
+      local_source: string;
+      image_mirror: string;
+      github_fetch_disabled: true;
+    }>;
+  };
+  prebaked_os_images: Array<{
+    id: string;
+    target_role: 'eph-node' | 'control-plane' | 'pool1-vm-vnf' | 'pool2-cnf-pod';
+    os_name: string;
+    kernel: string;
+    prebaked_binaries: string[];
+    runtime_download_required: false;
+    sha256: string;
+  }>;
+  chronyd_topology: {
+    every_node_chronyd_enforced: true;
+    ironic_k8s_init_ip: string;
+    external_upstream_ntps: string[];
+    rules: Array<{
+      node_group: 'eph-node' | 'control-plane' | 'pool1-worker' | 'pool2-worker';
+      os_type: string;
+      chronyd_status: 'Synced & Active';
+      sync_mode: 'UPSTREAM_EXTERNAL_NTP' | 'IRONIC_K8S_INIT_IP';
+      upstream_servers: string[];
+      network_plane: string;
+      serves_workers: boolean;
+      allow_cidr?: string;
+      chrony_conf_snippet: string;
+    }>;
+  };
+  network_planes: Array<{
+    id: 'k8s-init' | 'external-data' | 'rook-ceph-init' | 'rook-ceph-external';
+    name: string;
+    name_zh: string;
+    cidr: string;
+    vlan_id: number;
+    mtu: number;
+    interface_binding: string;
+    ceph_network_key?: 'cluster_network' | 'public_network';
+    serves_pools: string[];
+    purpose: string;
+  }>;
 }
 
 export interface KubeOvnComponentHealth {
@@ -641,6 +797,7 @@ export class Metal3Engine {
 
   public alerts: Map<string, HostAlert> = new Map();
   public kubevirtVms: Map<string, KubeVirtVirtualMachine> = new Map();
+  public cnfPods: Map<string, CnfPodWorkload> = new Map();
   public kubeOvnVpcs: Map<string, KubeOvnVpc> = new Map();
   public kubeOvnSubnets: Map<string, KubeOvnSubnet> = new Map();
   private cniDesiredGeneration = 7;
@@ -674,6 +831,7 @@ export class Metal3Engine {
     this.seedAlerts();
     this.seedKubeOvn();
     this.seedKubeVirtVms();
+    this.seedCnfPods();
   }
 
   public reset(): void {
@@ -682,6 +840,7 @@ export class Metal3Engine {
     this.logs = [];
     this.alerts.clear();
     this.kubevirtVms.clear();
+    this.cnfPods.clear();
     this.kubeOvnVpcs.clear();
     this.kubeOvnSubnets.clear();
     this.cniHostDriftOverrides.clear();
@@ -695,6 +854,7 @@ export class Metal3Engine {
     this.seedAlerts();
     this.seedKubeOvn();
     this.seedKubeVirtVms();
+    this.seedCnfPods();
   }
 
   private initEphNode(): EphemeralBootstrapNode {
@@ -845,6 +1005,7 @@ export class Metal3Engine {
           nics: '4x 25Gbps Intel E810-XXV (Bond0 LACP)',
         },
         assigned_role: 'control-plane',
+        node_pool: 'control-plane',
         target_cluster_id: 'cluster_ai_superpod_01',
         boot_image: 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2',
         k8s_version: 'v1.31.2',
@@ -903,6 +1064,7 @@ export class Metal3Engine {
           nics: '8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt',
         },
         assigned_role: 'worker-gpu',
+        node_pool: 'pool2',
         target_cluster_id: 'cluster_ai_superpod_01',
         boot_image: 'ubuntu-24.04-metal3-cuda12.4-h100.qcow2',
         k8s_version: isProvisioned ? 'v1.31.2' : undefined,
@@ -957,6 +1119,7 @@ export class Metal3Engine {
           nics: '2x 100Gbps Mellanox ConnectX-6 Dx',
         },
         assigned_role: 'worker-compute',
+        node_pool: 'pool1',
         target_cluster_id: 'cluster_ai_superpod_01',
         boot_image: 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2',
         k8s_version: 'v1.31.2',
@@ -2043,9 +2206,10 @@ export class Metal3Engine {
         namespace: 'vnf-3pp-prod',
         vnf_vendor: 'Nokia / 3PP UPF',
         vnf_role: '3PP_UPF',
+        node_pool: 'pool1',
         status: 'Running',
         run_strategy: 'Always',
-        node_name: 'bmh-worker-gpu-01',
+        node_name: 'bmh-compute-worker-01',
         cpu_cores: 16,
         cpu_pinning: true,
         memory_gi: 32,
@@ -2091,9 +2255,10 @@ export class Metal3Engine {
         namespace: 'vnf-3pp-prod',
         vnf_vendor: 'Ribbon / 3PP SBC',
         vnf_role: '3PP_SBC',
+        node_pool: 'pool1',
         status: 'Running',
         run_strategy: 'Always',
-        node_name: 'bmh-worker-gpu-02',
+        node_name: 'bmh-compute-worker-02',
         cpu_cores: 8,
         cpu_pinning: true,
         memory_gi: 16,
@@ -2130,9 +2295,10 @@ export class Metal3Engine {
         namespace: 'vnf-3pp-sec',
         vnf_vendor: 'Palo Alto / 3PP VM-Series',
         vnf_role: '3PP_NGFW',
+        node_pool: 'pool1',
         status: 'Stopped',
         run_strategy: 'Halted',
-        node_name: 'bmh-cp-master-03',
+        node_name: 'bmh-compute-worker-03',
         kube_ovn_subnet: 'vnf-sec-geneve-vpc',
         cpu_cores: 8,
         cpu_pinning: false,
@@ -2260,6 +2426,7 @@ export class Metal3Engine {
         allocated_memory_gi: allocatedMem,
         allocated_hugepages_1gi: allocatedHugepages,
         sriov_vf_count: sriovCount,
+        target_node_pool: 'pool1',
       },
     };
   }
@@ -2305,10 +2472,16 @@ export class Metal3Engine {
       throw new Error('disk_gi must be between 10 and 4096.');
     }
 
-    const candidateNodes = Array.from(this.hosts.keys());
-    const targetNode = input.node_name?.trim() || candidateNodes[0] || 'bmh-worker-gpu-01';
+    const pool1Nodes = Array.from(this.hosts.values()).filter((h) => h.node_pool === 'pool1');
+    const targetNode = input.node_name?.trim() || pool1Nodes[0]?.name || 'bmh-compute-worker-01';
     if (this.hosts.size > 0 && !this.hosts.has(targetNode)) {
       throw new Error(`Target baremetal node '${targetNode}' not found in Metal3 fleet.`);
+    }
+    const resolvedHost = this.hosts.get(targetNode);
+    if (resolvedHost && resolvedHost.node_pool !== 'pool1') {
+      throw new Error(
+        `Pool isolation violation: KubeVirt 3PP VNF VMs must schedule on pool1 (VM VNF Pool), but '${targetNode}' belongs to '${resolvedHost.node_pool || resolvedHost.assigned_role}'.`,
+      );
     }
 
     const namespace = String(input.namespace || 'vnf-3pp-prod').trim().toLowerCase();
@@ -2357,6 +2530,7 @@ export class Metal3Engine {
       namespace,
       vnf_vendor: String(input.vnf_vendor || '3PP Telco VNF').trim().slice(0, 64),
       vnf_role: input.vnf_role || '3PP_UPF',
+      node_pool: 'pool1',
       status: 'Running',
       run_strategy: 'Always',
       node_name: targetNode,
@@ -2411,10 +2585,16 @@ export class Metal3Engine {
       if (vm.status !== 'Running') {
         throw new Error(`Cannot live-migrate VM '${vm.name}' while status is '${vm.status}'.`);
       }
-      const candidates = Array.from(this.hosts.keys()).filter((n) => n !== vm.node_name);
+      const candidates = Array.from(this.hosts.values())
+        .filter((h) => h.node_pool === 'pool1' && h.name !== vm.node_name)
+        .map((h) => h.name);
       const nextNode = targetNode?.trim() || candidates[0] || vm.node_name;
       if (this.hosts.size > 0 && !this.hosts.has(nextNode)) {
         throw new Error(`Target migration host '${nextNode}' not found.`);
+      }
+      const migHost = this.hosts.get(nextNode);
+      if (migHost && migHost.node_pool !== 'pool1') {
+        throw new Error(`Cannot live-migrate KubeVirt VM '${vm.name}' outside pool1 (requested '${nextNode}' in '${migHost.node_pool}').`);
       }
       const prevNode = vm.node_name;
       vm.node_name = nextNode;
@@ -2472,6 +2652,7 @@ metadata:
   namespace: ${vm.namespace}
   labels:
     platform.cnis.io/milestone: "1.20"
+    metal3.io/node-pool: "pool1"
     vnf.cnis.io/vendor: "${vm.vnf_vendor.replace(/"/g, '\\"')}"
     vnf.cnis.io/role: "${vm.vnf_role}"
 spec:
@@ -2479,10 +2660,17 @@ spec:
   template:
     metadata:
       labels:
-        kubevirt.io/domain: ${vm.name}${ovnAnnotation}
+        kubevirt.io/domain: ${vm.name}
+        metal3.io/node-pool: "pool1"${ovnAnnotation}
     spec:
       nodeSelector:
+        metal3.io/node-pool: pool1
         kubernetes.io/hostname: ${vm.node_name}
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool1-vnf-vm
+          effect: NoSchedule
       domain:
         cpu:
           cores: ${vm.cpu_cores}
@@ -2502,6 +2690,719 @@ ${networksYaml}
         - name: rootdisk
           dataVolume:
             name: ${vm.data_volume}`;
+  }
+
+  private seedCnfPods(): void {
+    const now = new Date().toISOString();
+    const initialCnfs: CnfPodWorkload[] = [
+      {
+        name: 'cnf-5gc-amf-01',
+        namespace: 'cnf-5gc-core',
+        cnf_vendor: 'Cloud-Native 5GC AMF',
+        cnf_role: '5GC_AMF',
+        node_pool: 'pool2',
+        node_name: 'bmh-gpu-supernode-01',
+        replicas: 3,
+        ready_replicas: 3,
+        status: 'Running',
+        cpu_cores: 12,
+        memory_gi: 24,
+        hugepages_1gi: 4,
+        kube_ovn_subnet: 'vnf-underlay-vlan200',
+        multus_nads: ['calico-mgmt-vlan100', 'cnf-5gc-core/kube-ovn-underlay-vlan200'],
+        rook_ceph_pvc: {
+          claim_name: 'pvc-cnf-5gc-amf-state',
+          storage_class: 'rook-ceph-rbd-external',
+          size_gi: 64,
+          access_network: '10.241.10.0/24 (Rook-Ceph External)',
+        },
+        created_at: new Date(Date.now() - 86400_000 * 3).toISOString(),
+        updated_at: now,
+      },
+      {
+        name: 'cnf-5gc-smf-01',
+        namespace: 'cnf-5gc-core',
+        cnf_vendor: 'Cloud-Native 5GC SMF',
+        cnf_role: '5GC_SMF',
+        node_pool: 'pool2',
+        node_name: 'bmh-gpu-supernode-02',
+        replicas: 2,
+        ready_replicas: 2,
+        status: 'Running',
+        cpu_cores: 8,
+        memory_gi: 16,
+        hugepages_1gi: 2,
+        kube_ovn_subnet: 'vnf-underlay-vlan200',
+        multus_nads: ['calico-mgmt-vlan100', 'cnf-5gc-core/kube-ovn-underlay-vlan200', 'cnf-5gc-core/sriov-mlx5-vlan201'],
+        rook_ceph_pvc: {
+          claim_name: 'pvc-cnf-5gc-smf-cdr',
+          storage_class: 'rook-cephfs-external',
+          size_gi: 128,
+          access_network: '10.241.10.0/24 (Rook-Ceph External)',
+        },
+        created_at: new Date(Date.now() - 86400_000 * 2).toISOString(),
+        updated_at: now,
+      },
+      {
+        name: 'cnf-5gc-upf-pod-01',
+        namespace: 'cnf-5gc-core',
+        cnf_vendor: 'Cloud-Native DPDK UPF Pod',
+        cnf_role: '5GC_UPF',
+        node_pool: 'pool2',
+        node_name: 'bmh-gpu-supernode-03',
+        replicas: 2,
+        ready_replicas: 2,
+        status: 'Running',
+        cpu_cores: 16,
+        memory_gi: 32,
+        hugepages_1gi: 16,
+        kube_ovn_subnet: 'vnf-underlay-vlan200',
+        multus_nads: ['calico-mgmt-vlan100', 'cnf-5gc-core/ovs-dpdk-vlan200', 'cnf-5gc-core/sriov-mlx5-vlan201'],
+        rook_ceph_pvc: {
+          claim_name: 'pvc-cnf-5gc-upf-telemetry',
+          storage_class: 'rook-ceph-rbd-external',
+          size_gi: 80,
+          access_network: '10.241.10.0/24 (Rook-Ceph External)',
+        },
+        created_at: new Date(Date.now() - 86400_000).toISOString(),
+        updated_at: now,
+      },
+    ];
+    for (const cnf of initialCnfs) {
+      this.cnfPods.set(cnf.name, cnf);
+    }
+  }
+
+  public getNodePoolsOverview(): NodePoolsOverview {
+    const allHosts = Array.from(this.hosts.values());
+    const cpHosts = allHosts
+      .filter((h) => h.node_pool === 'control-plane' || h.assigned_role === 'control-plane')
+      .map((h) => ({
+        name: h.name,
+        provisioning_status: h.provisioning_status,
+        k8s_init_ip: `10.240.10.${10 + Number(h.name.slice(-2) || 1)}`,
+        chronyd_upstream: 'ntp1.upstream.corp / ntp2.upstream.corp (Serves Workers @ 10.240.10.20)',
+      }));
+
+    const pool1Hosts = allHosts.filter((h) => h.node_pool === 'pool1');
+    const pool2Hosts = allHosts.filter((h) => h.node_pool === 'pool2');
+
+    const mapHost = (h: BareMetalHost, offsetBase: number, idx: number) => ({
+      name: h.name,
+      assigned_role: h.assigned_role,
+      provisioning_status: h.provisioning_status,
+      cpu: h.hardware.cpu,
+      ram_gb: h.hardware.ram_gb,
+      k8s_init_ip: `10.240.10.${offsetBase + idx}`,
+    });
+
+    const pools: NodePoolProfile[] = [
+      {
+        id: 'pool1',
+        name: 'Pool 1 — KubeVirt VNF VM Pool',
+        name_zh: 'Pool 1 · 3PP VNF 虚机独占池 (KubeVirt VM)',
+        workload_type: 'VM_VNF',
+        node_selector: 'metal3.io/node-pool=pool1',
+        taint: 'metal3.io/workload-pool=pool1-vnf-vm:NoSchedule',
+        cni_bindings: ['Calico Mgmt (eth0)', 'Kube-OVN Underlay VLAN200', 'OVS-DPDK vhost-user', 'SR-IOV vfio-pci'],
+        storage_binding: 'CDI DataVolume -> rook-ceph-rbd-external (10.241.10.0/24)',
+        runtime_isolation: 'QEMU-KVM + Dedicated CPU Pinning + 1Gi HugePages',
+        chronyd_upstream: '10.240.10.20 (Ironic / Control-Plane IP on K8s Init Net)',
+        assigned_hosts: pool1Hosts.map((h, idx) => mapHost(h, 40, idx + 1)),
+        workload_count: this.kubevirtVms.size,
+      },
+      {
+        id: 'pool2',
+        name: 'Pool 2 — Cloud-Native CNF Pod Pool',
+        name_zh: 'Pool 2 · 云原生 CNF 容器池 (CNF Pods)',
+        workload_type: 'CNF_POD',
+        node_selector: 'metal3.io/node-pool=pool2',
+        taint: 'metal3.io/workload-pool=pool2-cnf-pod:NoSchedule',
+        cni_bindings: ['Calico Primary (eth0)', 'Multus v4.1 Multi-NAD', 'Kube-OVN U2O', 'SR-IOV DPDK / RoCEv2'],
+        storage_binding: 'CSI RBD / CephFS -> rook-ceph-rbd-external & rook-cephfs-external (10.241.10.0/24)',
+        runtime_isolation: 'containerd + TopologyManager + Multi-CNI Pod Sandbox',
+        chronyd_upstream: '10.240.10.20 (Ironic / Control-Plane IP on K8s Init Net)',
+        assigned_hosts: pool2Hosts.map((h, idx) => mapHost(h, 60, idx + 1)),
+        workload_count: this.cnfPods.size,
+      },
+    ];
+
+    return {
+      simulation_baseline: true,
+      pools,
+      control_plane_hosts: cpHosts,
+      summary: {
+        pool1_hosts: pool1Hosts.length,
+        pool2_hosts: pool2Hosts.length,
+        control_plane_hosts: cpHosts.length,
+        pool1_vm_vnfs: this.kubevirtVms.size,
+        pool2_cnf_pods: this.cnfPods.size,
+      },
+    };
+  }
+
+  public assignHostToPool(hostName: string, targetPool: 'pool1' | 'pool2'): NodePoolsOverview {
+    const host = this.hosts.get(hostName);
+    if (!host) {
+      throw new Error(`BareMetalHost '${hostName}' not found.`);
+    }
+    if (host.assigned_role === 'control-plane' || host.node_pool === 'control-plane') {
+      throw new Error(`Control-plane host '${hostName}' cannot be reassigned into worker pool '${targetPool}'.`);
+    }
+    if (targetPool !== 'pool1' && targetPool !== 'pool2') {
+      throw new Error(`Invalid target pool '${targetPool}'. Allowed worker pools: 'pool1', 'pool2'.`);
+    }
+    const prevPool = host.node_pool || 'unassigned';
+    host.node_pool = targetPool;
+    this.addLog(
+      'k8s-install',
+      'capi-metal3',
+      `[NodePool] Reassigned '${hostName}' (${prevPool} -> ${targetPool}, label metal3.io/node-pool=${targetPool})`,
+      'success',
+    );
+    return this.getNodePoolsOverview();
+  }
+
+  public getCnfPodsOverview(): CnfPodOverview {
+    const pods = Array.from(this.cnfPods.values()).sort((a, b) => a.name.localeCompare(b.name));
+    let runningCnfs = 0;
+    let totalReplicas = 0;
+    let allocatedCpu = 0;
+    let allocatedMem = 0;
+    let pvcCount = 0;
+
+    for (const p of pods) {
+      if (p.status === 'Running') {
+        runningCnfs++;
+        totalReplicas += p.ready_replicas;
+        allocatedCpu += p.cpu_cores * p.replicas;
+        allocatedMem += p.memory_gi * p.replicas;
+      }
+      if (p.rook_ceph_pvc) pvcCount++;
+    }
+
+    return {
+      simulation_baseline: true,
+      pods,
+      summary: {
+        total_cnfs: pods.length,
+        running_cnfs: runningCnfs,
+        total_replicas: totalReplicas,
+        allocated_cpu_cores: allocatedCpu,
+        allocated_memory_gi: allocatedMem,
+        rook_ceph_pvcs: pvcCount,
+        target_node_pool: 'pool2',
+      },
+    };
+  }
+
+  public createCnfPod(input: {
+    name: string;
+    namespace?: string;
+    cnf_vendor?: string;
+    cnf_role?: CnfPodWorkload['cnf_role'];
+    node_name?: string;
+    replicas?: number;
+    cpu_cores?: number;
+    memory_gi?: number;
+    hugepages_1gi?: number;
+    kube_ovn_subnet?: string;
+    attach_sriov?: boolean;
+    rook_ceph_storage_class?: 'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none';
+    pvc_size_gi?: number;
+  }): CnfPodWorkload {
+    const cleanName = String(input.name || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(cleanName)) {
+      throw new Error("CNF Pod name must be 3-63 lowercase DNS characters (a-z, 0-9, '-').");
+    }
+    if (this.cnfPods.has(cleanName)) {
+      throw new Error(`CNF workload '${cleanName}' already exists.`);
+    }
+
+    const replicas = Number(input.replicas ?? 2);
+    const cpuCores = Number(input.cpu_cores ?? 8);
+    const memoryGi = Number(input.memory_gi ?? 16);
+    const hugepages1gi = Number(input.hugepages_1gi ?? 4);
+
+    if (!Number.isInteger(replicas) || replicas < 1 || replicas > 32) {
+      throw new Error('replicas must be an integer between 1 and 32.');
+    }
+    if (!Number.isInteger(cpuCores) || cpuCores < 1 || cpuCores > 128) {
+      throw new Error('cpu_cores must be an integer between 1 and 128.');
+    }
+    if (!Number.isInteger(memoryGi) || memoryGi < 1 || memoryGi > 512) {
+      throw new Error('memory_gi must be an integer between 1 and 512.');
+    }
+    if (!Number.isInteger(hugepages1gi) || hugepages1gi < 0 || hugepages1gi > memoryGi) {
+      throw new Error('hugepages_1gi must be between 0 and memory_gi.');
+    }
+
+    const pool2Nodes = Array.from(this.hosts.values()).filter((h) => h.node_pool === 'pool2');
+    const targetNode = input.node_name?.trim() || pool2Nodes[0]?.name || 'bmh-gpu-supernode-01';
+    if (this.hosts.size > 0 && !this.hosts.has(targetNode)) {
+      throw new Error(`Target baremetal node '${targetNode}' not found in Metal3 fleet.`);
+    }
+    const resolvedHost = this.hosts.get(targetNode);
+    if (resolvedHost && resolvedHost.node_pool !== 'pool2') {
+      throw new Error(
+        `Pool isolation violation: CNF Pods must schedule on pool2 (CNF Pod Pool), but '${targetNode}' belongs to '${resolvedHost.node_pool || resolvedHost.assigned_role}'.`,
+      );
+    }
+
+    const namespace = String(input.namespace || 'cnf-5gc-core').trim().toLowerCase();
+    const kubeOvnSubnet = String(input.kube_ovn_subnet || 'vnf-underlay-vlan200').trim();
+    if (this.kubeOvnSubnets.size > 0 && !this.kubeOvnSubnets.has(kubeOvnSubnet)) {
+      throw new Error(`Kube-OVN Subnet '${kubeOvnSubnet}' not found.`);
+    }
+
+    const multusNads = ['calico-mgmt-vlan100', `${namespace}/kube-ovn-underlay-vlan200`];
+    if (input.attach_sriov !== false) {
+      multusNads.push(`${namespace}/sriov-mlx5-vlan201`);
+    }
+
+    const storageClass = input.rook_ceph_storage_class || 'rook-ceph-rbd-external';
+    const pvcSize = Number(input.pvc_size_gi ?? 64);
+
+    const now = new Date().toISOString();
+    const workload: CnfPodWorkload = {
+      name: cleanName,
+      namespace,
+      cnf_vendor: String(input.cnf_vendor || 'Cloud-Native 5GC CNF').trim().slice(0, 64),
+      cnf_role: input.cnf_role || '5GC_AMF',
+      node_pool: 'pool2',
+      node_name: targetNode,
+      replicas,
+      ready_replicas: replicas,
+      status: 'Running',
+      cpu_cores: cpuCores,
+      memory_gi: memoryGi,
+      hugepages_1gi: hugepages1gi,
+      kube_ovn_subnet: kubeOvnSubnet,
+      multus_nads: multusNads,
+      rook_ceph_pvc:
+        storageClass === 'none'
+          ? undefined
+          : {
+              claim_name: `pvc-${cleanName}`,
+              storage_class: storageClass,
+              size_gi: Number.isInteger(pvcSize) && pvcSize > 0 ? pvcSize : 64,
+              access_network: '10.241.10.0/24 (Rook-Ceph External)',
+            },
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.cnfPods.set(workload.name, workload);
+    this.addLog(
+      'k8s-install',
+      'calico-multus-cni',
+      `[Pool2-CNF] Deployed CNF Pod '${workload.name}' (${workload.replicas} replicas) on ${workload.node_name} [metal3.io/node-pool=pool2]`,
+      'success',
+    );
+    return workload;
+  }
+
+  public performCnfPodAction(
+    name: string,
+    action: 'start' | 'stop' | 'restart' | 'scale',
+    replicas?: number,
+  ): CnfPodWorkload {
+    const cnf = this.cnfPods.get(name);
+    if (!cnf) {
+      throw new Error(`CNF Pod workload '${name}' not found.`);
+    }
+    if (action === 'stop') {
+      cnf.status = 'ScaledDown';
+      cnf.ready_replicas = 0;
+    } else if (action === 'start' || action === 'restart') {
+      cnf.status = 'Running';
+      cnf.ready_replicas = cnf.replicas;
+    } else if (action === 'scale') {
+      const nextReplicas = Number(replicas ?? cnf.replicas + 1);
+      if (!Number.isInteger(nextReplicas) || nextReplicas < 1 || nextReplicas > 32) {
+        throw new Error('replicas must be an integer between 1 and 32.');
+      }
+      cnf.replicas = nextReplicas;
+      cnf.ready_replicas = nextReplicas;
+      cnf.status = 'Running';
+    } else {
+      throw new Error(`Unsupported CNF action '${action}'.`);
+    }
+    cnf.updated_at = new Date().toISOString();
+    this.addLog('k8s-install', 'calico-multus-cni', `[Pool2-CNF] Executed '${action}' on '${cnf.name}' (ready=${cnf.ready_replicas}/${cnf.replicas})`, 'info');
+    return cnf;
+  }
+
+  public deleteCnfPod(name: string): boolean {
+    const existed = this.cnfPods.delete(name);
+    if (existed) {
+      this.addLog('k8s-install', 'calico-multus-cni', `[Pool2-CNF] Deleted CNF Pod workload '${name}'`, 'warn');
+    }
+    return existed;
+  }
+
+  public getCnfPodYamlManifest(name: string): string {
+    const cnf = this.cnfPods.get(name);
+    if (!cnf) {
+      throw new Error(`CNF Pod workload '${name}' not found.`);
+    }
+    const pvcSection = cnf.rook_ceph_pvc
+      ? `
+          volumeMounts:
+            - name: cnf-state
+              mountPath: /var/lib/cnf-state
+      volumes:
+        - name: cnf-state
+          persistentVolumeClaim:
+            claimName: ${cnf.rook_ceph_pvc.claim_name}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ${cnf.rook_ceph_pvc.claim_name}
+  namespace: ${cnf.namespace}
+  annotations:
+    rook.io/storage-network-plane: "10.241.10.0/24 (rook-ceph-external)"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ${cnf.rook_ceph_pvc.storage_class}
+  resources:
+    requests:
+      storage: ${cnf.rook_ceph_pvc.size_gi}Gi`
+      : '';
+
+    return `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${cnf.name}
+  namespace: ${cnf.namespace}
+  labels:
+    metal3.io/node-pool: "pool2"
+    cnf.cnis.io/role: "${cnf.cnf_role}"
+    cnf.cnis.io/vendor: "${cnf.cnf_vendor.replace(/"/g, '\\"')}"
+spec:
+  replicas: ${cnf.replicas}
+  selector:
+    matchLabels:
+      app: ${cnf.name}
+  template:
+    metadata:
+      labels:
+        app: ${cnf.name}
+        metal3.io/node-pool: "pool2"
+      annotations:
+        k8s.v1.cni.cncf.io/networks: '${JSON.stringify(cnf.multus_nads)}'
+        ovn.kubernetes.io/logical_switch: "${cnf.kube_ovn_subnet}"
+    spec:
+      nodeSelector:
+        metal3.io/node-pool: pool2
+        kubernetes.io/hostname: ${cnf.node_name}
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool2-cnf-pod
+          effect: NoSchedule
+      containers:
+        - name: ${cnf.name}
+          image: registry.metal3.local:5000/cnf/${cnf.cnf_role.toLowerCase()}:v2.4.0
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "${cnf.cpu_cores}"
+              memory: "${cnf.memory_gi}Gi"${cnf.hugepages_1gi > 0 ? `\n              hugepages-1Gi: "${cnf.hugepages_1gi}Gi"` : ''}
+            limits:
+              cpu: "${cnf.cpu_cores}"
+              memory: "${cnf.memory_gi}Gi"${cnf.hugepages_1gi > 0 ? `\n              hugepages-1Gi: "${cnf.hugepages_1gi}Gi"` : ''}${pvcSection}`;
+  }
+
+  public getAirgapChronydCephTopology(): AirgapChronydCephTopology {
+    return {
+      simulation_baseline: true,
+      ai_agent_pods: [
+        {
+          agent_id: 'eph-agent',
+          display_name: 'EPH-Agent (Bootstrap AI Agent Pod)',
+          kind: 'Pod',
+          pod_name: 'metal3-eph-agent-inmem',
+          namespace: 'metal3-system',
+          placement_node: 'eph-node.bootstrap.infra.local (EPH-Live OS)',
+          os_environment: 'EPH-Live OS v2.4.0 (SquashFS + tmpfs, pre-baked kubeadm/kubelet)',
+          image: 'registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0',
+          image_pull_policy: 'Never (Preloaded Offline OCI Tar)',
+          volume_mode: 'emptyDir(medium: Memory · 512Mi · 0 disk writes)',
+          ai_runtime_role: 'AI Orchestrator Pod inside EPH K8s control plane driving Redfish, Ironic PXE, air-gapped CAPI bootstrap & pre-pivot health reasoning',
+          status: 'Running',
+          capabilities: [
+            'Runs as Static Pod inside EPH single-node K8s',
+            'LLM-assisted Redfish / Ironic anomaly triage',
+            'Zero-GitHub offline CAPM3/BMO manifest injection',
+            'Pre-baked kubeadm/kubelet readiness check',
+          ],
+        },
+        {
+          agent_id: 'target-agent',
+          display_name: 'Target-Agent (Target K8s AI Agent Pod)',
+          kind: 'Pod',
+          pod_name: 'capm3-target-agent-operator-9c41a2',
+          namespace: 'capi-system',
+          placement_node: 'bmh-cp-master-01..03 (Target Control Plane)',
+          os_environment: 'Ubuntu 24.04 Metal3 Immutable OS (pre-baked kubeadm/kubelet)',
+          image: 'registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0',
+          image_pull_policy: 'IfNotPresent (Local Mirror registry.metal3.local:5000)',
+          volume_mode: 'etcd CRD Custodian + Rook-Ceph External PVC',
+          ai_runtime_role: 'AI Agent Pod inside Target Cluster coordinating post-pivot CAPI ownership, pool1/pool2 hybrid scheduling, 5-CNI convergence & Rook-Ceph health',
+          status: 'Running',
+          capabilities: [
+            'Runs as HA Deployment Pod in capi-system namespace',
+            'Post-pivot BareMetalHost & CAPI CRD AI diagnosis',
+            'Pool1 (VM VNF) / Pool2 (CNF Pod) isolation guard',
+            'Monitors chronyd drift & Rook-Ceph Init/External planes',
+          ],
+        },
+      ],
+      airgap_capi: {
+        github_access_allowed: false,
+        zero_github_policy: 'STRICT_OFFLINE_NO_GITHUB: clusterctl & Metal3 MUST NOT fetch from github.com or external internet.',
+        blocked_domains: ['github.com', 'raw.githubusercontent.com', 'api.github.com', 'ghcr.io', 'registry.k8s.io'],
+        local_clusterctl_config: '/etc/cluster-api/clusterctl.yaml',
+        local_offline_repo: 'file:///opt/metal3/offline-repo/cluster-api/',
+        local_oci_registry: 'registry.metal3.local:5000',
+        providers: [
+          {
+            name: 'cluster-api (core)',
+            type: 'Core',
+            version: 'v1.8.4',
+            local_source: 'file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.8.4/core-components.yaml',
+            image_mirror: 'registry.metal3.local:5000/cluster-api/cluster-api-controller:v1.8.4',
+            github_fetch_disabled: true,
+          },
+          {
+            name: 'bootstrap-kubeadm',
+            type: 'Bootstrap',
+            version: 'v1.8.4',
+            local_source: 'file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml',
+            image_mirror: 'registry.metal3.local:5000/cluster-api/kubeadm-bootstrap-controller:v1.8.4',
+            github_fetch_disabled: true,
+          },
+          {
+            name: 'control-plane-kubeadm',
+            type: 'ControlPlane',
+            version: 'v1.8.4',
+            local_source: 'file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.8.4/control-plane-components.yaml',
+            image_mirror: 'registry.metal3.local:5000/cluster-api/kubeadm-control-plane-controller:v1.8.4',
+            github_fetch_disabled: true,
+          },
+          {
+            name: 'infrastructure-metal3 (CAPM3)',
+            type: 'Infrastructure',
+            version: 'v1.8.0',
+            local_source: 'file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml',
+            image_mirror: 'registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0',
+            github_fetch_disabled: true,
+          },
+          {
+            name: 'baremetal-operator + ironic',
+            type: 'AddOn',
+            version: 'v0.7.1 / 26.1.0',
+            local_source: 'file:///opt/metal3/offline-repo/metal3/02-bmo-capm3-offline.yaml',
+            image_mirror: 'registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1',
+            github_fetch_disabled: true,
+          },
+        ],
+      },
+      prebaked_os_images: [
+        {
+          id: 'eph-live-os-v2.4.0',
+          target_role: 'eph-node',
+          os_name: 'EPH-Live OS v2.4.0 (RAM SquashFS + overlayfs)',
+          kernel: '6.8.0-45-generic',
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)', '/usr/bin/crictl'],
+          runtime_download_required: false,
+          sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        },
+        {
+          id: 'target-cp-master-os',
+          target_role: 'control-plane',
+          os_name: 'Ubuntu 24.04 Metal3 Master Immutable QCOW2',
+          kernel: '6.8.0-45-generic',
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)', '/usr/bin/clusterctl'],
+          runtime_download_required: false,
+          sha256: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
+        },
+        {
+          id: 'pool1-vnf-vm-os',
+          target_role: 'pool1-vm-vnf',
+          os_name: 'Ubuntu 24.04 KVM + 1Gi HugePages + OVS-DPDK Worker QCOW2',
+          kernel: '6.8.0-45-lowlatency',
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/qemu-system-x86_64', '/usr/bin/ovs-vsctl'],
+          runtime_download_required: false,
+          sha256: '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae',
+        },
+        {
+          id: 'pool2-cnf-pod-os',
+          target_role: 'pool2-cnf-pod',
+          os_name: 'Ubuntu 24.04 Cloud-Native CNF + Multi-CNI + Ceph CSI QCOW2',
+          kernel: '6.8.0-45-generic',
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)', '/usr/bin/rbd'],
+          runtime_download_required: false,
+          sha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+        },
+      ],
+      chronyd_topology: {
+        every_node_chronyd_enforced: true,
+        ironic_k8s_init_ip: '10.240.10.20',
+        external_upstream_ntps: ['ntp1.upstream.corp', 'ntp2.upstream.corp'],
+        rules: [
+          {
+            node_group: 'eph-node',
+            os_type: 'EPH-Live OS (Single-Node Bootstrap)',
+            chronyd_status: 'Synced & Active',
+            sync_mode: 'UPSTREAM_EXTERNAL_NTP',
+            upstream_servers: ['ntp1.upstream.corp', 'ntp2.upstream.corp'],
+            network_plane: 'Uplink / External NTP Plane (10.200.0.10)',
+            serves_workers: false,
+            chrony_conf_snippet: 'server ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nmakestep 1.0 3\nrtcsync',
+          },
+          {
+            node_group: 'control-plane',
+            os_type: 'Target Master Nodes (bmh-cp-master-01..03)',
+            chronyd_status: 'Synced & Active',
+            sync_mode: 'UPSTREAM_EXTERNAL_NTP',
+            upstream_servers: ['ntp1.upstream.corp', 'ntp2.upstream.corp'],
+            network_plane: 'External NTP Upstream -> Serves K8s Init IP 10.240.10.20',
+            serves_workers: true,
+            allow_cidr: '10.240.10.0/24',
+            chrony_conf_snippet: 'server ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nallow 10.240.10.0/24\nbindaddress 10.240.10.20\nlocal stratum 3\nmakestep 1.0 3',
+          },
+          {
+            node_group: 'pool1-worker',
+            os_type: 'Pool 1 VM VNF Workers (bmh-compute-worker-01..04)',
+            chronyd_status: 'Synced & Active',
+            sync_mode: 'IRONIC_K8S_INIT_IP',
+            upstream_servers: ['10.240.10.20'],
+            network_plane: 'K8s Init Network (10.240.10.0/24 VLAN 100 · Ironic Endpoint IP)',
+            serves_workers: false,
+            chrony_conf_snippet: 'server 10.240.10.20 iburst prefer\nmakestep 1.0 3\nrtcsync',
+          },
+          {
+            node_group: 'pool2-worker',
+            os_type: 'Pool 2 CNF Pod Workers (bmh-gpu-supernode-01..08)',
+            chronyd_status: 'Synced & Active',
+            sync_mode: 'IRONIC_K8S_INIT_IP',
+            upstream_servers: ['10.240.10.20'],
+            network_plane: 'K8s Init Network (10.240.10.0/24 VLAN 100 · Ironic Endpoint IP)',
+            serves_workers: false,
+            chrony_conf_snippet: 'server 10.240.10.20 iburst prefer\nmakestep 1.0 3\nrtcsync',
+          },
+        ],
+      },
+      network_planes: [
+        {
+          id: 'k8s-init',
+          name: 'K8s Init Network (Control & Ironic PXE/NTP)',
+          name_zh: 'K8s Init 初始化与带内控制网络',
+          cidr: '10.240.10.0/24',
+          vlan_id: 100,
+          mtu: 1500,
+          interface_binding: 'eth0 (Ironic Endpoint: 10.240.10.20)',
+          serves_pools: ['eph-node', 'control-plane', 'pool1', 'pool2'],
+          purpose: 'kubeadm init/join, Ironic/BMO/CAPM3 API, and worker chronyd NTP synchronization to Ironic IP 10.240.10.20',
+        },
+        {
+          id: 'external-data',
+          name: 'External / Data Network (VNF & CNF Workload Plane)',
+          name_zh: 'External / Data 业务数据平面网络',
+          cidr: '10.250.0.0/16',
+          vlan_id: 200,
+          mtu: 9000,
+          interface_binding: 'Multus + Kube-OVN Underlay + OVS-DPDK + SR-IOV (bond1/vf)',
+          serves_pools: ['pool1 (3PP VNF VMs)', 'pool2 (CNF Pods)'],
+          purpose: 'High-throughput North-South / East-West carrier data plane for KubeVirt 3PP VNF VMs and Cloud-Native CNF Pods',
+        },
+        {
+          id: 'rook-ceph-init',
+          name: 'Rook-Ceph Storage Init Network (Cluster / Replication)',
+          name_zh: 'Rook-Ceph 存储 Init 内部复制网络',
+          cidr: '10.242.20.0/24',
+          vlan_id: 301,
+          mtu: 9000,
+          interface_binding: 'ens3f0 (Ceph cluster_network · Jumbo Frame 9000)',
+          ceph_network_key: 'cluster_network',
+          serves_pools: ['control-plane', 'pool1', 'pool2 (Rook-Ceph OSDs)'],
+          purpose: 'Dedicated Rook-Ceph OSD replication, heartbeat, and backfill recovery network isolated from K8s Init and Data traffic',
+        },
+        {
+          id: 'rook-ceph-external',
+          name: 'Rook-Ceph Storage External Network (Public / CSI Client)',
+          name_zh: 'Rook-Ceph 存储 External 客户端接入网络',
+          cidr: '10.241.10.0/24',
+          vlan_id: 300,
+          mtu: 9000,
+          interface_binding: 'ens2f0 (Ceph public_network · Mon/Mgr/CSI)',
+          ceph_network_key: 'public_network',
+          serves_pools: ['pool1 (CDI DataVolumes)', 'pool2 (CNF RBD/CephFS PVCs)'],
+          purpose: 'External client-facing Ceph Mon/Mgr/CSI network serving CDI VM disks in pool1 and CNF Pod PVCs in pool2',
+        },
+      ],
+    };
+  }
+
+  public validateAirgapProviderSource(input: {
+    provider_url: string;
+    image_registry?: string;
+  }): {
+    allowed: boolean;
+    reason: string;
+    normalized_provider_url: string;
+    normalized_registry: string;
+    github_blocked: boolean;
+  } {
+    const providerUrl = String(input.provider_url || '').trim();
+    const imageRegistry = String(input.image_registry || 'registry.metal3.local:5000').trim();
+    if (!providerUrl) {
+      throw new Error('provider_url is required for air-gapped CAPI validation.');
+    }
+
+    const combined = `${providerUrl} ${imageRegistry}`.toLowerCase();
+    const blockedHosts = ['github.com', 'githubusercontent.com', 'api.github.com', 'ghcr.io', 'registry.k8s.io', 'quay.io', 'docker.io'];
+    const matchedBlocked = blockedHosts.find((host) => combined.includes(host));
+    if (matchedBlocked) {
+      return {
+        allowed: false,
+        github_blocked: true,
+        normalized_provider_url: providerUrl,
+        normalized_registry: imageRegistry,
+        reason: `Air-gap policy violation: '${matchedBlocked}' is blocked. Metal3 & Cluster API must fetch only from local offline repo (file:///opt/metal3/offline-repo/...) and local OCI registry (registry.metal3.local:5000).`,
+      };
+    }
+
+    const isLocalPath =
+      providerUrl.startsWith('file:///opt/metal3/') ||
+      providerUrl.startsWith('deploy/metal3-offline/') ||
+      providerUrl.startsWith('http://10.') ||
+      providerUrl.startsWith('https://registry.metal3.local');
+    const isLocalRegistry =
+      imageRegistry.startsWith('registry.metal3.local') ||
+      imageRegistry.startsWith('10.');
+
+    if (!isLocalPath || !isLocalRegistry) {
+      return {
+        allowed: false,
+        github_blocked: false,
+        normalized_provider_url: providerUrl,
+        normalized_registry: imageRegistry,
+        reason: 'Provider URL and OCI registry must resolve to approved air-gapped local repositories (file:///opt/metal3/offline-repo/... and registry.metal3.local:5000).',
+      };
+    }
+
+    return {
+      allowed: true,
+      github_blocked: false,
+      normalized_provider_url: providerUrl,
+      normalized_registry: imageRegistry,
+      reason: 'Verified air-gapped CAPI / Metal3 provider source (zero GitHub access, local mirror confirmed).',
+    };
   }
 
   private seedKubeOvn(): void {

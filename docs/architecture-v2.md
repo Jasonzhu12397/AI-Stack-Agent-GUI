@@ -266,9 +266,14 @@ flowchart TD
     I --> J[Cleanup EPH]
 ```
 
-- **强制收敛规则**：Target Control Plane 健康就绪并经 `Target-Agent` 完成 BMH 接管核验后，方可清理临时 EPH Bootstrap；Worker 节点的 `chronyd` 内网对时与控制/数据平面网络分离（控制面 `eth0` Calico + 数据面 `net1/net2` Multus / Kube-OVN / OVS-DPDK / SR-IOV RoCEv2）须纳入前置核验；无真实物理机实验室时，前端与 API 返回均须明确标注模拟/基线数据边界。
-- **KubeVirt for 3PP VNFs (CNIS 26 Oct 1.20 · Platform Evolution)**：在 Metal3 纳管裸金属 Kubernetes 集群上集成 `KubeVirt v1.4.0`（`virt-operator` / `virt-api` / `virt-controller` / `virt-handler`）与 `CDI v1.60.3`（`cdi-operator` / `cdi-uploadproxy`），承载第三方电信 VNF（`3PP_UPF`、`3PP_SBC`、`3PP_NGFW` 等）虚机生命周期管理（创建、启停、重启、热迁移、YAML 导出与删除），支持 Dedicated CPU Pinning、1Gi HugePages、Multus OVS-DPDK 与 SR-IOV VF 网卡绑定；**当前运行态明确标注 `simulation_baseline: true`（受控模拟编排，未直连物理 KVM 实验室宿主机）**。
-- **Kube-OVN SDN 与多租户 VPC / Underlay 编排**：在 Metal3 5-CNI 协同层（`Multus` + `Calico` + `Kube-OVN` + `OVS-DPDK` + `SR-IOV`）集成 `Kube-OVN v1.13.4`（`OVN 24.09`），提供 `ovn-default` 与 `vpc-vnf-3pp-core` 多租户 VPC 隔离、Underlay VLAN 200（`vnf-underlay-vlan200`, U2O 互通）及基于 `ovn.kubernetes.io/logical_switch` 注解的 KubeVirt 虚机固定 IP 跨宿主机热迁移，支持 CNI 漂移注入与全机群收敛（**当前运行态明确标注 `simulation_baseline: true`**）。
+- **强制收敛规则**：Target Control Plane 健康就绪并经 `Target-Agent` 完成 BMH 接管核验后，方可清理临时 EPH Bootstrap；Worker 节点的 `chronyd` 内网对时与控制/数据平面网络分离须纳入前置核验；无真实物理机实验室时，前端与 API 返回均须明确标注模拟/基线数据边界（`simulation_baseline: true`）。
+- **AI Agent Pods 与离线 zero-GitHub 基线**：`EPH-Agent`（`metal3-eph-agent-inmem`）以内存态 Static Pod 运行在单节点 `eph-live OS` K8s 之上，`Target-Agent`（`capm3-target-agent-operator-9c41a2`）以 Pod 运行在目标控制面集群。**Metal3 与 Cluster API (`clusterctl`) 禁止访问 `github.com` 与外部互联网**，全部 provider 清单与镜像来自本地离线源（`file:///opt/metal3/offline-repo/cluster-api/` + `registry.metal3.local:5000`）；`eph-live OS` 及目标 Master/Worker 镜像均内置 `/usr/bin/kubeadm`、`/usr/bin/kubelet` 与 `/usr/sbin/chronyd`，零运行期拉包。
+- **全节点 `chronyd` 时钟与四平面网络（含 Rook-Ceph 双网）**：
+  - `eph-live OS` 与目标控制面 `master` 同步**外部上游 NTP**；`control-plane` 同时经 **K8s Init 网络** Ironic Endpoint IP（`10.240.10.20`）向全部 Worker 授时；`Pool 1` 与 `Pool 2` Worker 严格仅同步 `10.240.10.20`。
+  - 四平面严格隔离：**K8s Init**（`10.240.10.0/24` VLAN 100）、**External / Data**（`10.250.0.0/16` VLAN 200 MTU 9000：Multus + Kube-OVN + OVS-DPDK + SR-IOV）、**Rook-Ceph Storage Init**（`10.242.20.0/24` VLAN 301 `cluster_network` OSD 复制）、**Rook-Ceph Storage External**（`10.241.10.0/24` VLAN 300 `public_network` Mon/Mgr/CSI 接入）。
+- **混合节点池（`Pool 1` VM + `Pool 2` CNF Pod）与 KubeVirt / Kube-OVN**：
+  - **`Pool 1`（VNF VM 池 · `metal3.io/node-pool=pool1`）**：专用于运行 KubeVirt `v1.4.0` + CDI `v1.60.3` 第三方电信 VNF 虚机（`3PP_UPF`/`SBC`/`NGFW`），支持 Dedicated CPU Pinning、1Gi HugePages、`ovn.kubernetes.io/logical_switch` 固定 IP 热迁移与 CDI Rook-Ceph RBD 卷。
+  - **`Pool 2`（CNF Pod 池 · `metal3.io/node-pool=pool2`）**：专用于云原生 CNF Pod（`5GC_AMF`/`SMF`/`UPF` 等），绑定 Multus + Kube-OVN `v1.13.4` + SR-IOV + `rook-ceph-rbd-external` / `rook-cephfs-external` PVC；**当前运行态明确标注 `simulation_baseline: true`（受控模拟编排，未直连物理 KVM/Ceph 实验室宿主机）**。
 
 ---
 
@@ -284,7 +289,7 @@ flowchart TD
 - **External AI 独立网关**：`/api/v1/external-agents`、`/api/v1/external-agents/:id/test`、`/api/v1/external-agents/:id/capabilities`、`/api/v1/external-agents/:id/delegate`、`/api/v1/external-agents/executions/:execId/callback`、`/api/v1/external-agents/executions`
 - 扩展生态与支付：`/api/v1/skills/*`、`/api/v1/plugins/*`、`/api/v1/payments/*`（`gateways`、`orders`、`refunds`、`reconcile`、`webhooks/:provider/notify`）、`/api/v1/mcp/*`、`/api/v1/knowledge/*`、`/api/v1/models/*`、`/api/v1/providers/*`
 - 编排与治理：`/api/v1/workflows/*`、`/api/v1/executions/*`、`/api/v1/environments/*`、`/api/v1/budgets/*`、`/api/v1/billing/*`、`/api/v1/audit/*`
-- 基础设施与虚拟化：`/api/v1/metal3/*`（含 `/api/v1/metal3/kubevirt*`、`/api/v1/metal3/kube-ovn*` 及 `/api/v1/metal3/cni/*`）、`/api/v1/cluster/*`、`/api/v1/bmh/*`
+- 基础设施与虚拟化：`/api/v1/metal3/*`（含 `/api/v1/metal3/pools*`、`/api/v1/metal3/cnf-pods*`、`/api/v1/metal3/airgap-chronyd-ceph`、`/api/v1/metal3/airgap/validate`、`/api/v1/metal3/kubevirt*`、`/api/v1/metal3/kube-ovn*` 及 `/api/v1/metal3/cni/*`）、`/api/v1/cluster/*`、`/api/v1/bmh/*`
 
 ---
 
@@ -329,6 +334,6 @@ flowchart TD
 | **Model Gateway & Auto Router** | `VERIFIED` | 支持 Gemini 4 直连流式输出与失败透明降级、OpenAI/Qwen/DeepSeek/Doubao 接口定义与重试逻辑 | 需补充计费账单对账及 Ollama 本地端点探测 |
 | **Zero-Trust RBAC, OAuth 2.0 & Plan-Hash** | `VERIFIED` | 四方权限交集、PKCE OAuth 2.0 闭环、Plan-Hash 防篡改均通过 `node:test` 验证 | 生产需接通真实企业 IdP (OIDC) |
 | **Workflow DAG & MCP / RAG 治理** | `VERIFIED` | Kahn 无环校验、`MCP` 注入过滤与租户 ACL RAG 已通过 `p5_p8.test.ts` | 生产需对接独立向量库与进程级 Wasm/Container 沙箱 |
-| **Metal3 / EPH→Target 编排 & KubeVirt + Kube-OVN** | `IMPLEMENTED` (模拟环境) | 节点/集群/版本矩阵/Cloud-Init 渲染、KubeVirt v1.4.0 + CDI 3PP VNF 生命周期及 Kube-OVN v1.13.4 Underlay/VPC 子网与 5-CNI 收敛（`simulation_baseline: true`）已通过 `metal3.test.ts` | 无物理机/KVM/OVN 实验室环境，`BLOCKED` 于真实 IPMI/Redfish 与物理宿主机联调 |
+| **Metal3 / 源码离线构建 / 混合节点池 / 零 GitHub / chronyd / Rook-Ceph** | `IMPLEMENTED` (模拟环境) | Metal3 源码离线编译流水线（`BMO v0.7.1`/`CAPM3 v1.8.0`/`IPAM v1.8.0`/`Ironic 26.1.0`，`GOPROXY=off -mod=vendor`）、本地 `file://` `clusterctl` 仓库、两阶段部署（`deploy-offline.sh` + `pivot-to-target.sh`）、Pool1 VNF VM + Pool2 CNF Pod、Kube-OVN VLAN 200、Pod 形态 EPH/Target AI Agent、OS 预置 kubeadm/kubelet、chronyd 层级同步及 Rook-Ceph 双存储网（`simulation_baseline: true`）均已实现并通过 API 测试 | 需在构建机预同步 `vendor-src/metal3` 源码归档并接通物理 IPMI/KVM/OVN/Ceph 实验室进行真实硬件联调 |
 | **支付网关（支付宝/微信/Stripe）与插件测试闭环** | `VERIFIED` | Vault 密钥隔离、幂等下单、`plan_hash` 退款守卫、HMAC-SHA256 回调防重放及对账账本已通过 `paymentGateway.test.ts` 与 `plugins.test.ts` | 生产需接入企业加密 KMS 与真实支付商户证书 |
 | **Rust 统一后端与 PostgreSQL Migration** | `NOT_STARTED` | 当前运行控制面为 Express/TypeScript（另有历史 `backend-go` 与 `backend-python` 参考目录） | 需按第 14 节创建 `apps/*` / `crates/*` 并清理过渡后端目录 |

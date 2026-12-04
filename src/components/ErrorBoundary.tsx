@@ -42,17 +42,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-[320px] w-full flex items-center justify-center p-6 bg-slate-950 text-slate-100">
-          <div className="max-w-lg w-full rounded-xl border border-rose-900/60 bg-slate-900/90 p-6 space-y-4">
+        <div className="min-h-[320px] w-full flex items-center justify-center p-6 bg-[#F5F7FA] text-slate-900">
+          <div className="max-w-lg w-full rounded-xl border border-rose-200 bg-white p-6 space-y-4 shadow-sm">
             <div className="flex items-start gap-3">
-              <div className="p-2 rounded-lg bg-rose-950/80 text-rose-400 shrink-0">
+              <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base font-semibold text-white">
+                <h2 className="text-base font-semibold text-slate-900">
                   {this.props.scopeLabel ? `${this.props.scopeLabel} 页面恢复` : '工作区渲染异常恢复'}
                 </h2>
-                <p className="text-xs text-slate-400 mt-1">
+                <p className="text-xs text-slate-600 mt-1">
                   系统已拦截运行时异常以防止白屏。错误摘要：{this.state.errorMessage}
                 </p>
                 <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-1.5">
@@ -64,7 +64,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <button
                 type="button"
                 onClick={this.handleRetry}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>重新加载视图</span>
@@ -76,7 +76,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                     this.handleRetry();
                     this.props.onResetView?.();
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-200 text-xs font-medium transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Home className="w-3.5 h-3.5" />
                   <span>返回对话工作区</span>

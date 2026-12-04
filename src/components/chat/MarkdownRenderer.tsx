@@ -33,7 +33,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
       tokens.push(
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded bg-slate-800/90 text-cyan-300 font-mono text-[12px] border border-slate-700/60"
+          className="px-1.5 py-0.5 rounded bg-slate-100 text-[#00875A] font-mono text-[12px] border border-slate-200"
         >
           {token.slice(1, -1)}
         </code>,
@@ -44,7 +44,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
         part.startsWith('`') && part.endsWith('`') ? (
           <code
             key={`${key}_c_${pIdx}`}
-            className="px-1.5 py-0.5 rounded bg-slate-800/90 text-cyan-300 font-mono text-[12px] border border-slate-700/60 font-normal"
+            className="px-1.5 py-0.5 rounded bg-slate-100 text-[#00875A] font-mono text-[12px] border border-slate-200 font-normal"
           >
             {part.slice(1, -1)}
           </code>
@@ -53,13 +53,13 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
         ),
       );
       tokens.push(
-        <strong key={key} className="font-semibold text-white">
+        <strong key={key} className="font-semibold text-slate-900">
           {innerParts}
         </strong>,
       );
     } else if (token.startsWith('_') && token.endsWith('_')) {
       tokens.push(
-        <em key={key} className="italic text-slate-300">
+        <em key={key} className="italic text-slate-600">
           {token.slice(1, -1)}
         </em>,
       );
@@ -72,7 +72,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
             href={m[2]}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+            className="text-[#00875A] hover:text-[#00A971] underline underline-offset-2"
           >
             {m[1]}
           </a>,
@@ -104,19 +104,19 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, cod
   };
 
   return (
-    <div className="my-3 rounded-lg border border-slate-800 bg-slate-950 overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-800 bg-slate-900/70 text-[11px] text-slate-400">
+    <div className="my-3 rounded-lg border border-slate-200 bg-[#14171C] overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[#232830] bg-[#1C2128] text-[11px] text-slate-400">
         <span className="font-mono">{language || 'text'}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 text-slate-400 hover:text-slate-200 transition-colors"
+          className="inline-flex items-center gap-1 text-slate-300 hover:text-white transition-colors"
         >
-          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? <Check className="w-3.5 h-3.5 text-[#00A971]" /> : <Copy className="w-3.5 h-3.5" />}
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
-      <pre className="p-3 overflow-x-auto text-xs font-mono text-slate-200 leading-relaxed">
+      <pre className="p-3 overflow-x-auto text-xs font-mono text-slate-100 leading-relaxed">
         <code>{code}</code>
       </pre>
     </div>
@@ -164,22 +164,22 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
       }
 
       blocks.push(
-        <div key={`tbl_${i}`} className="my-3 overflow-x-auto rounded-lg border border-slate-800">
+        <div key={`tbl_${i}`} className="my-3 overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-900/90 border-b border-slate-800">
+              <tr className="bg-slate-50 border-b border-slate-200">
                 {headers.map((h, hIdx) => (
-                  <th key={hIdx} className="px-3 py-2 font-semibold text-slate-200 whitespace-nowrap">
+                  <th key={hIdx} className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
                     {renderInline(h, `th_${i}_${hIdx}`)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70 bg-slate-950/60">
+            <tbody className="divide-y divide-slate-200 bg-white">
               {rows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-slate-900/40">
+                <tr key={rIdx} className="hover:bg-slate-50">
                   {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-3 py-2 text-slate-300 tabular-nums">
+                    <td key={cIdx} className="px-3 py-2 text-slate-700 tabular-nums">
                       {renderInline(cell, `td_${i}_${rIdx}_${cIdx}`)}
                     </td>
                   ))}
@@ -198,10 +198,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
       const level = headingMatch[1].length;
       const cls =
         level === 1
-          ? 'text-base font-bold text-white mt-3 mb-1.5'
+          ? 'text-base font-bold text-slate-900 mt-3 mb-1.5'
           : level === 2
-          ? 'text-sm font-semibold text-white mt-3 mb-1'
-          : 'text-[13px] font-semibold text-slate-100 mt-2.5 mb-1';
+          ? 'text-sm font-semibold text-slate-900 mt-3 mb-1'
+          : 'text-[13px] font-semibold text-slate-800 mt-2.5 mb-1';
       blocks.push(
         <div key={`h_${i}`} className={cls}>
           {renderInline(headingMatch[2], `h_${i}`)}
@@ -216,7 +216,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
       blocks.push(
         <blockquote
           key={`bq_${i}`}
-          className="my-2 px-3 py-2 rounded-lg border border-slate-800 bg-slate-900/60 text-xs text-slate-300"
+          className="my-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700"
         >
           {renderInline(line.trim().slice(2), `bq_${i}`)}
         </blockquote>,
@@ -237,7 +237,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
       blocks.push(
         <ListTag
           key={`list_${i}`}
-          className={`my-2 space-y-1 pl-5 text-sm text-slate-200 ${isOrdered ? 'list-decimal' : 'list-disc'}`}
+          className={`my-2 space-y-1 pl-5 text-sm text-slate-700 ${isOrdered ? 'list-decimal' : 'list-disc'}`}
         >
           {listItems.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
@@ -257,7 +257,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
 
     // 7. Paragraph
     blocks.push(
-      <p key={`p_${i}`} className="text-sm text-slate-200 leading-relaxed my-1.5 break-words">
+      <p key={`p_${i}`} className="text-sm text-slate-700 leading-relaxed my-1.5 break-words">
         {renderInline(line, `p_${i}`)}
       </p>,
     );

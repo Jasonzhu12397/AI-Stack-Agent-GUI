@@ -526,6 +526,18 @@ export class MCPRegistry {
           required_permission: 'CLUSTER_MANAGE',
           input_schema: { type: 'object', required: ['vpc'] },
         },
+        {
+          name: 'metal3_inspect_pools_and_ceph',
+          server_id: 'mcp_k8s_cluster_api',
+          raw_description: 'Inspect Hybrid Pool1 (VM VNF) / Pool2 (CNF Pod) scheduling, Zero-GitHub CAPI airgap mirror, chronyd NTP sync, and Rook-Ceph Init/External networks.',
+          safe_description: sanitizeUntrustedDescription(
+            'Inspect Hybrid Pool1 (VM VNF) / Pool2 (CNF Pod) scheduling, Zero-GitHub CAPI airgap mirror, chronyd NTP sync, and Rook-Ceph Init/External networks.',
+          ),
+          untrusted_warning: 'Read-only Metal3 pool, chronyd, and Rook-Ceph inspection (simulation baseline in dev control plane).',
+          risk_level: 'LOW',
+          required_permission: 'CLUSTER_MANAGE',
+          input_schema: { type: 'object', required: ['pool'] },
+        },
       ],
     });
 
@@ -561,11 +573,11 @@ export class MCPRegistry {
     });
     this.skills.set('skill_kubevirt_vnf_ops', {
       id: 'skill_kubevirt_vnf_ops',
-      name: 'KubeVirt 3PP VNF & CDI 虚机编排',
-      version: 'v1.20.0',
+      name: 'KubeVirt 3PP VNF (Pool 1) & CNF Pod (Pool 2) 混合编排',
+      version: 'v1.21.0',
       category: 'VIRTUALIZATION',
-      description: 'Manage KubeVirt VirtualMachines, CDI DataVolumes, Kube-OVN LogicalSwitch fixed IPs, CPU pinning, HugePages, Multus OVS-DPDK & SR-IOV VF bindings for 3PP VNFs (CNIS 26 Oct 1.20).',
-      allowed_tools: ['kubevirt_list_vmis', 'kube_ovn_list_subnets', 'cni_verify_sriov_vfs'],
+      description: 'Orchestrate Pool1 KubeVirt 3PP VNF VMs and Pool2 Cloud-Native CNF Pods with Kube-OVN, Multus SR-IOV, Zero-GitHub CAPI, chronyd NTP, and Rook-Ceph Init/External storage networks.',
+      allowed_tools: ['kubevirt_list_vmis', 'kube_ovn_list_subnets', 'cni_verify_sriov_vfs', 'metal3_inspect_pools_and_ceph'],
       mounted_agents: ['agent_cluster_diag_01'],
       sandbox_mode: 'READ_ONLY_ISOLATED',
     });
@@ -613,6 +625,17 @@ export class MCPRegistry {
         content:
           'Kube-OVN v1.13.4 (OVN 24.09) integrates into Metal3 Multi-CNI coexistence alongside Multus, Calico, OVS-DPDK, and SR-IOV, providing multi-tenant VPC isolation, Underlay VLAN 200 (U2O), and ovn.kubernetes.io/logical_switch fixed-IP live migration for KubeVirt 3PP VNFs (simulation baseline in dev runtime).',
         tags: ['kube-ovn', 'ovn', 'vpc', 'underlay', 'vlan', 'kubevirt'],
+        acl_groups: ['PLATFORM_ADMIN', 'AGENT_OPERATOR', 'VIEWER'],
+      },
+      {
+        id: 'doc_acme_hybrid_pools_airgap_05',
+        tenant_id: 'tenant_acme_corp',
+        project_id: 'proj_infra_ops',
+        title: 'Hybrid Pool1(VM)/Pool2(CNF), Zero-GitHub CAPI, Pre-baked kubeadm/kubelet, chronyd & Rook-Ceph',
+        source_uri: 'docs/architecture-v2.md#L305',
+        content:
+          'Pool1 runs KubeVirt 3PP VNF VMs and Pool2 runs cloud-native CNF Pods. EPH-Agent and Target-Agent operate as AI Agents inside Kubernetes Pods. GitHub access is blocked (local clusterctl & registry.metal3.local:5000 only); OS images ship pre-baked kubeadm/kubelet; chronyd runs on every node (control-plane & eph-live sync external NTP, workers sync Ironic IP on K8s Init network); Rook-Ceph uses dedicated Init (cluster_network) and External (public_network) planes.',
+        tags: ['pool1', 'pool2', 'cnf', 'airgap', 'github', 'chronyd', 'rook-ceph', 'kubeadm', 'kubelet'],
         acl_groups: ['PLATFORM_ADMIN', 'AGENT_OPERATOR', 'VIEWER'],
       },
       {

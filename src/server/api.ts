@@ -27,6 +27,7 @@ import {
   getVendoredOfflineArtifactById,
   verifyOfflineDeploymentReadiness,
   renderCloudInitForNode,
+  getMetal3SourceBuildPlan,
 } from '../domain/metal3OfflineRepo';
 import { chatRouter } from './chatRoutes';
 import { externalAiRouter } from './externalAiRoutes';
@@ -303,6 +304,13 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/kubevirt/vms/:name/action', auth: 'OPERATOR', description: 'Execute start/stop/restart/live-migrate on 3PP VNF VM' },
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/kubevirt/vms/:name/manifest', auth: 'BEARER', description: 'Render VirtualMachine CRD YAML manifest' },
     { category: 'METAL3', method: 'DELETE', path: '/api/v1/metal3/kubevirt/vms/:name', auth: 'OPERATOR', description: 'Delete 3PP VNF KubeVirt VirtualMachine' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/pools', auth: 'BEARER', description: 'Get Hybrid Node Pools (pool1 VM VNF vs pool2 CNF Pod) & host isolation matrix' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/pools/assign', auth: 'OPERATOR', description: 'Assign baremetal worker host to pool1 (VM VNF) or pool2 (CNF Pod)' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/cnf-pods', auth: 'BEARER', description: 'List Cloud-Native CNF Pod workloads on pool2' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/cnf-pods', auth: 'OPERATOR', description: 'Deploy Cloud-Native CNF Pod workload strictly on pool2' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/airgap-chronyd-ceph', auth: 'BEARER', description: 'Inspect AI Agent Pods, Zero-GitHub CAPI offline mirror, pre-baked kubeadm/kubelet, chronyd NTP & Rook-Ceph Init/External planes' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/airgap/validate', auth: 'BEARER', description: 'Validate CAPI provider URL & OCI mirror against Zero-GitHub air-gap policy' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/deploy/source-build', auth: 'BEARER', description: 'Get offline Metal3 source-to-OCI build matrix, local clusterctl file:// repo & two-phase deploy plan' },
 
     // Plugins & Tools & OAuth 2.0
     { category: 'IDENTITY', method: 'GET', path: '/api/v1/auth/oauth/providers', auth: 'PUBLIC', description: 'List OAuth 2.0 providers available for user SSO login' },
@@ -3231,17 +3239,21 @@ apiRouter.get('/metal3/agents/pod-daemons', (_req: Request, res: Response) => {
         current_phase: 'EPH_BOOTSTRAP',
         is_pivot_completed: true,
         eph_live_os: 'EPH-Live OS v2.4.0 (tmpfs + overlayfs)',
+        agent_kind: 'AI_AGENT_INSIDE_POD',
         pod_execution_mode: 'IN_MEMORY_STATIC_POD',
         volume_medium: 'Memory (emptyDir tmpfs)',
         offline_mode: 'REPO_VENDORED_OFFLINE',
         git_clone_required: false,
+        github_access_allowed: false,
+        prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/sbin/chronyd'],
+        chronyd_sync_target: 'Upstream External NTP (ntp1.upstream.corp / ntp2.upstream.corp)',
         last_heartbeat: new Date().toISOString(),
         heartbeat_age_sec: 1.2,
         active_tasks: [
-          'Ironic Conductor Watchdog',
-          'Dnsmasq TFTP Lease Monitor',
-          'BareMetalHost Inventory Inspection',
-          'Target CP01 VirtualMedia Staging',
+          'AI Agent Pod inside EPH K8s (In-Memory tmpfs)',
+          'Ironic Conductor & K8s Init NTP Server Coordination',
+          'BareMetalHost Inventory Inspection & Pre-baked Binary Check',
+          'Zero-GitHub Air-Gapped CAPM3/BMO Bundle Injection',
         ],
         metrics: {
           ironic_state: 'HEALTHY',
@@ -3262,28 +3274,33 @@ apiRouter.get('/metal3/agents/pod-daemons', (_req: Request, res: Response) => {
         namespace: 'capi-system',
         cluster_id: 'cluster-prod-gpu-k8s',
         role: 'TARGET_CLUSTER_LIFECYCLE_AGENT',
+        agent_kind: 'AI_AGENT_INSIDE_POD',
+        pod_execution_mode: 'TARGET_CONTROL_PLANE_POD',
         status: 'ACTIVE',
         current_phase: 'MULTI_CNI_CONVERGE',
         cni_mesh_ready: true,
         pivot_accepted: true,
+        github_access_allowed: false,
+        prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/sbin/chronyd'],
+        chronyd_sync_target: 'Upstream External NTP -> Serves Workers @ 10.240.10.20 (K8s Init Net)',
         last_heartbeat: new Date().toISOString(),
         heartbeat_age_sec: 0.8,
         active_tasks: [
-          'CAPI MachinePool Reconciler',
-          'Pivot CRD Custodian',
-          'Multus/OVS/Calico/SRIOV Mesh Orchestrator',
-          'Worker Auto-Join Barrier',
+          'AI Agent Pod in Target Control Plane (capi-system)',
+          'Hybrid Pool1 (VM VNF) / Pool2 (CNF Pod) Guard',
+          'Multus/Kube-OVN/Calico/OVS-DPDK/SR-IOV Mesh Orchestrator',
+          'Rook-Ceph Init (cluster_network) & External (public_network) Audit',
         ],
         metrics: {
           capi_machines_healthy: 10,
           etcd_quorum_status: 'HEALTHY_3_MEMBERS',
-          multus_nads_ready: 3,
+          multus_nads_ready: 4,
           cpu_usage_percent: 2.1,
           mem_rss_mb: 34,
         },
       },
       coordinated_at: new Date().toISOString(),
-      runtime: 'Golang 1.22+ Containerized Pod Daemons',
+      runtime: 'Containerized AI Agent Pods (EPH Static Pod + Target Deployment Pod)',
     },
   });
 });
@@ -4066,6 +4083,14 @@ apiRouter.get('/metal3/deploy/offline-repo', (_req: Request, res: Response) => {
   });
 });
 
+apiRouter.get('/metal3/deploy/source-build', (_req: Request, res: Response) => {
+  const plan = getMetal3SourceBuildPlan(process.cwd());
+  res.json({
+    success: true,
+    data: plan,
+  });
+});
+
 apiRouter.get('/metal3/deploy/offline-repo/file', (req: Request, res: Response) => {
   const fileId = String(req.query.id || '').trim();
   if (!fileId) {
@@ -4284,5 +4309,148 @@ apiRouter.delete('/metal3/kubevirt/vms/:name', (req: Request, res: Response) => 
   });
   res.json({ success: true, simulation_baseline: true, deleted_name: req.params.name });
 });
+
+// Hybrid Node Pools (Pool1 VM VNF vs Pool2 CNF Pod)
+apiRouter.get('/metal3/pools', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getNodePoolsOverview(),
+  });
+});
+
+apiRouter.post('/metal3/pools/assign', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to reassign BareMetalHost pools.' },
+    });
+  }
+  const { host_name, node_pool } = req.body || {};
+  try {
+    const overview = globalMetal3Engine.assignHostToPool(String(host_name || ''), node_pool);
+    globalStore.recordAudit({
+      trace_id: `tr_pool_assign_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `BareMetalHost/${host_name}`,
+      summary: `Assigned BareMetalHost '${host_name}' to worker pool '${node_pool}'`,
+      payload_redacted: { host_name, node_pool },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data: overview });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'POOL_ASSIGN_ERROR', message: err?.message || 'Failed to assign host pool.' } });
+  }
+});
+
+// Cloud-Native CNF Pod Workloads (Pool 2)
+apiRouter.get('/metal3/cnf-pods', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getCnfPodsOverview(),
+  });
+});
+
+apiRouter.post('/metal3/cnf-pods', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission for CNF Pod deployment.' },
+    });
+  }
+  try {
+    const cnf = globalMetal3Engine.createCnfPod(req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_cnf_create_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `CNF/Deployment/${cnf.name}`,
+      summary: `Deployed Pool2 CNF Pod '${cnf.name}' (${cnf.replicas} replicas) on ${cnf.node_name}`,
+      payload_redacted: { name: cnf.name, node_pool: cnf.node_pool, node_name: cnf.node_name },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data: cnf });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'CNF_DEPLOY_ERROR', message: err?.message || 'Invalid CNF specification.' } });
+  }
+});
+
+apiRouter.post('/metal3/cnf-pods/:name/action', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission for CNF Pod lifecycle actions.' },
+    });
+  }
+  const { action, replicas } = req.body || {};
+  try {
+    const cnf = globalMetal3Engine.performCnfPodAction(req.params.name, action, replicas);
+    res.json({ success: true, simulation_baseline: true, data: cnf });
+  } catch (err: any) {
+    const notFound = String(err?.message || '').includes('not found');
+    res.status(notFound ? 404 : 400).json({ error: { code: notFound ? 'NOT_FOUND' : 'CNF_ACTION_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.get('/metal3/cnf-pods/:name/manifest', (req: Request, res: Response) => {
+  try {
+    const yaml = globalMetal3Engine.getCnfPodYamlManifest(req.params.name);
+    res.json({ success: true, simulation_baseline: true, data: { name: req.params.name, yaml } });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err?.message || 'CNF Pod not found' } });
+  }
+});
+
+apiRouter.delete('/metal3/cnf-pods/:name', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to delete CNF Pods.' },
+    });
+  }
+  const deleted = globalMetal3Engine.deleteCnfPod(req.params.name);
+  if (!deleted) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: `CNF Pod '${req.params.name}' not found.` } });
+  }
+  res.json({ success: true, simulation_baseline: true, deleted_name: req.params.name });
+});
+
+// Air-Gapped CAPI (Zero GitHub), AI Agent Pods, Pre-baked OS Binaries, chronyd & Rook-Ceph Dual Networks
+apiRouter.get('/metal3/airgap-chronyd-ceph', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: globalMetal3Engine.getAirgapChronydCephTopology(),
+  });
+});
+
+apiRouter.post('/metal3/airgap/validate', (req: Request, res: Response) => {
+  try {
+    const result = globalMetal3Engine.validateAirgapProviderSource(req.body || {});
+    if (!result.allowed) {
+      return res.status(400).json({
+        error: {
+          code: result.github_blocked ? 'AIRGAP_GITHUB_BLOCKED' : 'AIRGAP_SOURCE_INVALID',
+          message: result.reason,
+        },
+        data: result,
+      });
+    }
+    res.json({ success: true, simulation_baseline: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'AIRGAP_VALIDATION_ERROR', message: err?.message || 'Validation failed.' } });
+  }
+});
+
 
 

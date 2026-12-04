@@ -1,0 +1,29 @@
+# Zero-GitHub Air-Gapped Cluster API (clusterctl) Local Configuration
+# 所有 CAPI 与 Metal3 Provider 清单均指向本地 file:// 离线仓库，禁止访问 github.com
+providers:
+  - name: "cluster-api"
+    url: "file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.8.4/core-components.yaml"
+    type: "CoreProvider"
+  - name: "kubeadm"
+    url: "file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml"
+    type: "BootstrapProvider"
+  - name: "kubeadm"
+    url: "file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.8.4/control-plane-components.yaml"
+    type: "ControlPlaneProvider"
+  - name: "metal3"
+    url: "file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml"
+    type: "InfrastructureProvider"
+  - name: "metal3"
+    url: "file:///opt/metal3/offline-repo/cluster-api/ipam-metal3/v1.8.0/ipam-components.yaml"
+    type: "IPAMProvider"
+
+images:
+  all:
+    repository: "registry.metal3.local:5000"
+  cert-manager:
+    repository: "registry.metal3.local:5000/cert-manager"
+
+IRONIC_HOST: "10.240.10.20"
+IRONIC_K8S_INIT_IP: "10.240.10.20"
+GITHUB_ACCESS: "false"
+OFFLINE_AIRGAP: "true"

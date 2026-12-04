@@ -6,8 +6,12 @@ metadata:
 data:
   OFFLINE_MODE: "true"
   GIT_CLONE_DISABLED: "true"
-  IRONIC_ENDPOINT: "http://127.0.0.1:6385/v1"
-  INSPECTOR_ENDPOINT: "http://127.0.0.1:5050/v1"
+  GITHUB_ACCESS: "false"
+  LOCAL_OCI_REGISTRY: "registry.metal3.local:5000"
+  CLUSTERCTL_CONFIG: "/etc/cluster-api/clusterctl.yaml"
+  IRONIC_K8S_INIT_IP: "10.240.10.20"
+  IRONIC_ENDPOINT: "http://10.240.10.20:6385/v1"
+  INSPECTOR_ENDPOINT: "http://10.240.10.20:5050/v1"
   LOCAL_IMAGE_CACHE: "/opt/metal3-offline/images"
 ---
 apiVersion: apps/v1
@@ -18,6 +22,7 @@ metadata:
   labels:
     app.kubernetes.io/name: baremetal-operator
     metal3.io/offline: "true"
+    metal3.io/source-build: "mod-vendor-offline"
 spec:
   replicas: 1
   selector:
@@ -34,11 +39,11 @@ spec:
         - operator: Exists
       containers:
         - name: manager
-          image: registry.enterprise.internal/metal3/baremetal-operator:v0.7.1
+          image: registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1
           imagePullPolicy: Never
           args:
             - "--enable-leader-election=false"
-            - "--ironic-endpoint=http://127.0.0.1:6385/v1"
+            - "--ironic-endpoint=http://10.240.10.20:6385/v1"
           envFrom:
             - configMapRef:
                 name: metal3-offline-registry-mirror
@@ -59,6 +64,7 @@ metadata:
   labels:
     app.kubernetes.io/name: capm3-controller
     metal3.io/offline: "true"
+    metal3.io/source-build: "mod-vendor-offline"
 spec:
   replicas: 1
   selector:
@@ -75,7 +81,7 @@ spec:
         - operator: Exists
       containers:
         - name: manager
-          image: registry.enterprise.internal/metal3/capm3-controller:v1.8.0
+          image: registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0
           imagePullPolicy: Never
           args:
             - "--metrics-bind-addr=127.0.0.1:8443"
@@ -90,3 +96,39 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ipam-controller-manager
+  namespace: capi-system
+  labels:
+    app.kubernetes.io/name: ipam-controller
+    metal3.io/offline: "true"
+    metal3.io/source-build: "mod-vendor-offline"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ipam-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ipam-controller
+    spec:
+      hostNetwork: true
+      serviceAccountName: capm3-target-agent-sa
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: manager
+          image: registry.metal3.local:5000/metal3-io/ip-address-manager:v1.8.0
+          imagePullPolicy: Never
+          volumeMounts:
+            - name: ipam-ram-tmp
+              mountPath: /tmp
+      volumes:
+        - name: ipam-ram-tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi

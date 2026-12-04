@@ -130,22 +130,22 @@ export const DomesticConnectorsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-xs font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-800 px-2.5 py-0.5 rounded flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5" />
+            <span className="text-xs font-mono text-emerald-100 bg-white/10 border border-white/25 px-2.5 py-0.5 rounded flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-emerald-300" />
               Domestic Enterprise Ecosystem
             </span>
-            <span className="text-xs text-slate-500">|</span>
-            <span className="text-xs text-slate-400 font-mono">HMAC-SHA256 Signing & Bot Webhooks</span>
+            <span className="text-xs text-white/40">|</span>
+            <span className="text-xs text-slate-100/90 font-mono">HMAC-SHA256 Signing & Bot Webhooks</span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">{t.domesticTitle}</h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">{t.domesticSubtitle}</p>
+          <p className="text-xs text-slate-100/90 mt-1 max-w-2xl">{t.domesticSubtitle}</p>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-400">Zero-Leak Token Redaction Enforced</span>
+          <span className="text-xs text-slate-100 bg-white/10 border border-white/20 px-3 py-1.5 rounded-lg">Zero-Leak Token Redaction Enforced</span>
         </div>
       </div>
 
@@ -157,18 +157,18 @@ export const DomesticConnectorsView: React.FC = () => {
             setSelectedPlatform('feishu');
             setMsgTitle(t.feishuDefaultTitle);
           }}
-          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer ${
+          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer shadow-sm ${
             selectedPlatform === 'feishu'
-              ? 'bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-950/50'
-              : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+              ? 'bg-emerald-50/70 border-[#00A971]'
+              : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className="p-2.5 rounded-lg bg-blue-950/70 border border-blue-800 text-blue-400">
+          <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-600">
             <Send className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-bold text-white">{t.domesticPlatformFeishu}</div>
-            <div className="text-[10px] text-slate-400 font-mono">Interactive Cards & Posts</div>
+            <div className="text-xs font-bold text-slate-900">{t.domesticPlatformFeishu}</div>
+            <div className="text-[10px] text-slate-500 font-mono">Interactive Cards & Posts</div>
           </div>
         </button>
 
@@ -178,18 +178,18 @@ export const DomesticConnectorsView: React.FC = () => {
             setSelectedPlatform('dingtalk');
             setMsgTitle(t.dingtalkDefaultTitle);
           }}
-          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer ${
+          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer shadow-sm ${
             selectedPlatform === 'dingtalk'
-              ? 'bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-950/50'
-              : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+              ? 'bg-emerald-50/70 border-[#00A971]'
+              : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className="p-2.5 rounded-lg bg-amber-950/70 border border-amber-800 text-amber-400">
+          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-600">
             <BellRing className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-bold text-white">{t.domesticPlatformDingtalk}</div>
-            <div className="text-[10px] text-slate-400 font-mono">Markdown & Stream Sign</div>
+            <div className="text-xs font-bold text-slate-900">{t.domesticPlatformDingtalk}</div>
+            <div className="text-[10px] text-slate-500 font-mono">Markdown & Stream Sign</div>
           </div>
         </button>
 
@@ -199,36 +199,36 @@ export const DomesticConnectorsView: React.FC = () => {
             setSelectedPlatform('wecom');
             setMsgTitle(t.wecomDefaultTitle);
           }}
-          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer ${
+          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer shadow-sm ${
             selectedPlatform === 'wecom'
-              ? 'bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-950/50'
-              : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+              ? 'bg-emerald-50/70 border-[#00A971]'
+              : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className="p-2.5 rounded-lg bg-emerald-950/70 border border-emerald-800 text-emerald-400">
+          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#00A971]">
             <MessageSquare className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-bold text-white">{t.domesticPlatformWecom}</div>
-            <div className="text-[10px] text-slate-400 font-mono">Corporate Group Bot</div>
+            <div className="text-xs font-bold text-slate-900">{t.domesticPlatformWecom}</div>
+            <div className="text-[10px] text-slate-500 font-mono">Corporate Group Bot</div>
           </div>
         </button>
 
         {/* Amap */}
         <button
           onClick={() => setSelectedPlatform('amap')}
-          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer ${
+          className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer shadow-sm ${
             selectedPlatform === 'amap'
-              ? 'bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-950/50'
-              : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+              ? 'bg-emerald-50/70 border-[#00A971]'
+              : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className="p-2.5 rounded-lg bg-cyan-950/70 border border-cyan-800 text-cyan-400">
+          <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[#3B5F82]">
             <Compass className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-bold text-white">{t.domesticPlatformAmap}</div>
-            <div className="text-[10px] text-slate-400 font-mono">GCJ-02 & Admin Geocode</div>
+            <div className="text-xs font-bold text-slate-900">{t.domesticPlatformAmap}</div>
+            <div className="text-[10px] text-slate-500 font-mono">GCJ-02 & Admin Geocode</div>
           </div>
         </button>
       </div>
@@ -236,15 +236,15 @@ export const DomesticConnectorsView: React.FC = () => {
       {/* Main Workspace: Config Form + Dispatch Sandbox */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Connector Credentials & Settings */}
-        <div className="lg:col-span-5 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="lg:col-span-5 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Key className="w-4 h-4 text-indigo-400" />
-              <h2 className="text-sm font-semibold text-white">
+              <Key className="w-4 h-4 text-[#3B5F82]" />
+              <h2 className="text-sm font-semibold text-slate-900">
                 {language === 'zh' ? '连接器授权凭据配置' : 'Connector Credentials'}
               </h2>
             </div>
-            <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded">
+            <span className="text-[10px] font-mono text-[#00875A] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
               Encrypted Vault
             </span>
           </div>
@@ -252,28 +252,28 @@ export const DomesticConnectorsView: React.FC = () => {
           {selectedPlatform === 'feishu' && (
             <div className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.domesticWebhookUrl}
                 </label>
                 <input
                   type="text"
                   value={feishuWebhook}
                   onChange={(e) => setFeishuWebhook(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.domesticSecret}
                 </label>
                 <input
                   type="password"
                   value={feishuSecret}
                   onChange={(e) => setFeishuSecret(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
-                <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
                   {t.feishuDesc}
                 </p>
               </div>
@@ -283,28 +283,28 @@ export const DomesticConnectorsView: React.FC = () => {
           {selectedPlatform === 'dingtalk' && (
             <div className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.domesticWebhookUrl}
                 </label>
                 <input
                   type="text"
                   value={dingtalkWebhook}
                   onChange={(e) => setDingtalkWebhook(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.domesticSecret} (SEC... {language === 'zh' ? '加签密钥' : 'Signing Secret'})
                 </label>
                 <input
                   type="password"
                   value={dingtalkSecret}
                   onChange={(e) => setDingtalkSecret(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
-                <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
                   {t.dingtalkDesc}
                 </p>
               </div>
@@ -314,16 +314,16 @@ export const DomesticConnectorsView: React.FC = () => {
           {selectedPlatform === 'wecom' && (
             <div className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.domesticWebhookUrl} ({language === 'zh' ? '带 key 参数' : 'with key parameter'})
                 </label>
                 <input
                   type="text"
                   value={wecomWebhook}
                   onChange={(e) => setWecomWebhook(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
-                <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
                   {t.wecomDesc}
                 </p>
               </div>
@@ -333,16 +333,16 @@ export const DomesticConnectorsView: React.FC = () => {
           {selectedPlatform === 'amap' && (
             <div className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   {t.amapKeyLabel}
                 </label>
                 <input
                   type="password"
                   value={amapKey}
                   onChange={(e) => setAmapKey(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
-                <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
                   {t.amapDesc}
                 </p>
               </div>
@@ -352,13 +352,13 @@ export const DomesticConnectorsView: React.FC = () => {
           <div className="pt-2">
             <button
               onClick={handleSaveConfig}
-              className="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium border border-slate-700 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5" />
+              <Lock className="w-3.5 h-3.5 text-[#3B5F82]" />
               <span>{t.saveConnectorConfig}</span>
             </button>
             {savedSuccess && (
-              <div className="mt-2 text-center text-xs text-emerald-400 flex items-center justify-center gap-1">
+              <div className="mt-2 text-center text-xs text-[#00875A] flex items-center justify-center gap-1 font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{t.savedSuccessNotice}</span>
               </div>
@@ -367,26 +367,26 @@ export const DomesticConnectorsView: React.FC = () => {
         </div>
 
         {/* Right Column: Dispatch Test Bench & Live Log */}
-        <div className="lg:col-span-7 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="lg:col-span-7 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-cyan-400" />
-              <h2 className="text-sm font-semibold text-white">
+              <Terminal className="w-4 h-4 text-[#00A971]" />
+              <h2 className="text-sm font-semibold text-slate-900">
                 {t.domesticDispatchBench}
               </h2>
             </div>
-            <span className="text-[10px] font-mono text-cyan-400">Simulation & Sandboxed Delivery</span>
+            <span className="text-[10px] font-mono text-[#3B5F82]">Simulation & Sandboxed Delivery</span>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
                 {t.domesticMsgType}
               </label>
               <select
                 value={msgType}
                 onChange={(e) => setMsgType(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
               >
                 <option value="card">{t.optionInteractiveCard}</option>
                 <option value="markdown">{t.optionMarkdownCard}</option>
@@ -396,37 +396,37 @@ export const DomesticConnectorsView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
                 {t.domesticMsgTitle}
               </label>
               <input
                 type="text"
                 value={msgTitle}
                 onChange={(e) => setMsgTitle(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               {t.domesticMsgContent}
             </label>
             <textarea
               rows={4}
               value={msgContent}
               onChange={(e) => setMsgContent(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
             />
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-300">
+          <div className="flex items-center justify-between text-xs text-slate-700">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={isAtAll}
                 onChange={(e) => setIsAtAll(e.target.checked)}
-                className="rounded border-slate-700 text-indigo-600 focus:ring-0"
+                className="rounded border-slate-300 text-[#00A971] focus:ring-0"
               />
               <span>{t.atAllLabel}</span>
             </label>
@@ -436,7 +436,7 @@ export const DomesticConnectorsView: React.FC = () => {
           <button
             onClick={handleSendTest}
             disabled={isSending}
-            className="w-full py-2.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md shadow-indigo-600/30 flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
+            className="w-full py-2.5 px-3 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>{isSending ? t.sending : t.btnSendDispatch}</span>
@@ -444,15 +444,15 @@ export const DomesticConnectorsView: React.FC = () => {
 
           {/* Results preview */}
           {dispatchResult && (
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-2 font-mono">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5 text-slate-400 font-sans">
-                <span className="font-semibold text-slate-200">{t.domesticDispatchResult}</span>
-                <span className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-2 font-mono">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5 text-slate-600 font-sans">
+                <span className="font-semibold text-slate-900">{t.domesticDispatchResult}</span>
+                <span className="text-[10px] text-[#00875A] flex items-center gap-1 font-mono font-medium">
                   <CheckCircle2 className="w-3 h-3" />
                   Signature Verified
                 </span>
               </div>
-              <pre className="text-[11px] text-slate-300 overflow-x-auto max-h-48">
+              <pre className="text-[11px] text-slate-800 overflow-x-auto max-h-48">
                 {JSON.stringify(dispatchResult, null, 2)}
               </pre>
             </div>

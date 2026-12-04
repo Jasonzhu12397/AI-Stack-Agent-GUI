@@ -32,7 +32,15 @@ func main() {
 	}
 	coordURL := os.Getenv("COORDINATOR_URL")
 	if coordURL == "" {
-		coordURL = "http://10.240.10.1:9090"
+		coordURL = "http://10.240.10.20:9090"
+	}
+	nodePool := os.Getenv("NODE_POOL")
+	if nodePool == "" {
+		nodePool = "pool1-vnf-vm,pool2-cnf-pod"
+	}
+	chronyUpstream := os.Getenv("CHRONYD_UPSTREAM")
+	if chronyUpstream == "" {
+		chronyUpstream = "10.240.10.20"
 	}
 	probePort := 8082
 
@@ -58,7 +66,7 @@ func main() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
-	log.Printf("[Target-Agent Pod %s] Daemon active in namespace %s. Orchestrating Multi-CNI mesh and CAPI MachinePool reconciler...", podName, namespace)
+	log.Printf("[Target-Agent Pod %s] Daemon active in namespace %s (pool=%s, chronyd=%s). Orchestrating Multi-CNI mesh and CAPI MachinePool reconciler...", podName, namespace, nodePool, chronyUpstream)
 
 	select {
 	case sig := <-sigChan:

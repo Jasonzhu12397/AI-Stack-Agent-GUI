@@ -249,27 +249,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="用户注册与登录"
     >
-      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl">
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-slate-950 z-10">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#00A971]">
               <UserCheck className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">账号注册与登录</h2>
-              <p className="text-[11px] text-slate-400">支持手机号码、电子邮箱及 OAuth 2.0 第三方登录</p>
+              <h2 className="text-sm font-semibold text-slate-900">账号注册与登录</h2>
+              <p className="text-[11px] text-slate-500">支持手机号码、电子邮箱及 OAuth 2.0 第三方登录</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭登录弹窗"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -277,15 +277,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
 
         <div className="p-5 space-y-4">
           {/* Primary Mode Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-900 border border-slate-800">
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
             <button
               type="button"
               onClick={() => {
                 setMode('register');
                 setErrorMsg(null);
               }}
-              className={`py-1.5 rounded-lg text-xs font-medium transition ${
-                mode === 'register' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                mode === 'register' ? 'bg-[#00A971] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               免费注册账号
@@ -296,8 +296,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                 setMode('login');
                 setErrorMsg(null);
               }}
-              className={`py-1.5 rounded-lg text-xs font-medium transition ${
-                mode === 'login' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                mode === 'login' ? 'bg-[#00A971] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               已有账号登录
@@ -305,25 +305,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-lg border border-rose-800/70 bg-rose-950/40 text-xs text-rose-200 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {oauthSetupNotice && (
-            <div className="p-3 rounded-lg border border-amber-800/70 bg-amber-950/30 text-xs text-amber-200 space-y-1.5">
+            <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800 space-y-1.5">
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                 <span>{oauthSetupNotice.message}</span>
               </div>
               {oauthSetupNotice.redirectUri && (
-                <div className="font-mono text-[11px] text-cyan-300 break-all">
+                <div className="font-mono text-[11px] text-[#3B5F82] break-all">
                   Callback URL: {oauthSetupNotice.redirectUri}
                 </div>
               )}
               {oauthSetupNotice.requiredEnv && oauthSetupNotice.requiredEnv.length > 0 && (
-                <div className="font-mono text-[11px] text-slate-300">
+                <div className="font-mono text-[11px] text-slate-700">
                   服务端 Env: {oauthSetupNotice.requiredEnv.join(', ')}
                 </div>
               )}
@@ -332,7 +332,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                   href={oauthSetupNotice.manualAuthUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                  className="inline-flex items-center gap-1 text-[11px] text-[#00875A] hover:underline font-medium"
                 >
                   <span>在新窗口打开 OAuth 2.0 授权页</span>
                   <ExternalLink className="w-3 h-3" />
@@ -344,7 +344,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                     href={oauthSetupNotice.dashboardUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#00875A] hover:underline font-medium"
                   >
                     <span>前往应用控制台设置 Callback URL</span>
                     <ExternalLink className="w-3 h-3" />
@@ -355,13 +355,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
           )}
 
           {otpHint && (
-            <div className="p-3 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs text-emerald-200 space-y-1">
+            <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-1">
               <div className="flex items-center gap-1.5 font-medium">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[#00A971] shrink-0" />
                 <span>{otpHint.message}</span>
               </div>
               {otpHint.previewCode && (
-                <div className="font-mono text-cyan-300">
+                <div className="font-mono text-[#00875A]">
                   预览验证码: <span className="font-bold">{otpHint.previewCode}</span>
                 </div>
               )}
@@ -383,10 +383,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                         key={ch.id}
                         type="button"
                         onClick={() => setRegChannel(ch.id as any)}
-                        className={`flex-1 py-1.5 px-2 rounded-lg border inline-flex items-center justify-center gap-1 transition ${
+                        className={`flex-1 py-1.5 px-2 rounded-lg border inline-flex items-center justify-center gap-1 transition cursor-pointer ${
                           regChannel === ch.id
-                            ? 'border-indigo-500/70 bg-indigo-950/40 text-indigo-300'
-                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                            ? 'border-emerald-300 bg-emerald-50 text-[#00875A] font-medium'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
@@ -398,67 +398,67 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
 
                 {(regChannel === 'phone' || regChannel === 'both') && (
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">手机号码</label>
+                    <label className="block text-xs text-slate-700 font-medium mb-1">手机号码</label>
                     <input
                       type="tel"
                       required={regChannel === 'phone'}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="13800138000 或 +8613800138000"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                 )}
 
                 {(regChannel === 'email' || regChannel === 'both') && (
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">电子邮箱</label>
+                    <label className="block text-xs text-slate-700 font-medium mb-1">电子邮箱</label>
                     <input
                       type="email"
                       required={regChannel === 'email'}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@company.com"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">昵称 / 显示名称（可选）</label>
+                  <label className="block text-xs text-slate-700 font-medium mb-1">昵称 / 显示名称（可选）</label>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="例如：张工 / Jason"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">设置登录密码（至少 8 位，含字母与数字）</label>
+                  <label className="block text-xs text-slate-700 font-medium mb-1">设置登录密码（至少 8 位，含字母与数字）</label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                     <input
                       type="password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">短信 / 邮箱验证码（点击右侧获取，支持核验绑定）</label>
+                  <label className="block text-xs text-slate-700 font-medium mb-1">短信 / 邮箱验证码（点击右侧获取，支持核验绑定）</label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
                       placeholder="6 位验证码（可选或点击获取）"
-                      className="flex-1 px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                     <button
                       type="button"
@@ -468,7 +468,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                           regChannel === 'email' ? email : phone || email,
                         )
                       }
-                      className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-indigo-300 inline-flex items-center gap-1 whitespace-nowrap"
+                      className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs text-[#00875A] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                     >
                       <Send className="w-3 h-3" />
                       <span>{sendingOtp ? '发送中...' : '获取验证码'}</span>
@@ -482,10 +482,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                   <button
                     type="button"
                     onClick={() => setLoginMethod('password')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg border transition ${
+                    className={`flex-1 py-1.5 px-2 rounded-lg border transition cursor-pointer ${
                       loginMethod === 'password'
-                        ? 'border-indigo-500/70 bg-indigo-950/40 text-indigo-300'
-                        : 'border-slate-800 bg-slate-900 text-slate-400'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#00875A] font-medium'
+                        : 'border-slate-200 bg-slate-50 text-slate-600'
                     }`}
                   >
                     密码登录
@@ -493,10 +493,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                   <button
                     type="button"
                     onClick={() => setLoginMethod('otp')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg border transition ${
+                    className={`flex-1 py-1.5 px-2 rounded-lg border transition cursor-pointer ${
                       loginMethod === 'otp'
-                        ? 'border-indigo-500/70 bg-indigo-950/40 text-indigo-300'
-                        : 'border-slate-800 bg-slate-900 text-slate-400'
+                        ? 'border-emerald-300 bg-emerald-50 text-[#00875A] font-medium'
+                        : 'border-slate-200 bg-slate-50 text-slate-600'
                     }`}
                   >
                     手机/邮箱验证码登录（未注册自动开户）
@@ -504,32 +504,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">手机号码或电子邮箱</label>
+                  <label className="block text-xs text-slate-700 font-medium mb-1">手机号码或电子邮箱</label>
                   <input
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="13800138000 / +86... / name@example.com"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
 
                 {loginMethod === 'password' ? (
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">登录密码</label>
+                    <label className="block text-xs text-slate-700 font-medium mb-1">登录密码</label>
                     <input
                       type="password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="请输入密码"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">一次性验证码</label>
+                    <label className="block text-xs text-slate-700 font-medium mb-1">一次性验证码</label>
                     <div className="flex gap-2">
                       <input
                         type="text"
@@ -537,13 +537,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                         value={otpCode}
                         onChange={(e) => setOtpCode(e.target.value)}
                         placeholder="输入 6 位验证码"
-                        className="flex-1 px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                        className="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                       />
                       <button
                         type="button"
                         disabled={sendingOtp}
                         onClick={() => void handleSendOtp(identifier)}
-                        className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-indigo-300 whitespace-nowrap"
+                        className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs text-[#00875A] font-medium whitespace-nowrap cursor-pointer"
                       >
                         {sendingOtp ? '发送中...' : '发送验证码'}
                       </button>
@@ -556,7 +556,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+              className="w-full py-2.5 rounded-xl bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer shadow-sm"
             >
               <KeyRound className="w-3.5 h-3.5" />
               <span>
@@ -572,10 +572,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
           </form>
 
           {/* Third-Party OAuth 2.0 SSO Section */}
-          <div className="pt-3 border-t border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
               <span>第三方 OAuth 2.0 一键登录（PKCE + 一次性交换码）</span>
-              <span className="font-mono text-cyan-400">/auth/callback</span>
+              <span className="font-mono text-[#3B5F82]">/auth/callback</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {(oauthProviders.length > 0
@@ -593,14 +593,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                   type="button"
                   disabled={oauthBusyId === prov.plugin_id}
                   onClick={() => void handleStartOAuthLogin(prov.plugin_id)}
-                  className="px-2.5 py-2 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 hover:border-indigo-500/60 text-xs text-slate-200 flex items-center justify-between gap-1.5 transition"
+                  className="px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-[#00A971] text-xs text-slate-700 flex items-center justify-between gap-1.5 transition cursor-pointer"
                 >
                   <span className="truncate font-medium">
                     {quickOAuthLabels[prov.plugin_id] || prov.plugin_id}
                   </span>
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      prov.client_configured ? 'bg-emerald-400' : 'bg-slate-500'
+                      prov.client_configured ? 'bg-[#00A971]' : 'bg-slate-400'
                     }`}
                     title={prov.client_configured ? '已配置 Client ID' : '待配置 Client ID'}
                   />

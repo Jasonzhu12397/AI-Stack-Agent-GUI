@@ -124,12 +124,7 @@ async function startServer() {
         targetPath.startsWith('/api/v1/schedules') ||
         targetPath.startsWith('/api/v1/runs/run_chat_') ||
         targetPath.startsWith('/api/v1/runs/run_seed_chat_') ||
-        targetPath.startsWith('/api/v1/metal3/deploy') ||
-        targetPath.startsWith('/api/v1/metal3/eph-node') ||
-        targetPath.startsWith('/api/v1/metal3/agents/pod-daemons') ||
-        targetPath.startsWith('/api/v1/metal3/cni') ||
-        targetPath.startsWith('/api/v1/metal3/kube-ovn') ||
-        targetPath.startsWith('/api/v1/metal3/kubevirt') ||
+        targetPath.startsWith('/api/v1/metal3') ||
         (hasBearerToken &&
           (targetPath.startsWith('/api/v1/principals/me') ||
             targetPath.startsWith('/api/v1/members') ||

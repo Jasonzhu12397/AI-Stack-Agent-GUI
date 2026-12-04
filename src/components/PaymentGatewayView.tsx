@@ -372,16 +372,16 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-xs font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-2.5 py-0.5 rounded flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5" />
+            <span className="text-xs font-mono text-emerald-100 bg-white/10 border border-white/25 px-2.5 py-0.5 rounded flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
               Payment Gateway · Vault & Anti-Replay Guard
             </span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">支付网关与商户对账中心</h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-3xl">
+          <p className="text-xs text-slate-100/90 mt-1 max-w-3xl">
             统一管理支付宝、微信支付 v3 与 Stripe 商户配置；支持分精度金额校验、幂等下单、SHA-256 计划摘要退款确认及加密异步通知验签。
           </p>
         </div>
@@ -390,7 +390,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
           <button
             type="button"
             onClick={handleRunReconcile}
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-emerald-600/25 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>运行资金对账</span>
@@ -399,7 +399,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
             type="button"
             onClick={() => void loadData()}
             disabled={loading}
-            className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>刷新</span>
@@ -411,21 +411,21 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
         <div
           className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
             notice.type === 'success'
-              ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : notice.type === 'info'
-                ? 'bg-amber-950/50 border-amber-800 text-amber-200'
-                : 'bg-rose-950/50 border-rose-800 text-rose-200'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
           }`}
         >
           <div className="flex items-center gap-2">
             {notice.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#00A971] shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             )}
             <span>{notice.message}</span>
           </div>
-          <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-white">
+          <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -434,15 +434,15 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
       {/* Gateway Provider Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {gateways.map((gw) => (
-          <div key={gw.provider_id} className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div key={gw.provider_id} className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 shadow-sm">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-indigo-400">
+                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[#3B5F82]">
                   <CreditCard className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-white">{gw.name_zh}</div>
-                  <div className="text-[10px] font-mono text-slate-400">
+                  <div className="text-sm font-bold text-slate-900">{gw.name_zh}</div>
+                  <div className="text-[10px] font-mono text-slate-500">
                     {gw.sign_type} · {gw.currency_default}
                   </div>
                 </div>
@@ -450,28 +450,28 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
               <span
                 className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
                   gw.mode === 'LIVE'
-                    ? 'bg-amber-950/60 text-amber-300 border-amber-700'
-                    : 'bg-cyan-950/60 text-cyan-300 border-cyan-800'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-sky-50 text-[#3B5F82] border-sky-200'
                 }`}
               >
                 {gw.mode}
               </span>
             </div>
 
-            <div className="space-y-1.5 text-[11px] font-mono bg-slate-950/70 p-3 rounded-xl border border-slate-800/80">
+            <div className="space-y-1.5 text-[11px] font-mono bg-slate-50 p-3 rounded-xl border border-slate-200">
               <div className="flex justify-between">
                 <span className="text-slate-500">AppID</span>
-                <span className="text-slate-200">{gw.app_id}</span>
+                <span className="text-slate-900">{gw.app_id}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">商户密钥 (Vault)</span>
-                <span className={gw.has_secret ? 'text-emerald-400' : 'text-slate-400'}>
+                <span className={gw.has_secret ? 'text-[#00875A] font-semibold' : 'text-slate-600'}>
                   {gw.has_secret ? gw.secret_masked : `沙箱默认 (${gw.env_secret_var})`}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">通知验签密钥</span>
-                <span className={gw.has_notify_secret ? 'text-emerald-400' : 'text-slate-400'}>
+                <span className={gw.has_notify_secret ? 'text-[#00875A] font-semibold' : 'text-slate-600'}>
                   {gw.has_notify_secret ? gw.notify_secret_masked : '沙箱动态密钥'}
                 </span>
               </div>
@@ -479,7 +479,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
             <div className="flex items-center justify-between pt-1">
               <span
-                className={`text-[11px] font-mono ${gw.enabled ? 'text-emerald-400' : 'text-rose-400'}`}
+                className={`text-[11px] font-mono font-medium ${gw.enabled ? 'text-[#00875A]' : 'text-rose-600'}`}
               >
                 {gw.enabled ? '● 网关已启用' : '● 已停用'}
               </span>
@@ -488,9 +488,9 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                 disabled={!canConfigure}
                 onClick={() => openConfigModal(gw)}
                 title={canConfigure ? '配置商户与密钥' : '仅管理员可修改商户密钥'}
-                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 flex items-center gap-1 transition disabled:opacity-50 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 flex items-center gap-1 transition disabled:opacity-50 cursor-pointer"
               >
-                <Settings2 className="w-3.5 h-3.5 text-indigo-400" />
+                <Settings2 className="w-3.5 h-3.5 text-[#3B5F82]" />
                 <span>配置凭证</span>
               </button>
             </div>
@@ -501,19 +501,19 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
       {/* Main Split Grid: Order Creation + Ledger / Reconciliation */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Create Order */}
-        <div className="lg:col-span-5 p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <Plus className="w-4 h-4 text-indigo-400" />
+        <div className="lg:col-span-5 p-5 rounded-2xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#00A971]" />
               <span>创建收单订单 (幂等保护)</span>
             </h2>
-            <span className="text-[10px] font-mono text-slate-400">Integer-Cents Validation</span>
+            <span className="text-[10px] font-mono text-slate-500">Integer-Cents Validation</span>
           </div>
 
           <form onSubmit={(e) => void handleCreateOrder(e)} className="space-y-3.5">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-300 mb-1">支付渠道</label>
+                <label className="block text-[11px] text-slate-700 font-medium mb-1">支付渠道</label>
                 <select
                   value={providerId}
                   onChange={(e) => {
@@ -521,7 +521,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                     setProviderId(next);
                     setCurrency(next === 'stripe' ? 'USD' : 'CNY');
                   }}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                 >
                   <option value="alipay">支付宝 (Alipay)</option>
                   <option value="wechat_pay">微信支付 v3</option>
@@ -529,11 +529,11 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-300 mb-1">交易币种</label>
+                <label className="block text-[11px] text-slate-700 font-medium mb-1">交易币种</label>
                 <select
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value as any)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                 >
                   <option value="CNY">CNY (人民币)</option>
                   <option value="USD">USD (美元)</option>
@@ -544,72 +544,72 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-300 mb-1">商品 / 服务摘要 (Subject)</label>
+              <label className="block text-[11px] text-slate-700 font-medium mb-1">商品 / 服务摘要 (Subject)</label>
               <input
                 type="text"
                 required
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-300 mb-1">金额 (两位小数)</label>
+                <label className="block text-[11px] text-slate-700 font-medium mb-1">金额 (两位小数)</label>
                 <input
                   type="text"
                   required
                   value={totalAmount}
                   onChange={(e) => setTotalAmount(e.target.value)}
                   placeholder="128.50"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-300 mb-1">商户订单号 (可选)</label>
+                <label className="block text-[11px] text-slate-700 font-medium mb-1">商户订单号 (可选)</label>
                 <input
                   type="text"
                   value={outTradeNo}
                   onChange={(e) => setOutTradeNo(e.target.value)}
                   placeholder="自动生成"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-300 mb-1">幂等键 Idempotency-Key (可选)</label>
+              <label className="block text-[11px] text-slate-700 font-medium mb-1">幂等键 Idempotency-Key (可选)</label>
               <input
                 type="text"
                 value={idempotencyKey}
                 onChange={(e) => setIdempotencyKey(e.target.value)}
                 placeholder="相同 Key 重复提交返回同一笔订单"
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={autoSettle}
                 onChange={(e) => setAutoSettle(e.target.checked)}
-                className="rounded bg-slate-950 border-slate-700"
+                className="rounded border-slate-300 text-[#00A971]"
               />
               <span>沙箱创建后立即完成模拟扣款 (取消勾选可测试待支付与 Webhook 回调核验)</span>
             </label>
 
             {pendingLivePlanHash && (
-              <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-700 text-xs space-y-2">
-                <div className="text-amber-200 font-semibold flex items-center gap-1.5">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-2">
+                <div className="text-amber-800 font-semibold flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" />
                   <span>LIVE 交易需二次确认 Plan Hash</span>
                 </div>
-                <div className="font-mono text-[11px] text-amber-300 break-all">{pendingLivePlanHash}</div>
+                <div className="font-mono text-[11px] text-amber-700 break-all">{pendingLivePlanHash}</div>
                 <button
                   type="button"
                   onClick={(e) => void handleCreateOrder(e, pendingLivePlanHash)}
-                  className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold transition cursor-pointer"
+                  className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition cursor-pointer"
                 >
                   确认 Plan Hash 并执行 LIVE 下单
                 </button>
@@ -619,7 +619,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
             <button
               type="submit"
               disabled={creatingOrder}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 transition disabled:opacity-50 cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold shadow-sm transition disabled:opacity-50 cursor-pointer"
             >
               {creatingOrder ? '处理中...' : '发起支付下单'}
             </button>
@@ -629,17 +629,17 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
         {/* Right: Reconciliation + Orders Ledger */}
         <div className="lg:col-span-7 space-y-4">
           {reconcileReport && (
-            <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 shadow-sm">
               <div className="flex items-center justify-between">
-                <div className="text-sm font-bold text-white flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-[#00A971]" />
                   <span>实时账单对账汇总 ({reconcileReport.report_id})</span>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
                     reconcileReport.status === 'MATCHED'
-                      ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
-                      : 'bg-rose-950/60 text-rose-300 border-rose-800'
+                      ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
                   }`}
                 >
                   {reconcileReport.status}
@@ -647,27 +647,27 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="p-3 rounded-xl bg-[#14171C] border border-[#232830]">
                   <div className="text-slate-400 text-[10px]">已支付订单</div>
-                  <div className="text-base font-bold text-white mt-0.5">
+                  <div className="text-base font-bold text-white mt-0.5 tabular-nums">
                     {reconcileReport.paid_orders} / {reconcileReport.total_orders}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="p-3 rounded-xl bg-[#14171C] border border-[#232830]">
                   <div className="text-slate-400 text-[10px]">总成交额</div>
-                  <div className="text-base font-bold text-emerald-400 font-mono mt-0.5">
+                  <div className="text-base font-bold text-emerald-400 font-mono mt-0.5 tabular-nums">
                     {reconcileReport.gross_volume}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="p-3 rounded-xl bg-[#14171C] border border-[#232830]">
                   <div className="text-slate-400 text-[10px]">累计已退款</div>
-                  <div className="text-base font-bold text-amber-300 font-mono mt-0.5">
+                  <div className="text-base font-bold text-amber-300 font-mono mt-0.5 tabular-nums">
                     {reconcileReport.refunded_volume}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="p-3 rounded-xl bg-[#14171C] border border-[#232830]">
                   <div className="text-slate-400 text-[10px]">净结算金额</div>
-                  <div className="text-base font-bold text-indigo-300 font-mono mt-0.5">
+                  <div className="text-base font-bold text-sky-300 font-mono mt-0.5 tabular-nums">
                     {reconcileReport.net_settlement}
                   </div>
                 </div>
@@ -676,10 +676,10 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
           )}
 
           {/* Orders List */}
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h2 className="text-sm font-bold text-white">交易流水与退款台账 ({orders.length})</h2>
-              <span className="text-[10px] font-mono text-slate-400">Tenant Isolated</span>
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="text-sm font-bold text-slate-900">交易流水与退款台账 ({orders.length})</h2>
+              <span className="text-[10px] font-mono text-slate-500">Tenant Isolated</span>
             </div>
 
             <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
@@ -689,33 +689,33 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                 return (
                   <div
                     key={order.out_trade_no}
-                    className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2 text-xs"
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold text-white flex items-center gap-2">
+                        <div className="font-bold text-slate-900 flex items-center gap-2">
                           <span>{order.subject}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono text-slate-300">
+                          <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-mono text-slate-600">
                             {order.provider_id}
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5">
                           订单号: {order.out_trade_no} · 渠道流水: {order.trade_no}
                         </div>
                       </div>
 
                       <div className="text-right">
-                        <div className="font-mono font-bold text-sm text-white">
+                        <div className="font-mono font-bold text-sm text-slate-900 tabular-nums">
                           {order.total_amount} {order.currency}
                         </div>
                         <div className="flex items-center justify-end gap-1.5 mt-1">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
                               order.status === 'TRADE_SUCCESS'
-                                ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                                ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
                                 : order.status === 'WAIT_BUYER_PAY'
-                                  ? 'bg-amber-950/60 text-amber-300 border-amber-800'
-                                  : 'bg-cyan-950/60 text-cyan-300 border-cyan-800'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-sky-50 text-[#3B5F82] border-sky-200'
                             }`}
                           >
                             {order.status}
@@ -723,8 +723,8 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
                               order.notify_verified
-                                ? 'bg-indigo-950/60 text-indigo-300 border-indigo-800'
-                                : 'bg-slate-900 text-slate-400 border-slate-700'
+                                ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                                : 'bg-white text-slate-500 border-slate-200'
                             }`}
                           >
                             {order.notify_verified ? '回调已验签' : '待回调验签'}
@@ -733,8 +733,8 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-                      <div className="text-[11px] font-mono text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                      <div className="text-[11px] font-mono text-slate-500">
                         已退: {order.refunded_amount} {order.currency} · 签名: {order.signature_preview}
                       </div>
 
@@ -743,7 +743,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                           <button
                             type="button"
                             onClick={() => void handleVerifyWebhook(order)}
-                            className="px-2.5 py-1 rounded-lg bg-cyan-600/90 hover:bg-cyan-500 text-white text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
                           >
                             <KeyRound className="w-3 h-3" />
                             <span>回调签名核验并结算</span>
@@ -753,7 +753,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                           <button
                             type="button"
                             onClick={() => handleOpenRefund(order)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-700 text-slate-200 hover:text-rose-200 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-700 hover:text-rose-700 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
                           >
                             <RotateCcw className="w-3 h-3" />
                             <span>退款</span>
@@ -771,17 +771,17 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
       {/* Refund Confirmation Modal */}
       {refundTargetOrder && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="text-sm font-bold text-white flex items-center gap-2">
-                <RotateCcw className="w-4 h-4 text-rose-400" />
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-rose-600" />
                 <span>受控支付退款 · {refundTargetOrder.out_trade_no}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setRefundTargetOrder(null)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -789,7 +789,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 mb-1">
+                <label className="block text-slate-700 font-medium mb-1">
                   退款金额 (可退上限: {(Number(refundTargetOrder.total_amount) - Number(refundTargetOrder.refunded_amount)).toFixed(2)}{' '}
                   {refundTargetOrder.currency})
                 </label>
@@ -800,11 +800,11 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                     setRefundAmount(e.target.value);
                     setRefundPlanHash(null);
                   }}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">退款单号 (幂等校验)</label>
+                <label className="block text-slate-700 font-medium mb-1">退款单号 (幂等校验)</label>
                 <input
                   type="text"
                   value={refundOutNo}
@@ -812,32 +812,32 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                     setRefundOutNo(e.target.value);
                     setRefundPlanHash(null);
                   }}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">退款原因</label>
+                <label className="block text-slate-700 font-medium mb-1">退款原因</label>
                 <input
                   type="text"
                   value={refundReason}
                   onChange={(e) => setRefundReason(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               {refundPlanHash && (
-                <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-700 space-y-1">
-                  <div className="text-amber-200 font-semibold">需要确认 SHA-256 Plan Hash</div>
-                  <div className="font-mono text-[11px] text-amber-300 break-all">{refundPlanHash}</div>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                  <div className="text-amber-800 font-semibold">需要确认 SHA-256 Plan Hash</div>
+                  <div className="font-mono text-[11px] text-amber-700 break-all">{refundPlanHash}</div>
                 </div>
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setRefundTargetOrder(null)}
-                className="px-3.5 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs"
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs cursor-pointer"
               >
                 取消
               </button>
@@ -845,7 +845,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                 type="button"
                 disabled={submittingRefund}
                 onClick={() => void handleExecuteRefund(refundPlanHash || undefined)}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {submittingRefund
                   ? '处理中...'
@@ -860,14 +860,14 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
       {/* Configure Gateway Modal */}
       {configGateway && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="text-sm font-bold text-white">配置 {configGateway.name_zh}</div>
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="text-sm font-bold text-slate-900">配置 {configGateway.name_zh}</div>
               <button
                 type="button"
                 onClick={() => setConfigGateway(null)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -876,20 +876,20 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
             <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">AppID</label>
+                  <label className="block text-slate-700 font-medium mb-1">AppID</label>
                   <input
                     type="text"
                     value={cfgAppId}
                     onChange={(e) => setCfgAppId(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">运行模式</label>
+                  <label className="block text-slate-700 font-medium mb-1">运行模式</label>
                   <select
                     value={cfgMode}
                     onChange={(e) => setCfgMode(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   >
                     <option value="SANDBOX">SANDBOX (沙箱)</option>
                     <option value="LIVE">LIVE (生产)</option>
@@ -899,28 +899,28 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
               {configGateway.provider_id === 'wechat_pay' && (
                 <div>
-                  <label className="block text-slate-300 mb-1">微信商户号 (MchID)</label>
+                  <label className="block text-slate-700 font-medium mb-1">微信商户号 (MchID)</label>
                   <input
                     type="text"
                     value={cfgMchId}
                     onChange={(e) => setCfgMchId(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-slate-300 mb-1">网关 HTTPS Endpoint</label>
+                <label className="block text-slate-700 font-medium mb-1">网关 HTTPS Endpoint</label>
                 <input
                   type="text"
                   value={cfgEndpoint}
                   onChange={(e) => setCfgEndpoint(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">
+                <label className="block text-slate-700 font-medium mb-1">
                   更新商户私钥 / API Secret (留空则保留现状，写入服务端 Vault)
                 </label>
                 <input
@@ -928,12 +928,12 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                   value={cfgApiSecret}
                   onChange={(e) => setCfgApiSecret(e.target.value)}
                   placeholder={configGateway.has_secret ? `当前: ${configGateway.secret_masked}` : `或通过环境变量 ${configGateway.env_secret_var} 注入`}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">
+                <label className="block text-slate-700 font-medium mb-1">
                   更新回调验签密钥 (Webhook / Notify Secret，留空保持不变)
                 </label>
                 <input
@@ -941,11 +941,11 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                   value={cfgNotifySecret}
                   onChange={(e) => setCfgNotifySecret(e.target.value)}
                   placeholder={configGateway.has_notify_secret ? `当前: ${configGateway.notify_secret_masked}` : `环境变量: ${configGateway.env_notify_var}`}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-slate-300">
+              <label className="flex items-center gap-2 text-slate-700">
                 <input
                   type="checkbox"
                   checked={cfgEnabled}
@@ -954,18 +954,18 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
                 <span>启用该支付网关通道</span>
               </label>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setConfigGateway(null)}
-                  className="px-3.5 py-2 rounded-lg bg-slate-800 text-slate-300"
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={savingConfig}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {savingConfig ? '保存中...' : '保存至服务端 Vault'}
                 </button>

@@ -4,13 +4,18 @@ metadata:
   name: ironic-offline-config
   namespace: metal3-system
 data:
+  K8S_INIT_CIDR: "10.240.10.0/24"
+  IRONIC_K8S_INIT_IP: "10.240.10.20"
   PROVISIONING_INTERFACE: "eth1"
   DHCP_RANGE: "172.22.0.100,172.22.0.250"
   HTTP_PORT: "6180"
-  IRONIC_HTTP_URL: "http://172.22.0.10:6180"
+  IRONIC_HTTP_URL: "http://10.240.10.20:6180"
   OFFLINE_AIRGAP: "true"
-  DEPLOY_KERNEL_URL: "http://172.22.0.10:6180/images/ironic-python-agent.kernel"
-  DEPLOY_RAMDISK_URL: "http://172.22.0.10:6180/images/ironic-python-agent.initramfs"
+  GITHUB_ACCESS: "false"
+  LOCAL_OCI_REGISTRY: "registry.metal3.local:5000"
+  DEPLOY_KERNEL_URL: "http://10.240.10.20:6180/images/ironic-python-agent.kernel"
+  DEPLOY_RAMDISK_URL: "http://10.240.10.20:6180/images/ironic-python-agent.initramfs"
+  CHRONYD_WORKER_NTP_SERVER: "10.240.10.20"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -39,7 +44,7 @@ spec:
         - operator: Exists
       containers:
         - name: ironic
-          image: registry.enterprise.internal/metal3/ironic:26.1.0-offline
+          image: registry.metal3.local:5000/metal3-io/ironic:26.1.0-offline
           imagePullPolicy: Never
           envFrom:
             - configMapRef:

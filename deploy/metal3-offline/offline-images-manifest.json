@@ -1,8 +1,12 @@
 {
   "bundle_version": "v2.4.0-offline",
   "git_clone_required": false,
+  "github_access_allowed": false,
   "air_gapped_ready": true,
   "image_pull_policy": "Never",
+  "local_oci_registry": "registry.metal3.local:5000",
+  "local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
+  "source_build_lock": "deploy/metal3-offline/source-build/metal3-sources-lock.json",
   "eph_live_os": {
     "name": "EPH-Live OS",
     "version": "v2.4.0-ramdisk",
@@ -11,12 +15,22 @@
     "disk_write_policy": "ZERO_LOCAL_DISK_WRITE",
     "ram_tmpfs_size_policy": "70% Physical RAM (default 64Gi / min 8Gi)",
     "ai_agent_pod_mode": "IN_MEMORY_STATIC_POD",
-    "ai_agent_volume_medium": "Memory (tmpfs emptyDir)"
+    "ai_agent_volume_medium": "Memory (tmpfs emptyDir)",
+    "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"],
+    "chronyd_upstream": "external-ntp (ntp1.upstream.corp, ntp2.upstream.corp)"
+  },
+  "network_and_ntp_planes": {
+    "k8s_init_cidr": "10.240.10.0/24",
+    "ironic_k8s_init_ip": "10.240.10.20",
+    "external_data_cidr": "10.250.0.0/16",
+    "rook_ceph_init_cluster_net": "10.242.20.0/24",
+    "rook_ceph_external_public_net": "10.241.10.0/24",
+    "worker_chronyd_target": "10.240.10.20 (K8s Init Ironic/Master NTP)"
   },
   "images": [
     {
       "name": "eph-agent",
-      "image": "registry.enterprise.internal/metal3/eph-agent:v2.4.0-go",
+      "image": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0",
       "tarball": "images/eph-agent-v2.4.0-go.tar",
       "component": "EPH-Live OS In-Memory AI Agent Pod",
       "runtime": "Go 1.22 Static Binary",
@@ -24,39 +38,71 @@
     },
     {
       "name": "target-agent",
-      "image": "registry.enterprise.internal/metal3/target-agent:v2.4.0-go",
+      "image": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0",
       "tarball": "images/target-agent-v2.4.0-go.tar",
-      "component": "Target Cluster Lifecycle Agent DaemonSet",
+      "component": "Target Cluster Lifecycle AI Agent Pod/DaemonSet",
       "runtime": "Go 1.22 Static Binary",
       "memory_footprint_mb": 96
     },
     {
       "name": "baremetal-operator",
-      "image": "registry.enterprise.internal/metal3/baremetal-operator:v0.7.1",
+      "image": "registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1",
       "tarball": "images/baremetal-operator-v0.7.1.tar",
-      "component": "Metal3 BareMetal Operator (BMO)",
-      "runtime": "Controller",
+      "component": "Metal3 BareMetal Operator (BMO · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
       "memory_footprint_mb": 128
     },
     {
       "name": "cluster-api-provider-metal3",
-      "image": "registry.enterprise.internal/metal3/capm3-controller:v1.8.0",
+      "image": "registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0",
       "tarball": "images/capm3-controller-v1.8.0.tar",
-      "component": "Cluster API Provider Metal3 (CAPM3)",
-      "runtime": "Controller",
+      "component": "Cluster API Provider Metal3 (CAPM3 · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
       "memory_footprint_mb": 160
     },
     {
+      "name": "ip-address-manager",
+      "image": "registry.metal3.local:5000/metal3-io/ip-address-manager:v1.8.0",
+      "tarball": "images/ipam-controller-v1.8.0.tar",
+      "component": "Metal3 IP Address Manager (IPAM · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
+      "memory_footprint_mb": 96
+    },
+    {
       "name": "ironic-all-in-one",
-      "image": "registry.enterprise.internal/metal3/ironic:26.1.0-offline",
+      "image": "registry.metal3.local:5000/metal3-io/ironic:26.1.0-offline",
       "tarball": "images/ironic-26.1.0-offline.tar",
-      "component": "Ironic API + Conductor + Inspector + Httpd + Dnsmasq",
-      "runtime": "Provisioner",
+      "component": "Ironic API + Conductor + Inspector + Httpd + Dnsmasq (10.240.10.20)",
+      "runtime": "Provisioner (--network=none RPM/Wheel build)",
       "memory_footprint_mb": 512
     },
     {
+      "name": "kubevirt-operator",
+      "image": "registry.metal3.local:5000/kubevirt/virt-operator:v1.4.0",
+      "tarball": "images/kubevirt-v1.4.0.tar",
+      "component": "KubeVirt 3PP VNF VM Engine (Pool 1 Restricted)",
+      "runtime": "Virtualization Control Plane",
+      "memory_footprint_mb": 192
+    },
+    {
+      "name": "kube-ovn",
+      "image": "registry.metal3.local:5000/kubeovn/kube-ovn:v1.13.4",
+      "tarball": "images/kube-ovn-v1.13.4.tar",
+      "component": "Kube-OVN External/Data VLAN 200 CNI",
+      "runtime": "OVS/OVN SDN Controller",
+      "memory_footprint_mb": 256
+    },
+    {
+      "name": "rook-ceph",
+      "image": "registry.metal3.local:5000/rook/ceph:v1.15.4",
+      "tarball": "images/rook-ceph-v1.15.4.tar",
+      "component": "Rook-Ceph Dual-Plane Storage (Init 10.242.20.0/24 + External 10.241.10.0/24)",
+      "runtime": "Storage Operator",
+      "memory_footprint_mb": 256
+    },
+    {
       "name": "pause",
-      "image": "registry.enterprise.internal/k8s/pause:3.9",
+      "image": "registry.metal3.local:5000/k8s/pause:3.9",
       "tarball": "images/pause-3.9.tar",
       "component": "Kubelet Pod Sandbox",
       "runtime": "Pause",
@@ -66,11 +112,11 @@
   "boot_artifacts": [
     {
       "file": "artifacts/eph-live-os/vmlinuz-eph-live",
-      "purpose": "EPH-Live OS Linux Kernel (toram + overlayfs + virtio/mlx5/nvme drivers)"
+      "purpose": "EPH-Live OS Linux Kernel (toram + overlayfs + virtio/mlx5/nvme + chrony)"
     },
     {
       "file": "artifacts/eph-live-os/initrd-eph-live.img",
-      "purpose": "EPH-Live OS Initramfs with tmpfs RAM rootfs & pre-loaded eph-agent"
+      "purpose": "EPH-Live OS Initramfs with tmpfs RAM rootfs & pre-loaded eph-agent + kubeadm/kubelet"
     },
     {
       "file": "artifacts/eph-live-os/eph-live-os-v2.4.0-amd64.iso",

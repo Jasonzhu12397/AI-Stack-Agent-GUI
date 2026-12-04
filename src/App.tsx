@@ -1020,14 +1020,14 @@ function AppContent() {
 
   if (loadingBootstrap) {
     return (
-      <div className="h-screen w-full bg-slate-950 text-slate-300 flex items-center justify-center text-sm font-mono">
+      <div className="h-screen w-full bg-[#F5F7FA] text-slate-600 flex items-center justify-center text-sm font-mono">
         正在初始化 AI-Agent-Stack Chat Workspace…
       </div>
     );
   }
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-slate-950 text-slate-100 font-sans">
+    <div className="h-screen w-full flex overflow-hidden bg-[#F5F7FA] text-slate-900 font-sans">
       {/* Left Navigation + Conversations Sidebar */}
       <NavigationSidebar
         activeSection={activeSection}
@@ -1063,7 +1063,7 @@ function AppContent() {
       />
 
       {/* Right Main Workspace Viewport (No Permanent 3rd Column) */}
-      <main className="flex-1 min-w-0 h-full flex flex-col bg-slate-950">
+      <main className="flex-1 min-w-0 h-full flex flex-col bg-[#F5F7FA]">
         <ChatHeader
           conversation={activeSection === 'chat' ? activeConversation : null}
           activeRun={activeSection === 'chat' && shouldShowExecutionCard(activeRunObj) ? activeRunObj : null}

@@ -128,11 +128,17 @@ export function classifyExecutionIntent(
   }
 
   const isExplicitEnvCommand =
-    /(eph[- ]?agent|target[- ]?agent|eph[- ]?node|eph[- ]?live|metal3|baremetalhost|\bbmh\b|capm3|ironic|chronyd|sriov|sr-iov|multus|redfish|kubevirt|virt-handler|cdi-operator|virtualmachine|\bvmi\b|3pp\s*vnf|live\s*migrate|kube-?ovn|ovn-central|logical_switch|underlay\s*vlan|清理\s*bmh|重装节点)/i.test(
+    /(eph[- ]?agent|target[- ]?agent|eph[- ]?node|eph[- ]?live|metal3|baremetalhost|\bbmh\b|capm3|ironic|chronyd|sriov|sr-iov|multus|redfish|kubevirt|virt-handler|cdi-operator|virtualmachine|\bvmi\b|3pp\s*vnf|live\s*migrate|kube-?ovn|ovn-central|logical_switch|underlay\s*vlan|\bpool1\b|\bpool2\b|\bcnf\b|rook[- ]?ceph|cluster_network|public_network|air-?gap|clusterctl|kubeadm|kubelet|清理\s*bmh|重装节点)/i.test(
       content,
     ) ||
     tools.some((t) =>
-      ['cni_verify_sriov_vfs', 'redfish_bmc_power_reset', 'kubevirt_list_vmis', 'kube_ovn_list_subnets'].includes(t),
+      [
+        'cni_verify_sriov_vfs',
+        'redfish_bmc_power_reset',
+        'kubevirt_list_vmis',
+        'kube_ovn_list_subnets',
+        'metal3_inspect_pools_and_ceph',
+      ].includes(t),
     );
 
   const isInfraEnvMode =
@@ -266,6 +272,15 @@ export class ChatWorkspaceEngine {
           updated_at: tMinus(10),
           excerpt:
             'Metal3 Multi-CNI 协同层内置 Kube-OVN v1.13.4 (OVN 24.09)，提供多租户 VPC 隔离（ovn-default 与 vpc-vnf-3pp-core）、Underlay VLAN 200 子网（vnf-underlay-vlan200, U2O 互通）及 ovn.kubernetes.io/logical_switch 注解驱动的 KubeVirt 虚机跨宿主机固定 IP 热迁移（当前运行于模拟基线）。',
+        },
+        {
+          id: 'doc_hybrid_pools_airgap_ceph',
+          title: 'Hybrid Pool1(VM)/Pool2(CNF)、零 GitHub 离线 CAPI、内置 kubeadm/kubelet、chronyd 与 Rook-Ceph 双网',
+          source_uri: 'docs/architecture-v2.md#L305',
+          tags: ['pool1', 'pool2', 'cnf', 'airgap', 'github', 'chronyd', 'rook-ceph', 'kubeadm', 'kubelet'],
+          updated_at: tMinus(5),
+          excerpt:
+            'Pool1 专用于 KubeVirt 3PP VNF 虚机，Pool2 专用于云原生 CNF Pod。EPH-Agent 与 Target-Agent 均以 Kubernetes Pod 运行。Metal3/CAPI 禁止访问 github.com，强制使用本地离线源与 registry.metal3.local:5000；eph-live OS 与目标节点 OS 均内置 kubeadm/kubelet 与 chronyd（Master 与 eph-live 同步外部上游 NTP，Worker 严格同步 K8s Init 网络 Ironic IP 10.240.10.20）。网络包含 K8s Init、External/Data、Rook-Ceph Storage Init (cluster_network) 与 Rook-Ceph Storage External (public_network)。',
         },
       ],
     });
@@ -1212,13 +1227,20 @@ export class ChatWorkspaceEngine {
     const clusters = Array.from(globalMetal3Engine.clusters.values());
     const kvOverview = globalMetal3Engine.getKubeVirtOverview();
     const ovnOverview = globalMetal3Engine.getKubeOvnOverview();
+    const poolsOverview = globalMetal3Engine.getNodePoolsOverview();
+    const cnfOverview = globalMetal3Engine.getCnfPodsOverview();
+    const airgapTopo = globalMetal3Engine.getAirgapChronydCephTopology();
     const hostSummary = hosts
       .slice(0, 8)
-      .map((h) => `${h.name}(${h.assigned_role}, ${h.provisioning_status}, bmc=${h.bmc_address})`)
+      .map((h) => `${h.name}(${h.assigned_role},pool=${h.node_pool || 'unassigned'},${h.provisioning_status})`)
       .join('; ');
     const kvVmSummary = kvOverview.vms
       .slice(0, 6)
-      .map((vm) => `${vm.name}[${vm.vnf_role}:${vm.status}@${vm.node_name},ovn=${vm.kube_ovn_subnet || 'none'}]`)
+      .map((vm) => `${vm.name}[${vm.vnf_role}:${vm.status}@${vm.node_name},pool1,ovn=${vm.kube_ovn_subnet || 'none'}]`)
+      .join(', ');
+    const cnfSummary = cnfOverview.pods
+      .slice(0, 6)
+      .map((p) => `${p.name}[${p.cnf_role}:${p.ready_replicas}/${p.replicas}@${p.node_name},pool2]`)
       .join(', ');
     const ovnSubnetSummary = ovnOverview.subnets
       .slice(0, 6)
@@ -1228,19 +1250,19 @@ export class ChatWorkspaceEngine {
     return [
       `你是受控基础设施编排代理（${
         ctx.targetInfo.id === 'eph-bootstrap'
-          ? 'EPH-Agent · 单节点内存态 eph-live OS 引导代理'
+          ? 'EPH-Agent · 运行在单节点 eph-live OS Kubernetes Static Pod 中的 AI Agent'
           : ctx.targetInfo.id === 'target-control-plane'
-            ? 'Target-Agent · 目标 Kubernetes 控制面托管代理'
-            : 'Cloud Control Agent 调度 EPH-Agent / Target-Agent'
+            ? 'Target-Agent · 运行在目标 Kubernetes 控制面 Pod 中的 AI Agent'
+            : 'Cloud Control Agent 调度 EPH-Agent / Target-Agent Pod'
       }）。`,
       `当前执行环境：${ctx.targetInfo.name_zh} (${ctx.targetInfo.id})，项目：${ctx.projectId}。`,
       `平台实时集群与裸金属状态快照：`,
       `- 纳管裸金属主机 (BareMetalHost) 总数: ${hosts.length}，ActiveInCluster: ${readyCount}。节点清单: ${hostSummary || '无'}`,
-      `- 托管集群数: ${clusters.length} (${clusters.map((c) => `${c.id}@${c.k8s_version}:${c.status}`).join(', ') || 'none'})`,
-      `- KubeVirt 3PP VNF 平台 (${kvOverview.platform.release_milestone}, simulation_baseline=${kvOverview.simulation_baseline}): KubeVirt ${kvOverview.platform.kubevirt_version} + CDI ${kvOverview.platform.cdi_version}，运行中虚机 ${kvOverview.summary.running_vms}/${kvOverview.summary.total_vms} (${kvVmSummary || 'none'})`,
-      `- Kube-OVN SDN (${ovnOverview.version} / OVN ${ovnOverview.ovn_version}, simulation_baseline=${ovnOverview.simulation_baseline}): VPC ${ovnOverview.summary.total_vpcs} 个，Subnets ${ovnOverview.summary.total_subnets} 个 (${ovnSubnetSummary || 'none'})，已分配 IP ${ovnOverview.summary.allocated_pod_vnf_ips}`,
-      `- 关键架构基线：单节点 EPH Kubernetes (eph-node) 运行在内存态 eph-live OS 下作为引导控制面；目标控制面 master 就绪后由 Target-Agent 直接接管并清理 EPH 临时资源（无需 Cloud Control Agent 二次审批）；chronyd 时钟（控制面同步外部 NTP，Worker 通过控制面 Ironic 内网 IP 同步）；网络控制面 eth0 (Calico MTU 1500) 与数据面 net1/net2 (Multus + Kube-OVN Underlay/VPC + OVS-DPDK + SR-IOV MTU 9000) 严格分离，支持 KubeVirt 3PP VNF（UPF/SBC/NGFW）通过 ovn.kubernetes.io/logical_switch 绑定固定 IP 与实时热迁移。`,
-      `请结合上述实时环境状态和用户指令，给出精确、可执行、结构清晰的技术分析、YAML/命令或排障方案。不要编造不存在的节点状态，并如实说明当前 KubeVirt/Kube-OVN/Metal3 运行于模拟基线。`,
+      `- 混合工作负载节点池 (simulation_baseline=true): Pool 1 (${poolsOverview.summary.pool1_hosts} 节点，专用于 KubeVirt 3PP VNF 虚机: ${kvVmSummary || 'none'})；Pool 2 (${poolsOverview.summary.pool2_hosts} 节点，专用于云原生 CNF Pod: ${cnfSummary || 'none'})`,
+      `- 离线 CAPI/Metal3 与内置二进制：Zero-GitHub 策略 (${airgapTopo.airgap_capi.github_access_allowed === false ? 'github.com 已严格禁用' : 'unknown'})，源目录 ${airgapTopo.airgap_capi.local_offline_repo}；eph-live OS 与目标节点镜像均已内置 /usr/bin/kubeadm 与 /usr/bin/kubelet。`,
+      `- 全节点 chronyd 时钟层级：eph-node 与 control-plane master 同步上游外部 NTP (${airgapTopo.chronyd_topology.external_upstream_ntps.join(', ')})；Pool1/Pool2 Worker 节点严格同步 K8s Init 网络 Ironic IP (${airgapTopo.chronyd_topology.ironic_k8s_init_ip})。`,
+      `- 四平面网络与 Rook-Ceph 双网：K8s Init (10.240.10.0/24)、External/Data (10.250.0.0/16 · Kube-OVN ${ovnOverview.version}: ${ovnSubnetSummary})、Rook-Ceph Storage Init (cluster_network 10.242.20.0/24)、Rook-Ceph Storage External (public_network 10.241.10.0/24)。`,
+      `请结合上述实时环境状态和用户指令，给出精确、可执行、结构清晰的技术分析、YAML/命令或排障方案。不要编造不存在的节点状态，并如实说明当前基础设施与 KubeVirt/Kube-OVN/Rook-Ceph 运行于模拟基线。`,
       commonAttachmentsBlock,
     ]
       .filter(Boolean)
@@ -1755,14 +1777,17 @@ function buildOfflineSandboxResponse(ctx: {
     const readyCount = hosts.filter((h) => h.provisioning_status === 'ActiveInCluster').length;
     const kv = globalMetal3Engine.getKubeVirtOverview();
     const ovn = globalMetal3Engine.getKubeOvnOverview();
+    const pools = globalMetal3Engine.getNodePoolsOverview();
+    const cnfs = globalMetal3Engine.getCnfPodsOverview();
+    const airgap = globalMetal3Engine.getAirgapChronydCephTopology();
     const lines = [
       `已完成基于 **${ctx.targetInfo.name_zh}** 的基础设施状态核验：`,
       '',
-      '- **单节点 EPH 引导 (`EPH-Agent`)**：已确认使用单节点 EPH Kubernetes 集群作为目标控制面引导环境，未对每台物理机冗余部署 EPH。',
-      `- **Target-Agent 直接接管**：目标控制面就绪后，运行在目标 \`control-plane/master\` 的 **Target-Agent** 直接完成 EPH Pod 清理与 BMH 清单迁移（当前纳管节点 **${hosts.length}** 台，活跃集群节点 **${readyCount}** 台），并推进 Worker 部署。`,
-      '- **NTP (`chronyd`) 时钟同步**：控制面同步外部 NTP，Worker 通过目标控制面 Ironic Endpoint 内网 IP 同步 NTP。',
-      `- **网络双平面与 Multi-CNI (5-CNI Mesh · 模拟基线)**：控制面 (\`eth0\`, Calico) 与数据面 (\`net1/net2\`, Kube-OVN / OVS-DPDK / SR-IOV) 严格隔离；**Kube-OVN** (\`${ovn.version}\` / OVN \`${ovn.ovn_version}\`) 已管理 **${ovn.summary.total_vpcs}** 个 VPC 与 **${ovn.summary.total_subnets}** 个逻辑子网（含 Underlay VLAN 200，已分配 **${ovn.summary.allocated_pod_vnf_ips}** 个固定 IP）。`,
-      `- **KubeVirt 3PP VNF 编排 (${kv.platform.release_milestone} · 模拟基线)**：KubeVirt \`${kv.platform.kubevirt_version}\` / CDI \`${kv.platform.cdi_version}\` 已纳管 **${kv.summary.total_vms}** 个 VNF 虚机（运行中 **${kv.summary.running_vms}** 个，已分配 **${kv.summary.allocated_vcpus}** vCPU / **${kv.summary.sriov_vf_count}** SR-IOV VF，均通过 \`ovn.kubernetes.io/logical_switch\` 绑定 Kube-OVN 子网）。`,
+      '- **AI Agent Pod 双形态运行**：`EPH-Agent` (`metal3-eph-agent-inmem`) 以内存态 Static Pod 运行在单节点 `eph-live OS` K8s 之上，`Target-Agent` (`capm3-target-agent-operator-9c41a2`) 以 Pod 运行在目标 `control-plane/master` 集群并负责跨池治理。',
+      `- **零 GitHub 离线 CAPI & 内置二进制**：已强制阻断 \`github.com\` 等公网拉取，全部 CAPI/CAPM3/BMO 清单来自 \`${airgap.airgap_capi.local_offline_repo}\`；\`eph-live OS\` 与目标 OS 镜像均已内置 \`/usr/bin/kubeadm\`、\`/usr/bin/kubelet\` 与 \`chronyd\`。`,
+      `- **全节点 chronyd 时钟层级**：\`eph-live OS\` 与目标控制面 \`master\` 同步上游外部 NTP，\`Pool 1 / Pool 2\` Worker 节点通过 **K8s Init 网络** 同步 Ironic/Master 内网 IP（\`${airgap.chronyd_topology.ironic_k8s_init_ip}\`）。`,
+      `- **混合节点池调度（Pool 1 VM VNF + Pool 2 CNF Pod · 模拟基线）**：**Pool 1**（**${pools.summary.pool1_hosts}** 节点）专用于 **KubeVirt 3PP VNF 虚机**（运行中 **${kv.summary.running_vms}/${kv.summary.total_vms}**）；**Pool 2**（**${pools.summary.pool2_hosts}** 节点）专用于 **云原生 CNF Pod**（当前 **${cnfs.summary.total_replicas}** 个就绪 Pod，挂载 Rook-Ceph External PVC **${cnfs.summary.rook_ceph_pvcs}** 个）。`,
+      `- **四平面网络与 Rook-Ceph 双网**：包含 \`K8s Init (10.240.10.0/24)\`、\`External/Data (10.250.0.0/16 · Kube-OVN ${ovn.version})\`、\`Rook-Ceph Storage Init (cluster_network 10.242.20.0/24)\` 与 \`Rook-Ceph Storage External (public_network 10.241.10.0/24)\`。当前纳管物理机 **${hosts.length}** 台，活跃 **${readyCount}** 台。`,
     ];
     if (ctx.attachments.length > 0) {
       lines.push('', `已读取附件：${ctx.attachments.map((a) => `\`${a.name}\``).join('、')}`);

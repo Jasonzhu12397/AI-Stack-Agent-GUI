@@ -92,20 +92,20 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-indigo-400 bg-indigo-950/60 border border-indigo-900/60 px-2 py-0.5 rounded flex items-center gap-1.5">
+            <span className="text-xs font-mono text-white bg-white/15 border border-white/25 px-2 py-0.5 rounded flex items-center gap-1.5">
               <ShieldCheck className="w-3 h-3" />
               P1-1: RBAC & Tenant Boundary
             </span>
-            <span className="text-xs text-slate-400">|</span>
-            <span className="text-xs text-slate-400 font-mono">Default Deny Authorization</span>
+            <span className="text-xs text-white/50">|</span>
+            <span className="text-xs text-slate-100 font-mono">Default Deny Authorization</span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">
             {t.orgTitle}
           </h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+          <p className="text-xs text-slate-100/90 mt-1 max-w-2xl">
             {t.orgSubtitle}
           </p>
         </div>
@@ -113,7 +113,7 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
         <div className="flex items-center gap-2.5">
           <button
             onClick={onRefresh}
-            className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium border border-white/25 flex items-center gap-1.5 transition cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {t.btnSync}
@@ -121,10 +121,10 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
           <button
             onClick={() => setShowInviteModal(true)}
             disabled={!canManageUsers}
-            className={`px-4 py-2 rounded-lg text-white text-xs font-medium shadow-lg flex items-center gap-2 transition ${
+            className={`px-4 py-2 rounded-lg text-white text-xs font-semibold flex items-center gap-2 transition ${
               canManageUsers
-                ? 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/30'
-                : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                ? 'bg-[#00A971] hover:bg-[#009463]'
+                : 'bg-slate-400 text-white/80 cursor-not-allowed'
             }`}
           >
             <UserPlus className="w-3.5 h-3.5" />
@@ -135,65 +135,65 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
 
       {/* Tenant Quota Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
             <span>{t.quotaBudget}</span>
-            <Coins className="w-4 h-4 text-emerald-400" />
+            <Coins className="w-4 h-4 text-[#00A971]" />
           </div>
-          <div className="text-xl font-bold text-white font-mono">
+          <div className="text-xl font-bold text-slate-900 font-mono tabular-nums">
             ${tenant?.quota.used_budget_usd.toFixed(2)} / ${tenant?.quota.monthly_budget_usd.toFixed(2)}
           </div>
-          <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
+          <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
             <div
-              className={`h-full rounded-full ${budgetPercent > 80 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+              className={`h-full rounded-full ${budgetPercent > 80 ? 'bg-amber-500' : 'bg-[#00A971]'}`}
               style={{ width: `${budgetPercent}%` }}
             ></div>
           </div>
-          <div className="text-[10px] text-slate-400 mt-1 font-mono">{budgetPercent}% consumed this billing cycle</div>
+          <div className="text-[10px] text-slate-500 mt-1 font-mono">{budgetPercent}% consumed this billing cycle</div>
         </div>
 
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
             <span>{t.quotaConcurrency}</span>
-            <Cpu className="w-4 h-4 text-cyan-400" />
+            <Cpu className="w-4 h-4 text-[#3B5F82]" />
           </div>
-          <div className="text-xl font-bold text-white font-mono">
+          <div className="text-xl font-bold text-slate-900 font-mono tabular-nums">
             {tenant?.quota.max_concurrent_runs} Max Concurrent Runs
           </div>
-          <div className="text-[10px] text-slate-400 mt-2 font-mono">
-            Plan Tier: <span className="text-indigo-400 font-semibold">{tenant?.plan}</span>
+          <div className="text-[10px] text-slate-500 mt-2 font-mono">
+            Plan Tier: <span className="text-[#00875A] font-semibold">{tenant?.plan}</span>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1.5">
+        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
             <span>Tenant Assigned Projects</span>
-            <Layers className="w-4 h-4 text-violet-400" />
+            <Layers className="w-4 h-4 text-[#00A971]" />
           </div>
-          <div className="text-xl font-bold text-white font-mono">{projects.length} Projects</div>
-          <div className="text-[10px] text-slate-400 mt-2 truncate font-mono">
+          <div className="text-xl font-bold text-slate-900 font-mono tabular-nums">{projects.length} Projects</div>
+          <div className="text-[10px] text-slate-500 mt-2 truncate font-mono">
             [{projects.map((p) => p.name).join(', ')}]
           </div>
         </div>
       </div>
 
       {/* Members & RBAC Table */}
-      <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-white">
+            <Users className="w-4 h-4 text-[#00A971]" />
+            <h2 className="text-sm font-semibold text-slate-900">
               Tenant Members & Role Bindings ({members.length})
             </h2>
           </div>
-          <span className="text-[11px] font-mono text-slate-400">
+          <span className="text-[11px] font-mono text-slate-500">
             Tenant: {tenant?.name}
           </span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-950 border-b border-slate-800 text-[11px] font-mono text-slate-400 uppercase">
+          <table className="w-full text-left text-xs text-slate-700">
+            <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-mono text-slate-500 uppercase">
               <tr>
                 <th className="px-4 py-3">Member Name / Email</th>
                 <th className="px-4 py-3">Assigned Role</th>
@@ -203,24 +203,24 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 font-mono text-[11px]">
+            <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
               {members.map((m) => {
                 const isActive = m.status === 'ACTIVE';
 
                 return (
-                  <tr key={m.id} className="hover:bg-slate-800/40 transition">
+                  <tr key={m.id} className="hover:bg-slate-50 transition">
                     <td className="px-4 py-3 font-sans">
-                      <div className="font-semibold text-white flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] font-bold text-indigo-300">
+                      <div className="font-semibold text-slate-900 flex items-center gap-2">
+                        <span className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[10px] font-bold text-[#00A971]">
                           {m.name[0]}
                         </span>
                         {m.name}
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono ml-8">{m.email}</div>
+                      <div className="text-[10px] text-slate-500 font-mono ml-8">{m.email}</div>
                     </td>
 
                     <td className="px-4 py-3">
-                      <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-indigo-300 font-bold text-[10px]">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[#3B5F82] font-bold text-[10px]">
                         {m.role}
                       </span>
                     </td>
@@ -228,17 +228,17 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                     <td className="px-4 py-3 max-w-xs">
                       <div className="flex flex-wrap gap-1">
                         {m.grants.slice(0, 3).map((g) => (
-                          <span key={g} className="px-1 py-0.2 rounded bg-slate-950 text-slate-400 text-[9px] border border-slate-800">
+                          <span key={g} className="px-1 py-0.2 rounded bg-slate-50 text-slate-600 text-[9px] border border-slate-200">
                             {g}
                           </span>
                         ))}
                         {m.grants.length > 3 && (
-                          <span className="text-[9px] text-slate-500">+{m.grants.length - 3} more</span>
+                          <span className="text-[9px] text-slate-400">+{m.grants.length - 3} more</span>
                         )}
                       </div>
                     </td>
 
-                    <td className="px-4 py-3 text-slate-400 truncate max-w-[120px]">
+                    <td className="px-4 py-3 text-slate-500 truncate max-w-[120px]">
                       {m.project_ids.join(', ')}
                     </td>
 
@@ -246,8 +246,8 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           isActive
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                            : 'bg-rose-950 text-rose-400 border border-rose-800'
+                            ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
                         }`}
                       >
                         {isActive ? t.memberStatusActive : t.memberStatusRevoked}
@@ -261,8 +261,8 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                           disabled={!canManageUsers || m.role === 'PLATFORM_ADMIN'}
                           className={`px-2.5 py-1 rounded text-[10px] font-mono transition ${
                             canManageUsers && m.role !== 'PLATFORM_ADMIN'
-                              ? 'bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-800/80'
-                              : 'bg-slate-950 text-slate-600 cursor-not-allowed border border-slate-800'
+                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                              : 'bg-slate-50 text-slate-400 cursor-not-allowed border border-slate-200'
                           }`}
                         >
                           {t.btnRevokeRole}
@@ -278,31 +278,31 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
       </div>
 
       {/* Production OIDC Security Guard Inspector */}
-      <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+      <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-sm font-semibold text-white">{t.secOidcTitle}</h3>
+            <Lock className="w-4 h-4 text-[#00A971]" />
+            <h3 className="text-sm font-semibold text-slate-900">{t.secOidcTitle}</h3>
           </div>
           <button
             onClick={handleTestOidcProductionGuard}
             disabled={testingOidc}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 transition"
+            className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200 transition cursor-pointer"
           >
             {testingOidc ? 'Verifying...' : 'Test Production Reject Guard'}
           </button>
         </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
+        <p className="text-xs text-slate-600 leading-relaxed">
           {t.secOidcDesc}
         </p>
 
         {oidcTestResult && (
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 font-mono text-xs space-y-1">
-            <div className="text-slate-400">Production Auth Boundary Response:</div>
-            <pre className="text-[11px] text-rose-400 overflow-x-auto">
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs space-y-1">
+            <div className="text-slate-500">Production Auth Boundary Response:</div>
+            <pre className="text-[11px] text-rose-700 overflow-x-auto">
               {JSON.stringify(oidcTestResult, null, 2)}
             </pre>
-            <div className="text-[10px] text-emerald-400 font-sans mt-1">
+            <div className="text-[10px] text-[#00875A] font-sans mt-1">
               Confirmed: Development identity credentials rejected with code <code>OIDC_CONFIG_INVALID</code> under production settings.
             </div>
           </div>
@@ -311,13 +311,13 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
 
       {/* Invite Member Modal */}
       {showInviteModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="max-w-md w-full bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-semibold text-white">Invite / Provision Tenant Member</h3>
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Invite / Provision Tenant Member</h3>
               <button
                 onClick={() => setShowInviteModal(false)}
-                className="text-slate-400 hover:text-white p-1 rounded"
+                className="text-slate-400 hover:text-slate-900 p-1 rounded"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -325,35 +325,35 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
 
             <form onSubmit={handleInvite} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 mb-1">Full Name</label>
+                <label className="block text-slate-700 mb-1">Full Name</label>
                 <input
                   type="text"
                   required
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="e.g. Linus Torvalds"
-                  className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-white focus:outline-none focus:border-indigo-500 font-sans"
+                  className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-900 focus:outline-none focus:bg-white focus:border-[#00A971] font-sans"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">Corporate Email</label>
+                <label className="block text-slate-700 mb-1">Corporate Email</label>
                 <input
                   type="email"
                   required
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="e.g. linus@acme-corp.internal"
-                  className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-white focus:outline-none focus:border-indigo-500 font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-900 focus:outline-none focus:bg-white focus:border-[#00A971] font-mono"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">Enterprise Role (RBAC)</label>
+                <label className="block text-slate-700 mb-1">Enterprise Role (RBAC)</label>
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as UserRole)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-white focus:outline-none focus:border-indigo-500 font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] font-mono"
                 >
                   <option value="APP_DEVELOPER">APP_DEVELOPER (Draft & Run)</option>
                   <option value="APPROVER">APPROVER (High-Risk Gates)</option>
@@ -364,11 +364,11 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">Assigned Project Scope</label>
+                <label className="block text-slate-700 mb-1">Assigned Project Scope</label>
                 <select
                   value={selectedProjects[0]}
                   onChange={(e) => setSelectedProjects([e.target.value])}
-                  className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-white focus:outline-none focus:border-indigo-500 font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] font-mono"
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -382,14 +382,14 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowInviteModal(false)}
-                  className="px-3 py-1.5 rounded bg-slate-800 text-slate-400 hover:text-white"
+                  className="px-3 py-1.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow-md shadow-indigo-600/30"
+                  className="px-4 py-1.5 rounded bg-[#00A971] hover:bg-[#009463] text-white font-medium"
                 >
                   {submitting ? 'Provisioning...' : 'Provision Member'}
                 </button>

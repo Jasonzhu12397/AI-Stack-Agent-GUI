@@ -7,6 +7,7 @@ import {
   getVendoredOfflineArtifactById,
   verifyOfflineDeploymentReadiness,
   renderCloudInitForNode,
+  getMetal3SourceBuildPlan,
 } from './metal3OfflineRepo';
 import { apiRouter } from '../server/api';
 
@@ -26,7 +27,7 @@ test('Vendored Metal3 offline repo contains EPH-Live OS, cloud-init templates, i
   const catalog = listVendoredOfflineArtifacts(process.cwd());
   assert.equal(catalog.bundle_summary.git_clone_required, false);
   assert.equal(catalog.bundle_summary.air_gapped_ready, true);
-  assert.ok(catalog.files.length >= 17, `Expected >= 17 vendored files, got ${catalog.files.length}`);
+  assert.ok(catalog.files.length >= 25, `Expected >= 25 vendored files, got ${catalog.files.length}`);
 
   for (const file of catalog.files) {
     assert.equal(file.zero_git_clone_verified, true, `Unexpected git clone in ${file.relative_path}`);
@@ -45,18 +46,41 @@ test('Vendored Metal3 offline repo contains EPH-Live OS, cloud-init templates, i
   assert.ok(ephCloudInit.content.startsWith('#cloud-config'));
   assert.ok(ephCloudInit.content.includes('write_files:'));
 
+  const sourceLock = getVendoredOfflineArtifactById('metal3_sources_lock', process.cwd());
+  assert.ok(sourceLock);
+  assert.equal(sourceLock.category, 'SOURCE_BUILD');
+  assert.ok(sourceLock.content.includes('-mod=vendor'));
+
+  const clusterctlYaml = getVendoredOfflineArtifactById('clusterctl_offline_yaml', process.cwd());
+  assert.ok(clusterctlYaml);
+  assert.equal(clusterctlYaml.category, 'CLUSTERCTL_REPO');
+  assert.ok(clusterctlYaml.content.includes('file:///opt/metal3/offline-repo/cluster-api/'));
+
   assert.equal(getVendoredOfflineArtifactById('../package.json', process.cwd()), null);
 });
 
-test('verifyOfflineDeploymentReadiness validates all 5 checks including EPH-Live OS, in-memory AI Agent Pod, and cloud-init', () => {
+test('verifyOfflineDeploymentReadiness validates all 8 checks including Metal3 source build, clusterctl local repo & hybrid pools', () => {
   const report = verifyOfflineDeploymentReadiness(process.cwd());
   assert.equal(report.verified, true);
   assert.equal(report.git_clone_found, false);
   assert.equal(report.in_memory_pod_tmpfs_verified, true);
   assert.equal(report.eph_live_os_ready, true);
   assert.ok(report.manifests_using_image_pull_never >= 4);
-  assert.equal(report.checks.length, 5);
+  assert.equal(report.checks.length, 8);
   assert.ok(report.checks.every((c) => c.passed));
+
+  const plan = getMetal3SourceBuildPlan(process.cwd());
+  assert.equal(plan.policy, 'ZERO_GITHUB_AT_DEPLOY_AND_BUILD');
+  assert.equal(plan.simulation_baseline, true);
+  assert.equal(plan.local_oci_registry, 'registry.metal3.local:5000');
+  assert.equal(plan.go_build_flags, '-mod=vendor');
+  assert.equal(plan.goproxy_offline, 'off');
+  assert.equal(plan.components.length, 6);
+  assert.equal(plan.clusterctl_providers.length, 5);
+  assert.equal(plan.deployment_phases.length, 3);
+  const ephAgentComp = plan.components.find((c) => c.name === 'eph-agent');
+  assert.ok(ephAgentComp);
+  assert.equal(ephAgentComp.staged_locally, true);
 });
 
 test('renderCloudInitForNode embeds in-memory pod YAML via #cloud-config write_files and rejects invalid hostnames', () => {
@@ -73,11 +97,35 @@ test('renderCloudInitForNode embeds in-memory pod YAML via #cloud-config write_f
   assert.match(bundle.sha256, /^[0-9a-f]{64}$/);
 
   const workerBundle = renderCloudInitForNode(
-    { node_name: 'bmh-worker-gpu-01', role: 'worker-gpu' },
+    { node_name: 'bmh-compute-worker-01', role: 'worker-pool1' },
     process.cwd(),
   );
   assert.equal(workerBundle.delivery_channel, 'CAPM3_METAL3DATA');
+  assert.equal(workerBundle.node_pool, 'pool1');
   assert.ok(workerBundle.pushed_paths.includes('/opt/metal3-offline/manifests/04-target-agent-offline-ds.yaml'));
+  assert.ok(workerBundle.pushed_paths.includes('/etc/chrony/chrony.conf'));
+  assert.ok(workerBundle.pushed_paths.includes('/etc/cluster-api/clusterctl.yaml'));
+  assert.ok(workerBundle.user_data_yaml.includes('server 10.240.10.20 iburst prefer'));
+  assert.ok(workerBundle.user_data_yaml.includes('PREBAKED_KUBEADM=/usr/bin/kubeadm'));
+  assert.ok(workerBundle.user_data_yaml.includes('PREBAKED_KUBELET=/usr/bin/kubelet'));
+  assert.ok(workerBundle.user_data_yaml.includes('ROOK_CEPH_INIT_NET=10.242.20.0/24'));
+  assert.ok(workerBundle.user_data_yaml.includes('ROOK_CEPH_EXTERNAL_NET=10.241.10.0/24'));
+  assert.ok(workerBundle.user_data_yaml.includes('file:///opt/metal3/offline-repo/cluster-api/'));
+
+  const cpBundle = renderCloudInitForNode(
+    { node_name: 'bmh-cp-master-01', role: 'control-plane' },
+    process.cwd(),
+  );
+  assert.equal(cpBundle.node_pool, 'control-plane');
+  assert.ok(cpBundle.user_data_yaml.includes('server ntp1.upstream.corp iburst'));
+  assert.ok(cpBundle.user_data_yaml.includes('bindaddress 10.240.10.20'));
+
+  const pool2Bundle = renderCloudInitForNode(
+    { node_name: 'bmh-gpu-supernode-01', role: 'worker-pool2' },
+    process.cwd(),
+  );
+  assert.equal(pool2Bundle.node_pool, 'pool2');
+  assert.ok(pool2Bundle.user_data_yaml.includes('KUBELET_NODE_LABELS=metal3.io/node-pool=pool2'));
 
   assert.throws(
     () => renderCloudInitForNode({ node_name: 'bad;node', role: 'eph-node' }, process.cwd()),
@@ -93,7 +141,15 @@ test('Metal3 offline deployment API endpoints, cloud-init render/push, and RBAC 
     const repoJson: any = await repoRes.json();
     assert.equal(repoJson.success, true);
     assert.equal(repoJson.data.bundle_summary.git_clone_required, false);
-    assert.ok(repoJson.data.files.length >= 17);
+    assert.ok(repoJson.data.files.length >= 25);
+
+    const sourceBuildRes = await fetch(`${baseUrl}/metal3/deploy/source-build`);
+    assert.equal(sourceBuildRes.status, 200);
+    const sourceBuildJson: any = await sourceBuildRes.json();
+    assert.equal(sourceBuildJson.success, true);
+    assert.equal(sourceBuildJson.data.simulation_baseline, true);
+    assert.equal(sourceBuildJson.data.components.length, 6);
+    assert.equal(sourceBuildJson.data.clusterctl_providers.length, 5);
 
     const fileRes = await fetch(`${baseUrl}/metal3/deploy/offline-repo/file?id=eph_live_ipxe`);
     assert.equal(fileRes.status, 200);
@@ -109,7 +165,7 @@ test('Metal3 offline deployment API endpoints, cloud-init render/push, and RBAC 
     assert.equal(verifyRes.status, 200);
     const verifyJson: any = await verifyRes.json();
     assert.equal(verifyJson.data.verified, true);
-    assert.equal(verifyJson.data.checks.length, 5);
+    assert.equal(verifyJson.data.checks.length, 8);
 
     const renderRes = await fetch(`${baseUrl}/metal3/deploy/cloud-init/render`, {
       method: 'POST',

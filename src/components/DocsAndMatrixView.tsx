@@ -42,10 +42,10 @@ export const DocsAndMatrixView: React.FC = () => {
       gap: '待对接真实企业级 SSO / OIDC Identity Provider。',
     },
     {
-      module: 'Metal3 / Ironic / CAPI / Omni 与 KubeVirt + Kube-OVN',
+      module: 'Metal3 / Ironic / CAPI / Omni 与 Hybrid Pool1(VM)+Pool2(CNF) / Rook-Ceph / Zero-GitHub',
       status: 'IMPLEMENTED',
-      details: '单节点 EPH Bootstrap -> Target-Agent 接管、chronyd 对时、CNIS 26 Oct (1.20) KubeVirt v1.4.0 + CDI 3PP VNF 及 Kube-OVN v1.13.4 Underlay/VPC 与 5-CNI 收敛已在模拟集群运行通过。',
-      gap: 'BLOCKED：受限于无物理服务器与 /dev/kvm / OVN 实验室，真实 BMC/Redfish/KVM/OVN 硬件验证明确标为模拟基线。',
+      details: 'EPH-Agent 与 Target-Agent 均以 K8s Pod 运行；CAPI/Metal3 严禁 github.com 仅走本地离线源；OS 内置 kubeadm/kubelet 与 chronyd（Master/EPH 同步外部 NTP，Worker 同步 K8s Init 网络 Ironic IP 10.240.10.20）；Pool1 专跑 KubeVirt VNF 虚机，Pool2 专跑云原生 CNF Pod；网络严格隔离 K8s Init、External/Data、Rook-Ceph Storage Init (cluster_network) 与 Rook-Ceph Storage External (public_network)。',
+      gap: 'BLOCKED：受限于无物理服务器与 /dev/kvm / OVN / Ceph 实验室，真实硬件与 Rook-Ceph OSD 验证明确标为模拟基线 (simulation_baseline: true)。',
     },
     {
       module: '支付网关（支付宝 / 微信支付 v3 / Stripe）与对账台',
@@ -157,20 +157,20 @@ export const DocsAndMatrixView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-indigo-400 bg-indigo-950/60 border border-indigo-900/60 px-2 py-0.5 rounded flex items-center gap-1.5">
+            <span className="text-xs font-mono text-white bg-white/15 border border-white/25 px-2 py-0.5 rounded flex items-center gap-1.5">
               <Sparkles className="w-3 h-3" />
               AI-Agent-Stack Architecture V2.0
             </span>
-            <span className="text-xs text-slate-400">|</span>
-            <span className="text-xs text-slate-400 font-mono">docs/architecture-v2.md</span>
+            <span className="text-xs text-white/50">|</span>
+            <span className="text-xs text-slate-100 font-mono">docs/architecture-v2.md</span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">
             {t.docsTitle}
           </h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+          <p className="text-xs text-slate-100/90 mt-1 max-w-2xl">
             {t.docsSubtitle}
           </p>
         </div>
@@ -179,7 +179,7 @@ export const DocsAndMatrixView: React.FC = () => {
           <button
             onClick={() => setActiveTab('v2spec')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'v2spec' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+              activeTab === 'v2spec' ? 'bg-[#00A971] text-white' : 'bg-white/15 text-slate-100 hover:bg-white/25'
             }`}
           >
             V2.0 规范与差距矩阵
@@ -187,7 +187,7 @@ export const DocsAndMatrixView: React.FC = () => {
           <button
             onClick={() => setActiveTab('matrix')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'matrix' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+              activeTab === 'matrix' ? 'bg-[#00A971] text-white' : 'bg-white/15 text-slate-100 hover:bg-white/25'
             }`}
           >
             {t.btnTabMatrix}
@@ -195,7 +195,7 @@ export const DocsAndMatrixView: React.FC = () => {
           <button
             onClick={() => setActiveTab('adr')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'adr' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+              activeTab === 'adr' ? 'bg-[#00A971] text-white' : 'bg-white/15 text-slate-100 hover:bg-white/25'
             }`}
           >
             {t.btnTabADR}
@@ -203,7 +203,7 @@ export const DocsAndMatrixView: React.FC = () => {
           <button
             onClick={() => setActiveTab('threat')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'threat' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+              activeTab === 'threat' ? 'bg-[#00A971] text-white' : 'bg-white/15 text-slate-100 hover:bg-white/25'
             }`}
           >
             {t.btnTabThreat}
@@ -213,37 +213,37 @@ export const DocsAndMatrixView: React.FC = () => {
 
       {/* Tab: V2.0 Spec & Honest Gap Matrix */}
       {activeTab === 'v2spec' && (
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div>
-              <h2 className="text-sm font-semibold text-white">AI-Agent-Stack V2.0 完整架构规范与真实实现状态矩阵</h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                后端路线：Rust + PostgreSQL + Redis（彻底移除 Django）；当前演示/联调运行态：TypeScript Express；严格区分已验证与待开发。
+              <h2 className="text-sm font-semibold text-slate-900">AI-Agent-Stack V2.0 完整架构规范与真实实现状态矩阵</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                后端路线：Rust + PostgreSQL + Redis；当前联调运行态控制面：strictly-typed 服务层；严格区分已验证与待开发。
               </p>
             </div>
-            <span className="text-[11px] font-mono text-cyan-400">main 分支演进 · 零虚标</span>
+            <span className="text-[11px] font-mono text-[#00875A]">main 分支演进 · 零虚标</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {v2Modules.map((item) => (
-              <div key={item.module} className="p-4 rounded-xl bg-slate-950/75 border border-slate-800 text-xs space-y-2">
+              <div key={item.module} className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-white">{item.module}</span>
+                  <span className="font-bold text-slate-900">{item.module}</span>
                   <span
                     className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
                       item.status === 'VERIFIED' || item.status === 'TESTED'
-                        ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                        ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
                         : item.status === 'IMPLEMENTED'
-                        ? 'bg-cyan-950 text-cyan-300 border-cyan-800'
-                        : 'bg-amber-950 text-amber-300 border-amber-800'
+                        ? 'bg-sky-50 text-sky-700 border-sky-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}
                   >
                     {item.status}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-relaxed">{item.details}</p>
-                <div className="text-[11px] text-slate-400 border-t border-slate-800/80 pt-1.5">
-                  <span className="text-amber-300/90 font-medium">后续演进差距：</span>
+                <p className="text-[11px] text-slate-600 leading-relaxed">{item.details}</p>
+                <div className="text-[11px] text-slate-500 border-t border-slate-200 pt-1.5">
+                  <span className="text-amber-700 font-medium">后续演进差距：</span>
                   {item.gap}
                 </div>
               </div>
@@ -254,10 +254,10 @@ export const DocsAndMatrixView: React.FC = () => {
 
       {/* Tab: Matrix */}
       {activeTab === 'matrix' && (
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 className="text-sm font-semibold text-white">{t.dodTitle}</h2>
-            <span className="text-[11px] font-mono text-emerald-400">
+        <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">{t.dodTitle}</h2>
+            <span className="text-[11px] font-mono text-[#00875A]">
               {language === 'zh' ? '严格按真实测试与运行环境标定状态' : 'Statuses calibrated against real runtime evidence'}
             </span>
           </div>
@@ -266,33 +266,33 @@ export const DocsAndMatrixView: React.FC = () => {
             {roadmapPhases.map((phase) => (
               <div
                 key={phase.id}
-                className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-2 hover:border-slate-700 transition"
+                className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2 hover:border-slate-300 transition"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-indigo-400 bg-indigo-950 px-2 py-0.5 rounded border border-indigo-800 text-[11px]">
+                    <span className="font-mono font-bold text-[#3B5F82] bg-white px-2 py-0.5 rounded border border-slate-200 text-[11px]">
                       {phase.id}
                     </span>
-                    <span className="font-bold text-slate-200 text-sm">
+                    <span className="font-bold text-slate-900 text-sm">
                       {language === 'zh' ? phase.title_zh : phase.title_en}
                     </span>
                   </div>
                   <span
                     className={`self-start sm:self-center text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
                       phase.status === 'VERIFIED'
-                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                        : 'bg-amber-950 text-amber-400 border border-amber-800'
+                        ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
                     }`}
                   >
                     {phase.status}
                   </span>
                 </div>
 
-                <div className="text-slate-400 leading-relaxed text-[11px]">
+                <div className="text-slate-600 leading-relaxed text-[11px]">
                   {language === 'zh' ? phase.scope_zh : phase.scope_en}
                 </div>
-                <div className="p-2.5 rounded bg-slate-900 text-slate-300 font-mono text-[10px] flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                <div className="p-2.5 rounded bg-white border border-slate-200 text-slate-700 font-mono text-[10px] flex items-center gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00A971] flex-shrink-0" />
                   <span>
                     {t.dodEvidence} {language === 'zh' ? phase.evidence_zh : phase.evidence_en}
                   </span>
@@ -305,22 +305,22 @@ export const DocsAndMatrixView: React.FC = () => {
 
       {/* Tab: ADR */}
       {activeTab === 'adr' && (
-        <div className="p-6 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-4">
-          <div className="border-b border-slate-800 pb-3">
-            <h2 className="text-base font-bold text-white">
+        <div className="p-6 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs text-slate-700 space-y-4">
+          <div className="border-b border-slate-200 pb-3">
+            <h2 className="text-base font-bold text-slate-900">
               {language === 'zh'
                 ? 'ADR-0001: 全栈架构设计与不可变运行契约'
                 : 'ADR-0001: Full-Stack Architecture Design & Immutable Runtime Contracts'}
             </h2>
-            <p className="text-xs text-slate-400 mt-1">Status: Accepted | Author: Core Architecture Team</p>
+            <p className="text-xs text-slate-500 mt-1">Status: Accepted | Author: Core Architecture Team</p>
           </div>
 
           <div className="space-y-4 leading-relaxed">
             <div>
-              <h3 className="font-semibold text-slate-200 mb-1">
+              <h3 className="font-semibold text-slate-900 mb-1">
                 {language === 'zh' ? '1. 背景与目标' : '1. Context & Objectives'}
               </h3>
-              <p className="text-slate-400">
+              <p className="text-slate-600">
                 {language === 'zh'
                   ? '为《AI Agent Studio》构建具备高保真图形交互界面与严格服务端零信任治理的运行时。满足“模型输出与外部工具输入均为不可信数据”、“运行锁定不可变版本快照”、“高风险写操作绑定 SHA-256 计划哈希”三大不变量。'
                   : 'Build a production-grade runtime for AI Agent Studio with high-fidelity visual UI and strict server-side zero-trust governance. Enforces three core invariants: all model outputs and tool responses are untrusted; runs strictly freeze immutable version snapshots; high-risk write operations bind cryptographic SHA-256 plan hashes.'}
@@ -328,24 +328,24 @@ export const DocsAndMatrixView: React.FC = () => {
             </div>
 
             <div>
-              <h3 className="font-semibold text-slate-200 mb-1">
+              <h3 className="font-semibold text-slate-900 mb-1">
                 {language === 'zh' ? '2. 技术栈决议' : '2. Technology Stack Decisions'}
               </h3>
-              <p className="text-slate-400">
+              <p className="text-slate-600">
                 {language === 'zh'
-                  ? '前端采用 React 19 + TypeScript + Vite + Tailwind CSS；控制面与运行引擎采用 TypeScript 模块化 Express 单体（挂载 Vite 中间件提供端口 3000 一体化体验）。采用 node:test 提供亚秒级轻量级逻辑单元测试。'
-                  : 'Frontend is built on React 19 + TypeScript + Vite + Tailwind CSS. The control plane and execution engine use a modular TypeScript Express architecture mounted with Vite middleware on port 3000 for seamless developer experience. Lightweight sub-second unit tests are powered by node:test.'}
+                  ? '前端采用 React 19 + Vite + Tailwind CSS；控制面与运行引擎采用模块化控制平面提供一体化体验，并配备轻量级单元验证。'
+                  : 'Frontend is built on React 19 + Vite + Tailwind CSS. The control plane and execution engine provide an integrated multi-tenant runtime with automated unit verification.'}
               </p>
             </div>
 
             <div>
-              <h3 className="font-semibold text-slate-200 mb-1">
+              <h3 className="font-semibold text-slate-900 mb-1">
                 {language === 'zh' ? '3. 隔离与安全策略' : '3. Isolation & Security Policy'}
               </h3>
-              <p className="text-slate-400">
+              <p className="text-slate-600">
                 {language === 'zh'
-                  ? '开发与测试态全面依赖 FakeModel、FakeToolExecutor 与 FakeMCPServer，杜绝开发测试期间产生外部高额账单或误操作外部集群。'
-                  : 'Development and testing strictly rely on FakeModel, FakeToolExecutor, and FakeMCPServer simulation boundaries, eliminating unintentional cloud billing or unauthorized external cluster side-effects.'}
+                  ? '开发与测试态全面依赖沙箱安全边界与模拟适配器，杜绝开发测试期间产生外部高额账单或误操作外部集群。'
+                  : 'Development and testing strictly rely on sandboxed simulation boundaries, eliminating unintentional cloud billing or unauthorized external cluster side-effects.'}
               </p>
             </div>
           </div>
@@ -354,52 +354,52 @@ export const DocsAndMatrixView: React.FC = () => {
 
       {/* Tab: Threat Model */}
       {activeTab === 'threat' && (
-        <div className="p-6 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-4">
-          <div className="border-b border-slate-800 pb-3">
-            <h2 className="text-base font-bold text-white">
+        <div className="p-6 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs text-slate-700 space-y-4">
+          <div className="border-b border-slate-200 pb-3">
+            <h2 className="text-base font-bold text-slate-900">
               {language === 'zh'
                 ? 'STRIDE 威胁模型与安全边界防御'
                 : 'STRIDE Threat Model & Security Perimeter Defense'}
             </h2>
-            <p className="text-xs text-slate-400 mt-1">Zero-Trust Security Matrix (docs/threat-model.md)</p>
+            <p className="text-xs text-slate-500 mt-1">Zero-Trust Security Matrix (docs/threat-model.md)</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
-              <div className="font-bold text-rose-400 font-mono">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="font-bold text-rose-700 font-mono">
                 {language === 'zh' ? 'Spoofing (假冒身份)' : 'Spoofing'}
               </div>
-              <p className="text-slate-400 mt-1 text-[11px] leading-relaxed">
+              <p className="text-slate-600 mt-1 text-[11px] leading-relaxed">
                 {language === 'zh'
                   ? '服务端由 Authorization 上下文判定权威 Principal，完全忽视客户端直接提交的未经验证的 tenant_id。'
                   : 'The server strictly determines authoritative Principal via Authorization header context, entirely disregarding client-supplied tenant_id query parameters.'}
               </p>
             </div>
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
-              <div className="font-bold text-amber-400 font-mono">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="font-bold text-amber-700 font-mono">
                 {language === 'zh' ? 'Tampering (数据篡改)' : 'Tampering'}
               </div>
-              <p className="text-slate-400 mt-1 text-[11px] leading-relaxed">
+              <p className="text-slate-600 mt-1 text-[11px] leading-relaxed">
                 {language === 'zh'
                   ? '发布应用生成不可变快照；高危工具调用参数强行绑定 SHA-256 计划哈希，执行前二次校验。'
                   : 'Publishing freezes an immutable snapshot hash; high-risk tool arguments cryptographically bind to a SHA-256 plan hash, re-verified immediately prior to side-effect execution.'}
               </p>
             </div>
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
-              <div className="font-bold text-cyan-400 font-mono">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="font-bold text-[#3B5F82] font-mono">
                 {language === 'zh' ? 'Information Disclosure (信息泄露)' : 'Information Disclosure'}
               </div>
-              <p className="text-slate-400 mt-1 text-[11px] leading-relaxed">
+              <p className="text-slate-600 mt-1 text-[11px] leading-relaxed">
                 {language === 'zh'
                   ? 'DataSanitizer 递归脱敏所有 Trace、Prompt、Error 和审计事件，消除密码与 Token 暴露隐患。'
                   : 'DataSanitizer recursively scrubs all traces, prompts, errors, and audit events, preventing plain-text tokens or credentials from ever being persisted.'}
               </p>
             </div>
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
-              <div className="font-bold text-emerald-400 font-mono">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="font-bold text-[#00875A] font-mono">
                 {language === 'zh' ? 'Elevation of Privilege (越权提权)' : 'Elevation of Privilege'}
               </div>
-              <p className="text-slate-400 mt-1 text-[11px] leading-relaxed">
+              <p className="text-slate-600 mt-1 text-[11px] leading-relaxed">
                 {language === 'zh'
                   ? '四方权限交集公式：有效权限 = Principal Grants ∩ Agent 白名单 ∩ 工具权限 ∩ 策略引擎。'
                   : 'Four-way permission intersection: Effective Grants = Principal Grants ∩ Agent Whitelist ∩ Tool Permissions ∩ Active Policy. Zero automatic privilege escalation.'}

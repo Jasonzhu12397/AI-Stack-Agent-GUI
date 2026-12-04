@@ -31,14 +31,18 @@ write_files:
             effect: NoSchedule
         containers:
           - name: eph-agent
-            image: registry.enterprise.internal/metal3/eph-agent:v2.4.0-go
+            image: registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0
             imagePullPolicy: Never
-            command: ["/bin/eph-agent"]
+            command: ["/usr/local/bin/eph-agent"]
             env:
               - name: EPH_LIVE_OS
                 value: "true"
               - name: EPH_RUNTIME_MODE
                 value: "RAM_TMPFS"
+              - name: IRONIC_ENDPOINT
+                value: "http://10.240.10.20:6385/v1"
+              - name: GITHUB_ACCESS
+                value: "false"
               - name: OFFLINE_AIRGAP
                 value: "true"
             securityContext:
@@ -71,6 +75,16 @@ write_files:
               medium: Memory
               sizeLimit: 64Mi
 
+  - path: /etc/chrony/chrony.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # EPH-Live OS chronyd: Sync strictly from upstream external NTP
+      server ntp1.upstream.corp iburst
+      server ntp2.upstream.corp iburst
+      makestep 1.0 3
+      rtcsync
+
   - path: /etc/metal3-offline/runtime.env
     owner: root:root
     permissions: "0644"
@@ -78,9 +92,14 @@ write_files:
       EPH_LIVE_OS=true
       EPH_RUNTIME_MODE=RAM_TMPFS
       OFFLINE_AIRGAP=true
+      GITHUB_ACCESS=false
       GIT_CLONE_REQUIRED=false
+      PREBAKED_KUBEADM=/usr/bin/kubeadm
+      PREBAKED_KUBELET=/usr/bin/kubelet
+      IRONIC_K8S_INIT_IP=10.240.10.20
 
 runcmd:
+  - [ bash, -c, "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet && systemctl enable --now chronyd || true" ]
   - [ bash, -c, "mkdir -p /run/eph-agent /var/lib/dnsmasq /tftpboot && mountpoint -q /run/eph-agent || mount -t tmpfs -o size=128M tmpfs /run/eph-agent" ]
   - [ bash, -c, "if [ -d /opt/metal3-offline/images ]; then for t in /opt/metal3-offline/images/*.tar; do [ -e \"$t\" ] && ctr -n k8s.io images import \"$t\"; done; fi" ]
   - [ bash, -c, "systemctl daemon-reload && systemctl restart kubelet || true" ]

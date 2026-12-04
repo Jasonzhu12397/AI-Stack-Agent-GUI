@@ -156,15 +156,15 @@ export const MCPRagGovernancePanel: React.FC = () => {
       {/* Row 1: P5-1 MCP JSON-RPC 2.0 Sandbox & P5-2 Skills */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* P5-1 MCP Server Inspector */}
-        <div className="lg:col-span-7 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div className="lg:col-span-7 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Server className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-semibold text-white">
+              <Server className="w-4 h-4 text-[#00A971]" />
+              <h3 className="text-sm font-semibold text-slate-900">
                 {language === 'zh' ? 'P5-1 MCP 协议栈沙箱 (JSON-RPC 2.0)' : 'P5-1 Sandboxed MCP Protocol (JSON-RPC 2.0)'}
               </h3>
             </div>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-950/70 text-amber-300 border border-amber-800">
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
               Untrusted Description Isolation
             </span>
           </div>
@@ -176,8 +176,8 @@ export const MCPRagGovernancePanel: React.FC = () => {
                 onClick={() => setSelectedServerId(srv.id || srv.name)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-mono border transition cursor-pointer ${
                   selectedServerId === (srv.id || srv.name)
-                    ? 'bg-indigo-600 border-indigo-500 text-white font-semibold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    ? 'bg-[#00A971] border-[#00A971] text-white font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
                 {srv.name}
@@ -189,36 +189,36 @@ export const MCPRagGovernancePanel: React.FC = () => {
             {serverTools.map(tool => (
               <div
                 key={tool.name}
-                className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs"
+                className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-mono font-semibold text-white">
+                  <div className="font-mono font-semibold text-slate-900">
                     {tool.name}
-                    <span className="ml-2 text-[10px] text-slate-400 font-normal">
+                    <span className="ml-2 text-[10px] text-slate-500 font-normal">
                       Perm: {tool.required_permission}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
                         tool.risk_level === 'HIGH'
-                          ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                          : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-emerald-50 text-[#00875A] border-emerald-200'
                       }`}
                     >
                       {tool.risk_level}
                     </span>
                     <button
                       onClick={() => handleInvokeMcpTool(tool.name)}
-                      className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
+                      className="px-2.5 py-1 rounded bg-[#00A971] hover:bg-[#009463] text-white text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>{language === 'zh' ? 'RPC 调用' : 'Invoke'}</span>
                     </button>
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-300">{tool.safe_description}</p>
-                <div className="text-[10px] font-mono text-amber-300/90 flex items-center gap-1.5">
+                <p className="text-[11px] text-slate-600">{tool.safe_description}</p>
+                <div className="text-[10px] font-mono text-amber-700 flex items-center gap-1.5">
                   <Shield className="w-3 h-3 shrink-0" />
                   <span>{tool.untrusted_warning}</span>
                 </div>
@@ -227,11 +227,11 @@ export const MCPRagGovernancePanel: React.FC = () => {
           </div>
 
           {mcpInvokeResult && (
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono space-y-1">
-              <div className="text-slate-400">
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono space-y-1">
+              <div className="text-slate-600 font-semibold">
                 JSON-RPC Result ({selectedMcpTool} • HTTP {mcpInvokeResult.status}):
               </div>
-              <pre className="text-cyan-300 overflow-x-auto max-h-40">
+              <pre className="text-slate-800 overflow-x-auto max-h-40">
                 {JSON.stringify(mcpInvokeResult.payload, null, 2)}
               </pre>
             </div>
@@ -239,47 +239,47 @@ export const MCPRagGovernancePanel: React.FC = () => {
         </div>
 
         {/* P5-2 Versioned Agent Skills */}
-        <div className="lg:col-span-5 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="lg:col-span-5 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-white">
+              <Layers className="w-4 h-4 text-[#3B5F82]" />
+              <h3 className="text-sm font-semibold text-slate-900">
                 {language === 'zh' ? 'P5-2 版本化技能挂载 (Skills Registry)' : 'P5-2 Versioned Skills Registry'}
               </h3>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">{skills.length} Skills</span>
+            <span className="text-[10px] font-mono text-slate-500">{skills.length} Skills</span>
           </div>
 
           {mountStatus && (
-            <div className="p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-800 text-xs text-emerald-300 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#00A971]" />
               <span>{mountStatus}</span>
             </div>
           )}
 
           <div className="space-y-3">
             {skills.map(sk => (
-              <div key={sk.id} className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+              <div key={sk.id} className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-white">
+                    <div className="font-semibold text-slate-900">
                       {sk.name}{' '}
-                      <span className="font-mono text-[10px] text-cyan-300">{sk.version}</span>
+                      <span className="font-mono text-[10px] text-[#3B5F82]">{sk.version}</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{sk.description}</p>
+                    <p className="text-[11px] text-slate-600 mt-0.5">{sk.description}</p>
                   </div>
                   <button
                     onClick={() => handleMountSkill(sk.id)}
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-medium transition cursor-pointer shrink-0"
+                    className="px-2.5 py-1 rounded bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer shrink-0"
                   >
                     {language === 'zh' ? '挂载至 Agent' : 'Mount'}
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                  <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
                     {sk.sandbox_mode}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-indigo-300">
+                  <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#3B5F82]">
                     Mounted: {(sk.mounted_agents || []).join(', ')}
                   </span>
                 </div>
@@ -292,15 +292,15 @@ export const MCPRagGovernancePanel: React.FC = () => {
       {/* Row 2: P5-3 ACL RAG Knowledge Search & P6-1 Read-Only Enterprise Connectors */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* P5-3 ACL-Filtered RAG Search */}
-        <div className="lg:col-span-7 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="lg:col-span-7 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Database className="w-4 h-4 text-violet-400" />
-              <h3 className="text-sm font-semibold text-white">
+              <Database className="w-4 h-4 text-[#3B5F82]" />
+              <h3 className="text-sm font-semibold text-slate-900">
                 {language === 'zh' ? 'P5-3 租户 ACL 隔离知识检索 (RAG)' : 'P5-3 Tenant-ACL Isolated RAG Search'}
               </h3>
             </div>
-            <span className="text-[10px] font-mono text-emerald-300">Tenant Boundary Enforced</span>
+            <span className="text-[10px] font-mono text-[#00875A] font-medium">Tenant Boundary Enforced</span>
           </div>
 
           <form onSubmit={handleRagSearch} className="flex gap-2">
@@ -309,11 +309,11 @@ export const MCPRagGovernancePanel: React.FC = () => {
               value={ragQuery}
               onChange={e => setRagQuery(e.target.value)}
               placeholder={language === 'zh' ? '输入检索词 (例如: cni, upgrade, beta)' : 'Query corpus (e.g. cni, upgrade, beta)'}
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+              className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
               <span>{language === 'zh' ? '检索' : 'Search'}</span>
@@ -322,24 +322,24 @@ export const MCPRagGovernancePanel: React.FC = () => {
 
           {ragResponse && (
             <div className="space-y-2.5 text-xs">
-              <div className="text-[11px] font-mono text-slate-400">
+              <div className="text-[11px] font-mono text-slate-500">
                 Scope: {ragResponse.tenant_id} / {ragResponse.project_id} — Hits: {ragResponse.data?.length ?? 0}
               </div>
               {Array.isArray(ragResponse.data) && ragResponse.data.length > 0 ? (
                 ragResponse.data.map((hit: any) => (
-                  <div key={hit.document_id} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
+                  <div key={hit.document_id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">{hit.title}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">
+                      <span className="font-semibold text-slate-900">{hit.title}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
                         UNTRUSTED_DATA • {hit.relevance_score}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-300">{hit.snippet}</p>
-                    <div className="text-[10px] font-mono text-cyan-400">Source: {hit.source_uri}</div>
+                    <p className="text-[11px] text-slate-700">{hit.snippet}</p>
+                    <div className="text-[10px] font-mono text-[#3B5F82]">Source: {hit.source_uri}</div>
                   </div>
                 ))
               ) : (
-                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 font-mono text-[11px]">
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 font-mono text-[11px]">
                   {language === 'zh'
                     ? '当前租户权限下无匹配文档（跨租户敏感语料如 tenant_beta_labs 已被严格隔离拦截）。'
                     : 'No authorized documents matched inside current tenant ACL (cross-tenant secrets isolated).'}
@@ -350,15 +350,15 @@ export const MCPRagGovernancePanel: React.FC = () => {
         </div>
 
         {/* P6-1 Enterprise Read-Only Connector Contract */}
-        <div className="lg:col-span-5 p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="lg:col-span-5 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
-              <Link2 className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-white">
+              <Link2 className="w-4 h-4 text-[#3B5F82]" />
+              <h3 className="text-sm font-semibold text-slate-900">
                 {language === 'zh' ? 'P6-1 企业只读连接器契约校验' : 'P6-1 Enterprise Read-Only Connectors'}
               </h3>
             </div>
-            <span className="text-[10px] font-mono text-cyan-300">Strict Read-Only</span>
+            <span className="text-[10px] font-mono text-[#3B5F82]">Strict Read-Only</span>
           </div>
 
           <div className="flex gap-2">
@@ -368,8 +368,8 @@ export const MCPRagGovernancePanel: React.FC = () => {
                 onClick={() => setEnterpriseProvider(p)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-mono border capitalize transition cursor-pointer ${
                   enterpriseProvider === p
-                    ? 'bg-indigo-600 border-indigo-500 text-white font-semibold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    ? 'bg-[#00A971] border-[#00A971] text-white font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
                 {p}
@@ -380,13 +380,13 @@ export const MCPRagGovernancePanel: React.FC = () => {
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => handleEnterpriseQuery('read')}
-              className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium transition cursor-pointer"
             >
               {language === 'zh' ? '执行只读契约查询 (Read)' : 'Query Read-Only'}
             </button>
             <button
               onClick={() => handleEnterpriseQuery('write')}
-              className="px-3.5 py-2 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-200 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
               <span>{language === 'zh' ? '测试写操作拦截 (Write Reject)' : 'Verify Write Rejection'}</span>
@@ -394,11 +394,11 @@ export const MCPRagGovernancePanel: React.FC = () => {
           </div>
 
           {enterpriseResult && (
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono space-y-1">
-              <div className="text-slate-400">
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono space-y-1">
+              <div className="text-slate-600 font-semibold">
                 Action: {enterpriseResult.action.toUpperCase()} • HTTP {enterpriseResult.status}
               </div>
-              <pre className="text-slate-200 overflow-x-auto max-h-44">
+              <pre className="text-slate-800 overflow-x-auto max-h-44">
                 {JSON.stringify(enterpriseResult.payload, null, 2)}
               </pre>
             </div>

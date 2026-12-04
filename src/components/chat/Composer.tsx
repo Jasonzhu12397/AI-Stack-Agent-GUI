@@ -193,8 +193,8 @@ export const Composer: React.FC<ComposerProps> = ({
 
   return (
     <div
-      className={`shrink-0 border-t border-slate-800/80 bg-slate-950/95 px-4 sm:px-8 py-3 transition-colors ${
-        dragOver ? 'ring-2 ring-indigo-500/60 bg-indigo-950/20' : ''
+      className={`shrink-0 border-t border-slate-200 bg-white px-4 sm:px-8 py-3 transition-colors ${
+        dragOver ? 'ring-2 ring-[#00A971]/60 bg-emerald-50/40' : ''
       }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -208,7 +208,7 @@ export const Composer: React.FC<ComposerProps> = ({
       }}
     >
       <div className="max-w-4xl mx-auto">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 focus-within:border-indigo-500/60 transition-colors p-3 space-y-2.5">
+        <div className="rounded-2xl border border-slate-300 bg-white focus-within:border-[#00A971] shadow-2xs transition-colors p-3 space-y-2.5">
           {/* Active Context Tags (Attachments, Knowledge Refs, Skills, Plugins) */}
           {(attachments.length > 0 ||
             knowledgeRefs.length > 0 ||
@@ -220,23 +220,23 @@ export const Composer: React.FC<ComposerProps> = ({
                   key={att.localId}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
                     att.status === 'failed'
-                      ? 'border-rose-700/70 bg-rose-950/40 text-rose-200'
-                      : 'border-slate-700 bg-slate-950/70 text-slate-200'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
                   }`}
                 >
                   {att.status === 'failed' ? (
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                   ) : (
-                    <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <FileText className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />
                   )}
                   <span className="truncate max-w-[140px]">{att.name}</span>
-                  {att.status === 'uploading' && <span className="text-[11px] text-cyan-400">上传中…</span>}
+                  {att.status === 'uploading' && <span className="text-[11px] text-[#3B5F82]">上传中…</span>}
                   {att.status === 'failed' && att.retryFile && (
                     <button
                       type="button"
                       onClick={() => void uploadSingleFile(att.retryFile!, att.localId)}
                       title={att.errorMessage}
-                      className="inline-flex items-center gap-0.5 text-[11px] text-rose-300 hover:text-white underline"
+                      className="inline-flex items-center gap-0.5 text-[11px] text-rose-600 hover:text-rose-800 underline"
                     >
                       <RefreshCw className="w-3 h-3" />
                       重试
@@ -248,7 +248,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     onClick={() =>
                       onChangeAttachments((prev) => prev.filter((item) => item.localId !== att.localId))
                     }
-                    className="text-slate-400 hover:text-white"
+                    className="text-slate-400 hover:text-slate-800"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -258,15 +258,15 @@ export const Composer: React.FC<ComposerProps> = ({
               {knowledgeRefs.map((kref) => (
                 <div
                   key={kref.document_id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-cyan-800/60 bg-cyan-950/30 text-cyan-200"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-800"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <BookOpen className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                   <span className="truncate max-w-[160px]">{kref.title}</span>
                   <button
                     type="button"
                     aria-label={`移除资料引用 ${kref.title}`}
                     onClick={() => onToggleKnowledgeRef(kref)}
-                    className="text-cyan-300 hover:text-white"
+                    className="text-sky-600 hover:text-sky-900"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -278,15 +278,15 @@ export const Composer: React.FC<ComposerProps> = ({
                 return (
                   <div
                     key={sid}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-indigo-700/60 bg-indigo-950/40 text-indigo-200"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-100 text-slate-800"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />
                     <span>{s?.name || sid}</span>
                     <button
                       type="button"
                       aria-label={`移除技能 ${s?.name || sid}`}
                       onClick={() => onToggleSkill(sid)}
-                      className="text-indigo-300 hover:text-white"
+                      className="text-slate-500 hover:text-slate-900"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -299,15 +299,15 @@ export const Composer: React.FC<ComposerProps> = ({
                 return (
                   <div
                     key={tid}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-700/60 bg-emerald-950/40 text-emerald-200"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-[#00875A]"
                   >
-                    <Plug className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Plug className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
                     <span>{t?.name || tid}</span>
                     <button
                       type="button"
                       aria-label={`移除插件 ${t?.name || tid}`}
                       onClick={() => onToggleTool(tid)}
-                      className="text-emerald-300 hover:text-white"
+                      className="text-emerald-700 hover:text-emerald-900"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -329,7 +329,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 ? '向外部 AI 发送任何问题、编程与修 Bug 请求或文档分析… (Enter 发送，Shift+Enter 换行)'
                 : '输入问答内容、资料分析请求，或下发 EPH / Target-Agent 集群与工作流任务… (Enter 发送，Shift+Enter 换行)'
             }
-            className="w-full resize-none bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none leading-relaxed max-h-40"
+            className="w-full resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none leading-relaxed max-h-40"
           />
 
           <input
@@ -344,7 +344,7 @@ export const Composer: React.FC<ComposerProps> = ({
           />
 
           {/* Bottom Control Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
             <div className="flex flex-wrap items-center gap-1.5">
               <AttachmentPicker
                 collections={collections}
@@ -413,7 +413,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   onSelectExecutionMode((modePart as any) || 'auto');
                   onSelectModel(modelPart || 'auto');
                 }}
-                className="h-8 max-w-[220px] px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 truncate"
+                className="h-8 max-w-[220px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:outline-none focus:border-[#00A971] truncate"
               >
                 <option value="auto::auto">Auto (智能自动路由)</option>
                 <option value="deep::auto">Auto · 深度推理档位</option>
@@ -457,8 +457,8 @@ export const Composer: React.FC<ComposerProps> = ({
                   onClick={onSend}
                   className={`h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                     canSend
-                      ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      ? 'bg-[#00A971] hover:bg-[#009463] text-white'
+                      : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
                   }`}
                 >
                   <Send className="w-3.5 h-3.5" />

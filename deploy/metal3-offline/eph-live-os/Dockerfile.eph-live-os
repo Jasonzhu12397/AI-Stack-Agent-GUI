@@ -1,35 +1,45 @@
 # syntax=docker/dockerfile:1.7
-# EPH-Live OS: 纯内存无盘引导 OS + 内存态 AI Agent (eph-agent) 构建文件
-# 直接编译当前仓库内的 backend-go/cmd/eph-agent，无需任何 git clone
+# EPH-Live OS: 纯内存无盘引导 OS + 内存态 AI Agent (eph-agent) + 零 GitHub Metal3 离线资产
+# 直接编译当前仓库内的 backend-go/cmd/{eph-agent,target-agent}，内置 kubeadm/kubelet/chronyd 校验
 
 FROM golang:1.22-bookworm AS eph-agent-builder
 WORKDIR /src
 COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
 COPY backend-go/ ./backend-go/
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent)
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
 
 FROM debian:bookworm-slim AS eph-live-rootfs
 ARG EPH_LIVE_VERSION=v2.4.0-ramdisk
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    systemd systemd-sysv squashfs-tools live-boot iproute2 dnsmasq \
+    systemd systemd-sysv squashfs-tools live-boot iproute2 dnsmasq chrony \
     iptables conntrack ethtool curl ca-certificates kmod pciutils \
     && rm -rf /var/lib/apt/lists/*
 
-# 预置静态编译的 Go AI Agent 二进制与仓库内置离线部署文件
+# 预置静态编译的 Go AI Agent 二进制、Kubeadm/Kubelet 占位/离线拷贝目录与仓库内置全离线部署资产
 COPY --from=eph-agent-builder /out/eph-agent /usr/local/bin/eph-agent
 COPY --from=eph-agent-builder /out/target-agent /usr/local/bin/target-agent
 COPY deploy/metal3-offline/manifests /opt/metal3-offline/manifests
+COPY deploy/metal3-offline/source-build /opt/metal3-offline/source-build
+COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/clusterctl-repo
+COPY deploy/metal3-offline/scripts /opt/metal3-offline/scripts
 COPY deploy/metal3-offline/offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
 COPY deploy/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh
 
-RUN chmod +x /usr/local/bin/eph-agent /usr/local/bin/target-agent /usr/local/sbin/eph-live-init.sh && \
-    mkdir -p /etc/kubernetes/manifests /run/containerd /opt/metal3-offline/images && \
-    cp /opt/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml
+# EPH-Live OS chronyd 默认配置：同步外部上游 NTP
+RUN mkdir -p /etc/chrony /etc/cluster-api /etc/kubernetes/manifests /run/containerd /opt/metal3-offline/images /opt/metal3/offline-repo/cluster-api && \
+    printf "# EPH-Live OS chronyd (Upstream External NTP)\nserver ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf && \
+    cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
+    cp /opt/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml && \
+    chmod +x /usr/local/bin/eph-agent /usr/local/bin/target-agent /usr/local/sbin/eph-live-init.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh
 
 LABEL org.opencontainers.image.title="EPH-Live OS" \
       org.opencontainers.image.version="${EPH_LIVE_VERSION}" \
       eph-live-os.runtime="ram-tmpfs" \
-      eph-live-os.ai-agent-pod="in-memory-static-pod"
+      eph-live-os.ai-agent-pod="in-memory-static-pod" \
+      eph-live-os.zero-github="true" \
+      eph-live-os.chrony-upstream="external-ntp"

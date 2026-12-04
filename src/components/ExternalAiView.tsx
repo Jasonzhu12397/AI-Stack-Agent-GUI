@@ -230,39 +230,64 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Architecture Separation Banner */}
-      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-800 text-indigo-300">
-              <Globe className="w-3.5 h-3.5" />
-              External AI Gateway & Registry
-            </span>
-            <span className="text-slate-500">独立于 Model Provider 与 Internal Agent</span>
+      {/* Architecture Separation Banner + KPI Strip */}
+      <div className="rounded-2xl overflow-hidden border border-[#365779] shadow-sm">
+        <div className="p-6 bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-white/10 border border-white/25 text-emerald-100">
+                <Globe className="w-3.5 h-3.5 text-emerald-300" />
+                External AI Gateway & Registry
+              </span>
+              <span className="text-slate-100/80">独立于 Model Provider 与 Internal Agent</span>
+            </div>
+            <h2 className="text-lg font-bold text-white">External AI 外部 Agent 接入与安全治理平台</h2>
+            <p className="text-xs text-slate-100/90 max-w-3xl leading-relaxed">
+              支持接入第三方 A2A / MCP / OpenAPI / REST / Webhook / OpenAI-Compatible 外部 Agent；强制执行 SSRF 阻断、服务端 Vault 密钥隔离、工具白名单、项目隔离与原子日预算预留。
+            </p>
           </div>
-          <h2 className="text-lg font-bold text-white">External AI 外部 Agent 接入与安全治理平台</h2>
-          <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
-            支持接入第三方 A2A / MCP / OpenAPI / REST / Webhook / OpenAI-Compatible 外部 Agent；强制执行 SSRF 阻断、服务端 Vault 密钥隔离、工具白名单、项目隔离与原子日预算预留。
-          </p>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void fetchAll()}
+              className="px-3 py-2 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs text-white inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowModal(true)}
+              className="px-4 py-2 rounded-xl bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>注册外部 Agent</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void fetchAll()}
-            className="px-3 py-2 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>刷新</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowModal(true)}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>注册外部 Agent</span>
-          </button>
+        <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#14171C] border-t border-[#232830] divide-y lg:divide-y-0 lg:divide-x divide-[#232830]">
+          <div className="p-4">
+            <div className="text-[11px] text-slate-400">已注册外部 Agent</div>
+            <div className="text-2xl font-bold text-white mt-1 tabular-nums">{agents.length}</div>
+          </div>
+          <div className="p-4">
+            <div className="text-[11px] text-slate-400">协议核验通过 (HEALTHY)</div>
+            <div className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
+              {agents.filter((a) => a.health_status === 'HEALTHY').length}
+            </div>
+          </div>
+          <div className="p-4">
+            <div className="text-[11px] text-slate-400">总可用日预算额度</div>
+            <div className="text-2xl font-bold text-sky-300 mt-1 tabular-nums font-mono">
+              ${agents.reduce((acc, a) => acc + a.remaining_daily_budget_usd, 0).toFixed(2)}
+            </div>
+          </div>
+          <div className="p-4">
+            <div className="text-[11px] text-slate-400">累计委派任务记录</div>
+            <div className="text-2xl font-bold text-white mt-1 tabular-nums">{executions.length}</div>
+          </div>
         </div>
       </div>
 
@@ -270,103 +295,79 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
         <div
           className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
             notice.type === 'success'
-              ? 'border-emerald-800 bg-emerald-950/35 text-emerald-200'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
               : notice.type === 'error'
-              ? 'border-rose-800 bg-rose-950/35 text-rose-200'
-              : 'border-cyan-800 bg-cyan-950/35 text-cyan-200'
+              ? 'border-rose-200 bg-rose-50 text-rose-700'
+              : 'border-sky-200 bg-sky-50 text-sky-800'
           }`}
         >
           <div className="flex items-center gap-2">
             {notice.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#00A971]" />
             ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
             )}
             <span>{notice.message}</span>
           </div>
-          <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-white">
+          <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="text-[11px] text-slate-400">已注册外部 Agent</div>
-          <div className="text-2xl font-bold text-white mt-1 tabular-nums">{agents.length}</div>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="text-[11px] text-slate-400">协议核验通过 (HEALTHY)</div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
-            {agents.filter((a) => a.health_status === 'HEALTHY').length}
-          </div>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="text-[11px] text-slate-400">总可用日预算额度</div>
-          <div className="text-2xl font-bold text-cyan-400 mt-1 tabular-nums font-mono">
-            ${agents.reduce((acc, a) => acc + a.remaining_daily_budget_usd, 0).toFixed(2)}
-          </div>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="text-[11px] text-slate-400">累计委派任务记录</div>
-          <div className="text-2xl font-bold text-indigo-400 mt-1 tabular-nums">{executions.length}</div>
-        </div>
-      </div>
-
       {/* Registry Cards */}
       {loading ? (
-        <div className="p-8 text-center text-xs text-slate-400 font-mono">正在加载 External Agent Registry…</div>
+        <div className="p-8 text-center text-xs text-slate-500 font-mono bg-white rounded-2xl border border-slate-200">正在加载 External Agent Registry…</div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {agents.map((agent) => (
-            <div key={agent.id} className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <div key={agent.id} className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-bold text-white text-sm truncate">{agent.name_zh}</h3>
-                    <span className="px-2 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-300 text-[10px] font-mono">
+                    <h3 className="font-bold text-slate-900 text-sm truncate">{agent.name_zh}</h3>
+                    <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#3B5F82] text-[10px] font-mono">
                       {agent.protocol}
                     </span>
                     {agent.protocol_verified ? (
-                      <span className="text-[10px] font-mono text-emerald-400">协议已核验</span>
+                      <span className="text-[10px] font-mono text-[#00875A] font-medium">协议已核验</span>
                     ) : (
-                      <span className="text-[10px] font-mono text-slate-400">未核验协议</span>
+                      <span className="text-[10px] font-mono text-slate-500">未核验协议</span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-slate-400 truncate">{agent.endpoint_url}</div>
+                  <div className="text-[11px] font-mono text-slate-500 truncate">{agent.endpoint_url}</div>
                 </div>
 
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold shrink-0 border ${
                     agent.health_status === 'HEALTHY'
-                      ? 'bg-emerald-950 border-emerald-800 text-emerald-300'
+                      ? 'bg-emerald-50 border-emerald-200 text-[#00875A]'
                       : agent.health_status === 'UNCONFIGURED'
-                      ? 'bg-amber-950 border-amber-800 text-amber-300'
-                      : 'bg-slate-950 border-slate-700 text-slate-300'
+                      ? 'bg-amber-50 border-amber-200 text-amber-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
                   }`}
                 >
                   {agent.health_status}
                 </span>
               </div>
 
-              <p className="text-xs text-slate-400 leading-relaxed">{agent.description}</p>
+              <p className="text-xs text-slate-600 leading-relaxed">{agent.description}</p>
 
-              <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
-                <div className="flex items-center gap-1.5 text-slate-300">
-                  <KeyRound className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div className="flex items-center gap-1.5 text-slate-700">
+                  <KeyRound className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />
                   <span>
                     {agent.auth_type} · {agent.has_secret ? `Vault (${agent.secret_masked})` : '未配置密钥'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-slate-300 font-mono">
-                  <DollarSign className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <div className="flex items-center gap-1.5 text-slate-700 font-mono">
+                  <DollarSign className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
                   <span>
                     日预算 ${agent.spent_today_usd.toFixed(2)} / ${agent.daily_budget_usd.toFixed(2)}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-slate-300 col-span-2">
-                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <div className="flex items-center gap-1.5 text-slate-700 col-span-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />
                   <span className="truncate">
                     授权项目: {agent.allowed_project_ids.join(', ')} · 工具白名单: {agent.tool_allowlist.join(', ') || '仅只读文本'}
                   </span>
@@ -374,20 +375,20 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
               </div>
 
               {agent.health_message && (
-                <div className="text-[11px] text-slate-400 bg-slate-950/50 border border-slate-800/60 rounded-lg px-3 py-2">
+                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                   {agent.health_message}
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={testingId === agent.id}
                     onClick={() => void handleTest(agent.id)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Activity className="w-3.5 h-3.5 text-cyan-400" />
+                    <Activity className="w-3.5 h-3.5 text-[#3B5F82]" />
                     <span>{testingId === agent.id ? '探测中…' : '连接测试与能力发现'}</span>
                   </button>
                   <button
@@ -397,7 +398,7 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                       setDelegateTarget(agent);
                       setDelegateProject(agent.allowed_project_ids[0] || 'proj_infra_ops');
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 disabled:opacity-50 text-xs text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-50 text-xs text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Play className="w-3 h-3" />
                     <span>委派测试</span>
@@ -411,8 +412,8 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                     onClick={() => void handleToggle(agent.id)}
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-mono border inline-flex items-center gap-1 cursor-pointer ${
                       agent.enabled
-                        ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300'
-                        : 'border-rose-800 bg-rose-950/50 text-rose-300'
+                        ? 'border-emerald-200 bg-emerald-50 text-[#00875A]'
+                        : 'border-rose-200 bg-rose-50 text-rose-700'
                     } ${!isAdmin ? 'opacity-50 cursor-not-allowed' : ''}`}
                   >
                     <Power className="w-3 h-3" />
@@ -423,7 +424,7 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                       type="button"
                       aria-label={`删除 ${agent.name_zh}`}
                       onClick={() => void handleDelete(agent.id)}
-                      className="p-1.5 rounded-lg border border-slate-800 bg-slate-950 hover:border-rose-700 text-slate-400 hover:text-rose-400 cursor-pointer"
+                      className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-rose-300 hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -436,43 +437,43 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
       )}
 
       {/* Recent External AI Delegations */}
-      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+      <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 shadow-sm">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Lock className="w-4 h-4 text-emerald-400" />
+          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <Lock className="w-4 h-4 text-[#00A971]" />
             <span>External AI 委派执行与预算追踪记录</span>
           </h3>
-          <span className="text-[11px] font-mono text-slate-400">所有返回体均经过 UNTRUSTED_DATA 脱敏标记</span>
+          <span className="text-[11px] font-mono text-slate-500">所有返回体均经过 UNTRUSTED_DATA 脱敏标记</span>
         </div>
 
         {executions.length === 0 ? (
-          <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-xs text-slate-400">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
             暂无外部委派记录。可点击上方任意外部 Agent 的「委派测试」或先注册可访问的 HTTPS External Agent。
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] text-slate-400 border-b border-slate-800">
+              <thead className="text-[11px] text-slate-500 bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="py-2 pr-3">Exec ID / Trace</th>
-                  <th className="py-2 pr-3">External Agent</th>
-                  <th className="py-2 pr-3">Project</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">Cost / Tokens</th>
-                  <th className="py-2">Result Preview (Untrusted)</th>
+                  <th className="py-2 px-3">Exec ID / Trace</th>
+                  <th className="py-2 px-3">External Agent</th>
+                  <th className="py-2 px-3">Project</th>
+                  <th className="py-2 px-3">Status</th>
+                  <th className="py-2 px-3">Cost / Tokens</th>
+                  <th className="py-2 px-3">Result Preview (Untrusted)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200">
                 {executions.map((ex) => (
-                  <tr key={ex.exec_id} className="text-slate-300">
-                    <td className="py-2 pr-3 font-mono text-[11px]">{ex.exec_id}</td>
-                    <td className="py-2 pr-3">{ex.agent_name}</td>
-                    <td className="py-2 pr-3 font-mono text-[11px]">{ex.project_id}</td>
-                    <td className="py-2 pr-3 font-mono text-[11px]">{ex.status}</td>
-                    <td className="py-2 pr-3 font-mono text-[11px]">
+                  <tr key={ex.exec_id} className="text-slate-700 hover:bg-slate-50">
+                    <td className="py-2 px-3 font-mono text-[11px] text-slate-900">{ex.exec_id}</td>
+                    <td className="py-2 px-3">{ex.agent_name}</td>
+                    <td className="py-2 px-3 font-mono text-[11px]">{ex.project_id}</td>
+                    <td className="py-2 px-3 font-mono text-[11px]">{ex.status}</td>
+                    <td className="py-2 px-3 font-mono text-[11px] tabular-nums">
                       ${ex.actual_cost_usd.toFixed(4)} · {ex.tokens_used} tok
                     </td>
-                    <td className="py-2 text-[11px] text-slate-400 max-w-xs truncate">
+                    <td className="py-2 px-3 text-[11px] text-slate-500 max-w-xs truncate">
                       {ex.result_summary || ex.prompt_preview}
                     </td>
                   </tr>
@@ -485,11 +486,11 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
 
       {/* Register External Agent Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-white">注册 External AI 外部 Agent</h3>
-              <button type="button" onClick={() => setShowModal(false)} className="text-slate-400 hover:text-white">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">注册 External AI 外部 Agent</h3>
+              <button type="button" onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -497,44 +498,44 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
             <form onSubmit={handleRegister} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">Agent 名称 (英文标识)</label>
+                  <label className="block text-slate-700 font-medium mb-1">Agent 名称 (英文标识)</label>
                   <input
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Partner Code Auditor A2A"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">显示名称 (中文)</label>
+                  <label className="block text-slate-700 font-medium mb-1">显示名称 (中文)</label>
                   <input
                     value={nameZh}
                     onChange={(e) => setNameZh(e.target.value)}
                     placeholder="例如：代码安全外部 Agent"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">服务端点 URL (强制 HTTPS，禁止私网 SSRF)</label>
+                <label className="block text-slate-700 font-medium mb-1">服务端点 URL (强制 HTTPS，禁止私网 SSRF)</label>
                 <input
                   required
                   value={endpointUrl}
                   onChange={(e) => setEndpointUrl(e.target.value)}
                   placeholder="https://agent.external-partner.com/a2a/tasks"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">Agent 协议类型</label>
+                  <label className="block text-slate-700 font-medium mb-1">Agent 协议类型</label>
                   <select
                     value={protocol}
                     onChange={(e) => setProtocol(e.target.value as ProtocolType)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   >
                     <option value="A2A">A2A (Agent-to-Agent)</option>
                     <option value="MCP">MCP (Model Context Protocol)</option>
@@ -545,11 +546,11 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">身份认证模式</label>
+                  <label className="block text-slate-700 font-medium mb-1">身份认证模式</label>
                   <select
                     value={authType}
                     onChange={(e) => setAuthType(e.target.value as AuthType)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   >
                     <option value="API_KEY">API Key</option>
                     <option value="BEARER_TOKEN">Bearer Token</option>
@@ -562,52 +563,52 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
 
               {authType !== 'NONE' && (
                 <div>
-                  <label className="block text-slate-300 mb-1">服务端密钥 / Secret（仅存入 Vault，保存后永不明文回显）</label>
+                  <label className="block text-slate-700 font-medium mb-1">服务端密钥 / Secret（仅存入 Vault，保存后永不明文回显）</label>
                   <input
                     type="password"
                     value={secretValue}
                     onChange={(e) => setSecretValue(e.target.value)}
                     placeholder="输入 API Key / Bearer Token / OAuth Client Secret"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
               )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">每日预算上限 (USD)</label>
+                  <label className="block text-slate-700 font-medium mb-1">每日预算上限 (USD)</label>
                   <input
                     type="number"
                     step="0.5"
                     value={dailyBudgetUsd}
                     onChange={(e) => setDailyBudgetUsd(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">请求超时 (ms)</label>
+                  <label className="block text-slate-700 font-medium mb-1">请求超时 (ms)</label>
                   <input
                     type="number"
                     step="1000"
                     value={timeoutMs}
                     onChange={(e) => setTimeoutMs(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">允许使用的工具白名单 (逗号分隔)</label>
+                <label className="block text-slate-700 font-medium mb-1">允许使用的工具白名单 (逗号分隔)</label>
                 <input
                   value={toolAllowlistRaw}
                   onChange={(e) => setToolAllowlistRaw(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               {projects.length > 0 && (
                 <div>
-                  <label className="block text-slate-300 mb-1">允许访问的项目上下文 (跨项目强隔离)</label>
+                  <label className="block text-slate-700 font-medium mb-1">允许访问的项目上下文 (跨项目强隔离)</label>
                   <div className="flex flex-wrap gap-2">
                     {projects.map((p) => {
                       const checked = allowedProjects.includes(p.id);
@@ -615,7 +616,7 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                         <label
                           key={p.id}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer ${
-                            checked ? 'border-indigo-500 bg-indigo-950/50 text-white' : 'border-slate-700 bg-slate-950 text-slate-400'
+                            checked ? 'border-[#00A971] bg-emerald-50 text-[#00875A] font-medium' : 'border-slate-200 bg-slate-50 text-slate-600'
                           }`}
                         >
                           <input
@@ -635,18 +636,18 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300"
+                  className="px-4 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                  className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer"
                 >
                   {submitting ? '保存中…' : '保存并注册'}
                 </button>
@@ -658,44 +659,44 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
 
       {/* Delegation Modal */}
       {delegateTarget && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white">向 {delegateTarget.name_zh} 委派任务</h3>
-              <button type="button" onClick={() => setDelegateTarget(null)} className="text-slate-400 hover:text-white">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">向 {delegateTarget.name_zh} 委派任务</h3>
+              <button type="button" onClick={() => setDelegateTarget(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleDelegate} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 mb-1">目标项目上下文</label>
+                <label className="block text-slate-700 font-medium mb-1">目标项目上下文</label>
                 <input
                   value={delegateProject}
                   onChange={(e) => setDelegateProject(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
               <div>
-                <label className="block text-slate-300 mb-1">委派任务指令</label>
+                <label className="block text-slate-700 font-medium mb-1">委派任务指令</label>
                 <textarea
                   rows={3}
                   value={delegatePrompt}
                   onChange={(e) => setDelegatePrompt(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setDelegateTarget(null)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={delegating}
-                  className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                  className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer"
                 >
                   {delegating ? '委派执行中…' : '确认委派并扣减预算'}
                 </button>

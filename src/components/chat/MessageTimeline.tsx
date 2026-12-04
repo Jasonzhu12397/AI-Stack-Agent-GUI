@@ -40,11 +40,11 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
 
   if (loading) {
     return (
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 bg-[#F5F7FA]">
         <div className="max-w-4xl mx-auto space-y-4">
-          <div className="h-12 w-2/3 ml-auto rounded-2xl bg-slate-900 border border-slate-800/80 animate-pulse" />
-          <div className="h-32 w-full rounded-2xl bg-slate-900 border border-slate-800/80 animate-pulse" />
-          <div className="h-16 w-4/5 rounded-2xl bg-slate-900 border border-slate-800/80 animate-pulse" />
+          <div className="h-12 w-2/3 ml-auto rounded-2xl bg-slate-200/70 border border-slate-200" />
+          <div className="h-32 w-full rounded-2xl bg-white border border-slate-200" />
+          <div className="h-16 w-4/5 rounded-2xl bg-white border border-slate-200" />
         </div>
       </div>
     );
@@ -115,18 +115,18 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
         ];
 
     return (
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-10 flex flex-col justify-center">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-10 flex flex-col justify-center bg-[#F5F7FA]">
         <div className="max-w-3xl mx-auto w-full space-y-6">
           <div className="space-y-2">
-            <div className="text-xs font-mono text-indigo-400">
+            <div className="text-xs font-mono font-semibold text-[#00A971]">
               {isTaskMode ? '工作任务模式 · Target Execution' : 'AI Agent Studio · External AI & General Chat'}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight text-balance">
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
               {isTaskMode
                 ? '从同一工作区下发受控基础设施与自动化任务'
                 : '你好，有什么我可以帮你的？'}
             </h1>
-            <p className="text-sm text-slate-400 max-w-2xl leading-relaxed">
+            <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
               {isTaskMode
                 ? '工作任务模式面向 EPH-Agent / Target-Agent 集群与工作流执行，高危动作强制经过 SHA-256 plan_hash 确认。'
                 : '默认处于通用对话与编程模式；如需执行裸金属或集群运维，可在下方切换至 EPH-Agent / Target-Agent。'}
@@ -141,13 +141,13 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
                   key={item.title}
                   type="button"
                   onClick={() => onQuickPrompt(item.prompt, item.target)}
-                  className="text-left rounded-xl border border-slate-800 bg-slate-900/55 hover:bg-slate-900 hover:border-slate-700 p-4 transition-colors space-y-1.5"
+                  className="text-left rounded-xl border border-slate-200 bg-white hover:border-[#00A971] hover:shadow-sm p-4 transition-all space-y-1.5"
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                    <Icon className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Icon className="w-4 h-4 text-[#00A971] shrink-0" />
                     <span>{item.title}</span>
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">{item.desc}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">{item.desc}</p>
                 </button>
               );
             })}
@@ -158,7 +158,7 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 bg-[#F5F7FA]">
       <div className="max-w-4xl mx-auto space-y-6">
         {messages.map((msg) => (
           <MessageItem

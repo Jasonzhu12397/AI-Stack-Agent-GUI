@@ -99,19 +99,19 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
   ];
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#F5F7FA]">
       {/* Sub-navigation bar */}
-      <div className="shrink-0 border-b border-slate-800/80 bg-slate-950/90 px-4 sm:px-6">
-        <div className="flex items-center gap-1 overflow-x-auto py-2 scrollbar-none">
+      <div className="shrink-0 border-b border-slate-200 bg-white px-4 sm:px-6">
+        <div className="flex items-center gap-1.5 overflow-x-auto py-2.5 scrollbar-none">
           {subtabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => onSelectSubtab(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 activeSubtab === tab.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
+                  ? 'bg-[#00A971] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               {tab.label}
@@ -121,7 +121,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
       </div>
 
       {/* Scrollable Workspace Content */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 bg-[#F5F7FA]">
         <div className="max-w-7xl mx-auto">
           {activeSubtab === 'dashboard' && (
             <DashboardView

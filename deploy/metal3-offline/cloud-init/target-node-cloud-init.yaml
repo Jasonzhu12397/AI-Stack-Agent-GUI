@@ -23,12 +23,20 @@ write_files:
         restartPolicy: Always
         containers:
           - name: target-agent
-            image: registry.enterprise.internal/metal3/target-agent:v2.4.0-go
+            image: registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0
             imagePullPolicy: Never
-            command: ["/bin/target-agent"]
+            command: ["/usr/local/bin/target-agent"]
             env:
               - name: OFFLINE_AIRGAP
                 value: "true"
+              - name: GITHUB_ACCESS
+                value: "false"
+              - name: IRONIC_K8S_INIT_IP
+                value: "10.240.10.20"
+              - name: ROOK_CEPH_INIT_NET
+                value: "10.242.20.0/24"
+              - name: ROOK_CEPH_EXTERNAL_NET
+                value: "10.241.10.0/24"
               - name: PROBE_PORT
                 value: "8082"
             securityContext:
@@ -44,6 +52,15 @@ write_files:
               medium: Memory
               sizeLimit: 128Mi
 
+  - path: /etc/chrony/chrony.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Target Worker chronyd: Sync strictly from K8s Init Ironic/Control-Plane IP
+      server 10.240.10.20 iburst prefer
+      makestep 1.0 3
+      rtcsync
+
   - path: /etc/cni/net.d/00-multus.conf
     owner: root:root
     permissions: "0644"
@@ -56,6 +73,7 @@ write_files:
       }
 
 runcmd:
+  - [ bash, -c, "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet && systemctl enable --now chronyd || true" ]
   - [ bash, -c, "if [ -d /opt/metal3-offline/images ]; then for t in /opt/metal3-offline/images/*.tar; do [ -e \"$t\" ] && ctr -n k8s.io images import \"$t\"; done; fi" ]
   - [ bash, -c, "modprobe mlx5_core vfio-pci || true" ]
   - [ bash, -c, "systemctl daemon-reload && systemctl restart kubelet || true" ]

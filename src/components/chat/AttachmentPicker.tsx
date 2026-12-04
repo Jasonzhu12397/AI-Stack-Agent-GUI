@@ -67,7 +67,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
         }}
         aria-label="打开添加菜单"
         aria-expanded={open}
-        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition-colors"
+        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors"
         title="添加文件、资料库、技能或任务模板"
       >
         <Plus className="w-4 h-4" />
@@ -75,12 +75,12 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
 
       {open && (
         <div
-          className="absolute bottom-11 left-0 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+          className="absolute bottom-11 left-0 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
           role="menu"
         >
           {viewMode === 'menu' ? (
             <div className="p-1.5 space-y-0.5 text-xs">
-              <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-400">
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-500">
                 添加上下文与能力
               </div>
 
@@ -90,28 +90,28 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                   setOpen(false);
                   onTriggerFileUpload();
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-800 text-slate-100 text-left transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Upload className="w-4 h-4 text-indigo-400" />
+                  <Upload className="w-4 h-4 text-[#00A971]" />
                   <span>上传文件 / 图片</span>
                 </span>
-                <span className="text-[11px] text-slate-500">≤ 5MB</span>
+                <span className="text-[11px] text-slate-400">≤ 5MB</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setViewMode('knowledge')}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-800 text-slate-100 text-left transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <BookOpen className="w-4 h-4 text-cyan-400" />
+                  <BookOpen className="w-4 h-4 text-[#3B5F82]" />
                   <span>资料库文件</span>
                 </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
-              <div className="my-1 border-t border-slate-800" />
+              <div className="my-1 border-t border-slate-200" />
 
               <button
                 type="button"
@@ -119,13 +119,13 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                   setOpen(false);
                   onOpenSkillPicker();
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-800 text-slate-100 text-left transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Sparkles className="w-4 h-4 text-indigo-400" />
+                  <Sparkles className="w-4 h-4 text-[#3B5F82]" />
                   <span>选择技能 (Skills)</span>
                 </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
               <button
@@ -134,13 +134,13 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                   setOpen(false);
                   onOpenPluginPicker();
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-800 text-slate-100 text-left transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Plug className="w-4 h-4 text-emerald-400" />
+                  <Plug className="w-4 h-4 text-[#00A971]" />
                   <span>选择插件 / 连接器</span>
                 </span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
               <button
@@ -149,48 +149,48 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                   setOpen(false);
                   onInsertPlanTemplate();
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-800 text-slate-100 text-left transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Target className="w-4 h-4 text-amber-400" />
+                  <Target className="w-4 h-4 text-amber-600" />
                   <span>设定任务目标与计划</span>
                 </span>
-                <span className="text-[11px] text-slate-500">模板</span>
+                <span className="text-[11px] text-slate-400">模板</span>
               </button>
 
               <div
                 aria-disabled="true"
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-500 cursor-not-allowed"
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-400 cursor-not-allowed"
                 title="创作资料编辑器尚未配置后端发布管道"
               >
                 <span className="flex items-center gap-2.5">
-                  <FilePenLine className="w-4 h-4 text-slate-600" />
+                  <FilePenLine className="w-4 h-4 text-slate-400" />
                   <span>创作资料</span>
                 </span>
-                <span className="text-[11px] text-slate-500">未配置 · Coming soon</span>
+                <span className="text-[11px] text-slate-400">未配置 · Coming soon</span>
               </div>
             </div>
           ) : (
             <div className="p-2.5 space-y-2 text-xs max-h-80 overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                 <button
                   type="button"
                   onClick={() => setViewMode('menu')}
-                  className="text-indigo-400 hover:text-indigo-300 font-medium"
+                  className="text-[#00875A] hover:text-[#00A971] font-medium"
                 >
                   ← 返回菜单
                 </button>
-                <span className="text-[11px] text-slate-400">已授权资料库</span>
+                <span className="text-[11px] text-slate-500">已授权资料库</span>
               </div>
 
               {collections.length === 0 ? (
-                <div className="py-4 text-center text-slate-500">
+                <div className="py-4 text-center text-slate-400">
                   当前项目下暂无可读资料库集合
                 </div>
               ) : (
                 collections.map((col) => (
                   <div key={col.id} className="space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-300 px-1 pt-1">
+                    <div className="text-[11px] font-semibold text-slate-700 px-1 pt-1">
                       {col.name} · {col.index_status}
                     </div>
                     {col.documents.map((doc) => {
@@ -210,15 +210,15 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                           }}
                           className={`w-full flex items-start justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
                             active
-                              ? 'bg-indigo-600/20 text-white border border-indigo-500/40'
-                              : 'hover:bg-slate-800 text-slate-300 border border-transparent'
+                              ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                              : 'hover:bg-slate-50 text-slate-700 border border-transparent'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="font-medium truncate">{doc.title}</div>
-                            <div className="text-[11px] font-mono text-slate-500 truncate">{doc.source_uri}</div>
+                            <div className="text-[11px] font-mono text-slate-400 truncate">{doc.source_uri}</div>
                           </div>
-                          {active && <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />}
+                          {active && <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0 mt-0.5" />}
                         </button>
                       );
                     })}

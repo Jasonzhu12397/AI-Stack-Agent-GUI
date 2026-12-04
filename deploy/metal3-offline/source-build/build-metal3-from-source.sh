@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Metal3 Source-to-Offline-Bundle Compiler (Zero GitHub at Build & Deploy Time)
+# 从本地预先镜像好的源码包 (vendor-src/metal3/*.tar.gz 或解压目录) 编译 BMO / CAPM3 / IPAM / Ironic
+# 并同步编译本仓库 backend-go 的 EPH-Agent 与 Target-Agent，生成全部离线 OCI 镜像 .tar
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+VENDOR_SRC_DIR="${VENDOR_SRC_DIR:-${REPO_ROOT}/vendor-src/metal3}"
+OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-bundle}"
+LOCAL_REGISTRY="${LOCAL_REGISTRY:-registry.metal3.local:5000}"
+
+export CGO_ENABLED=0
+export GOOS=linux
+export GOARCH=amd64
+export GOPROXY=off
+export GOFLAGS="-mod=vendor"
+
+mkdir -p "${OUT_DIR}/bin" "${OUT_DIR}/images" "${OUT_DIR}/crds"
+
+echo "================================================================="
+echo "  Metal3 源码全离线编译与 OCI 镜像打包流水线 (GOPROXY=off)"
+echo "================================================================="
+
+extract_if_tarball() {
+  local name="$1"
+  local target_dir="${VENDOR_SRC_DIR}/${name}"
+  local tarball="${VENDOR_SRC_DIR}/${name}.tar.gz"
+  if [ ! -d "${target_dir}" ] && [ -f "${tarball}" ]; then
+    echo "[Source] Extracting local vendored source tarball: ${tarball}"
+    mkdir -p "${target_dir}"
+    tar -xzf "${tarball}" -C "${target_dir}" --strip-components=1
+  fi
+}
+
+build_go_metal3_component() {
+  local name="$1"
+  local pkg="$2"
+  local img="$3"
+  local tar_name="$4"
+  local src_dir="${VENDOR_SRC_DIR}/${name}"
+
+  extract_if_tarball "${name}"
+
+  if [ -d "${src_dir}" ]; then
+    echo "[Build] Compiling ${name} from offline vendor source (${src_dir})..."
+    if [ ! -d "${src_dir}/vendor" ]; then
+      echo "[ERROR] Missing ${src_dir}/vendor directory; air-gapped build requires pre-vendored Go modules." >&2
+      exit 1
+    fi
+    (
+      cd "${src_dir}"
+      go build -trimpath -ldflags="-s -w" -o "${OUT_DIR}/bin/${name}" "${pkg}"
+    )
+    if [ -d "${src_dir}/config/crd/bases" ]; then
+      cp -r "${src_dir}/config/crd/bases/." "${OUT_DIR}/crds/"
+    fi
+    if command -v docker >/dev/null 2>&1 && [ -f "${src_dir}/Dockerfile" ]; then
+      echo "[Image] Building OCI image ${img} from offline source..."
+      docker build --network=none -t "${img}" -f "${src_dir}/Dockerfile" "${src_dir}"
+      docker save -o "${OUT_DIR}/images/${tar_name}" "${img}"
+    fi
+  else
+    echo "[INFO] Local vendor source '${src_dir}' not staged yet; keeping pre-packaged OCI image contract for ${img}."
+  fi
+}
+
+# 1. 编译本仓库内 Go AI Agents (EPH-Agent Pod & Target-Agent Pod)
+if command -v go >/dev/null 2>&1 && [ -d "${REPO_ROOT}/backend-go" ]; then
+  echo "[Build] Compiling in-repo Go AI Agents (eph-agent & target-agent)..."
+  (
+    cd "${REPO_ROOT}/backend-go"
+    GOPROXY=off go build -trimpath -ldflags="-s -w" -o "${OUT_DIR}/bin/eph-agent" ./cmd/eph-agent
+    GOPROXY=off go build -trimpath -ldflags="-s -w" -o "${OUT_DIR}/bin/target-agent" ./cmd/target-agent
+  )
+fi
+
+# 2. 编译 Metal3 核心控制器源码 (BMO + CAPM3 + IPAM)
+build_go_metal3_component "baremetal-operator" "./main.go" "${LOCAL_REGISTRY}/metal3-io/baremetal-operator:v0.7.1" "baremetal-operator-v0.7.1.tar"
+build_go_metal3_component "cluster-api-provider-metal3" "./main.go" "${LOCAL_REGISTRY}/metal3-io/cluster-api-provider-metal3:v1.8.0" "capm3-controller-v1.8.0.tar"
+build_go_metal3_component "ip-address-manager" "./main.go" "${LOCAL_REGISTRY}/metal3-io/ip-address-manager:v1.8.0" "ipam-controller-v1.8.0.tar"
+
+# 3. 本地构建 Ironic 离线镜像 (使用本地 wheel/rpm 缓存，--network=none)
+extract_if_tarball "ironic-image"
+if [ -d "${VENDOR_SRC_DIR}/ironic-image" ] && command -v docker >/dev/null 2>&1; then
+  echo "[Image] Building offline ironic image from ${VENDOR_SRC_DIR}/ironic-image..."
+  docker build --network=none -t "${LOCAL_REGISTRY}/metal3-io/ironic:26.1.0-offline" "${VENDOR_SRC_DIR}/ironic-image"
+  docker save -o "${OUT_DIR}/images/ironic-26.1.0-offline.tar" "${LOCAL_REGISTRY}/metal3-io/ironic:26.1.0-offline"
+fi
+
+# 4. 可选推送到本地私有 OCI Mirror (registry.metal3.local:5000)
+if [ "${PUSH_LOCAL_REGISTRY:-false}" = "true" ] && command -v docker >/dev/null 2>&1; then
+  for img_tar in "${OUT_DIR}"/images/*.tar; do
+    [ -e "${img_tar}" ] || continue
+    loaded_tag="$(docker load -i "${img_tar}" | awk '/Loaded image:/ {print $3}')"
+    if [ -n "${loaded_tag}" ]; then
+      docker push "${loaded_tag}"
+    fi
+  done
+fi
+
+echo "[DONE] Offline Metal3 source build artifacts written to ${OUT_DIR}"
