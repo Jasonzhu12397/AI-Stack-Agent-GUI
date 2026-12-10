@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1.7
+# Target Bare-Metal Node OS Builder (Control-Plane / Pool 1 VM VNF / Pool 2 CNF Pod)
+# 1. Pre-bakes all 8 Release Lock binaries: kubeadm, kubelet, kubectl, clusterctl, containerd, runc, cni-plugins, crictl
+# 2. Pre-bakes audited /node_files, kernel modules (overlay/br_netfilter/bridge/ip_vs), net/diag deps, chronyd & cloud-init
+# 3. Boot-time configured exclusively via CAPI Machine Template (Metal3DataTemplate + KubeadmConfigTemplate)
+# 4. Zero EPH identities, certificates, kubeconfig, or cluster state baked into OS image
+
+FROM golang:1.22-bookworm AS target-agent-builder
+WORKDIR /src
+COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
+COPY backend-go/ ./backend-go/
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
+
+FROM ubuntu:24.04 AS target-node-os
+ARG TARGET_ROLE=pool1
+ARG K8S_VERSION=v1.31.2
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    systemd systemd-sysv cloud-init containerd iptables conntrack ebtables ethtool socat \
+    chrony iproute2 kmod pciutils ca-certificates parted e2fsprogs xfsprogs \
+    && rm -rf /var/lib/apt/lists/*
+
+# 1. Pre-bake all 8 Release Lock binaries + static target-agent binary
+COPY --from=target-agent-builder /out/target-agent /bin/target-agent
+COPY --from=target-agent-builder /out/target-agent /usr/local/bin/target-agent
+COPY deploy/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm
+COPY deploy/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet
+COPY deploy/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl
+COPY deploy/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl
+COPY deploy/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl
+COPY deploy/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd
+COPY deploy/metal3-offline/k8s-bins/runc /usr/local/sbin/runc
+COPY deploy/metal3-offline/k8s-bins/ /opt/metal3-offline/k8s-bins/
+
+# 2. Embed Release Lock, audited /node_files, Cluster API local file:// repo & Metal3 manifests
+COPY deploy/metal3-offline/release-lock.json /opt/metal3-offline/release-lock.json
+COPY deploy/metal3-offline/node-files /opt/metal3-offline/node-files
+COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/clusterctl-repo
+COPY deploy/metal3-offline/manifests /opt/metal3-offline/manifests
+COPY deploy/metal3-offline/scripts /opt/metal3-offline/scripts
+COPY deploy/metal3-offline/offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
+
+RUN mkdir -p /opt/cni/bin /etc/cluster-api /opt/metal3/offline-repo/cluster-api /etc/chrony /etc/kubernetes/manifests /etc/modules-load.d /etc/sysctl.d /opt/metal3-offline/images /etc/metal3-offline && \
+    if [ -f /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi && \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
+    cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
+    chmod +x /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl /usr/local/sbin/preflight-net-ntp-diag.sh /bin/target-agent /usr/local/bin/target-agent && \
+    if [ "${TARGET_ROLE}" = "control-plane" ]; then \
+      printf "server ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nallow 10.240.10.0/24\nbindaddress 10.240.10.20\nlocal stratum 3\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf; \
+    else \
+      printf "server 10.240.10.20 iburst prefer\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf; \
+    fi && \
+    printf '{"profile":"TARGET_BAREMETAL_OS","role":"%s","k8s_version":"%s","eph_secrets_excluded":true,"runtime_package_install_allowed":false,"prebaked_kubeadm":"/usr/bin/kubeadm","prebaked_kubelet":"/usr/bin/kubelet","prebaked_clusterctl":"/usr/local/bin/clusterctl","offline_capi_repo":"/opt/metal3/offline-repo/cluster-api"}\n' "${TARGET_ROLE}" "${K8S_VERSION}" > /etc/metal3-offline/prebaked-os.json && \
+    # Scrub identity so each booted bare-metal machine gets independent identity via CAPI Machine Template
+    truncate -s 0 /etc/machine-id || true && \
+    rm -f /etc/ssh/ssh_host_* /etc/eph-bootstrap /bin/eph-agent /etc/kubernetes/eph-admin.conf
+
+LABEL org.opencontainers.image.title="metal3-target-node-os" \
+      metal3.io/profile="TARGET_BAREMETAL_OS" \
+      metal3.io/target-role="${TARGET_ROLE}" \
+      metal3.io/k8s-version="${K8S_VERSION}" \
+      metal3.io/eph-secrets-excluded="true" \
+      metal3.io/prebaked-kubeadm="true" \
+      metal3.io/prebaked-kubelet="true" \
+      metal3.io/clusterctl-offline-repo="file:///opt/metal3/offline-repo/cluster-api"

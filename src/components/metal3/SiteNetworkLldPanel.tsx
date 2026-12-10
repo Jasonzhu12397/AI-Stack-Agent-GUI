@@ -1,0 +1,613 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Network,
+  RotateCcw,
+  ShieldCheck,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { NetworkPlaneLLD, SiteNetworkLLD, SiteNetworkPlaneKey } from '../../domain/metal3';
+
+export interface SiteNetworkLldPayload {
+  active: SiteNetworkLLD;
+  defaults: SiteNetworkLLD;
+  templates: {
+    csv: string;
+    json: string;
+  };
+}
+
+interface SiteNetworkLldPanelProps {
+  language: 'zh' | 'en';
+  siteLldData: SiteNetworkLldPayload | null;
+  safeJsonFetch: (url: string, options?: RequestInit) => Promise<any>;
+  onUpdated: () => Promise<void> | void;
+}
+
+const PLANE_ORDER: SiteNetworkPlaneKey[] = [
+  'bmc_oob',
+  'pxe_provisioning',
+  'k8s_init',
+  'external_data',
+  'rook_ceph_external',
+  'rook_ceph_init',
+];
+
+export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
+  language,
+  siteLldData,
+  safeJsonFetch,
+  onUpdated,
+}) => {
+  const active = siteLldData?.active;
+  const templates = siteLldData?.templates;
+
+  const [siteName, setSiteName] = useState<string>('default-airgap-baseline');
+  const [lldVersion, setLldVersion] = useState<string>('v1.0-default');
+  const [podCidr, setPodCidr] = useState<string>('10.244.0.0/16');
+  const [serviceCidr, setServiceCidr] = useState<string>('10.96.0.0/12');
+  const [sriovVlan, setSriovVlan] = useState<number>(201);
+  const [dnsServersText, setDnsServersText] = useState<string>('10.240.10.10, 10.240.10.11');
+  const [ntpServersText, setNtpServersText] = useState<string>('10.240.10.20, 10.240.10.21');
+  const [planeDrafts, setPlaneDrafts] = useState<Record<string, {
+    vlan_id: string;
+    cidr: string;
+    gateway: string;
+    mtu: string;
+    interfaces: string;
+  }>>({});
+
+  const [showRawPaste, setShowRawPaste] = useState<boolean>(false);
+  const [rawContent, setRawContent] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; zh: string; en: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    setSiteName(active.site_name);
+    setLldVersion(active.lld_version);
+    setPodCidr(active.pod_cidr);
+    setServiceCidr(active.service_cidr);
+    setSriovVlan(active.sriov_vlan_id);
+    setDnsServersText((active.dns_servers || []).join(', '));
+    setNtpServersText((active.ntp_servers || []).join(', '));
+    const nextDrafts: Record<string, { vlan_id: string; cidr: string; gateway: string; mtu: string; interfaces: string }> = {};
+    for (const key of PLANE_ORDER) {
+      const plane: NetworkPlaneLLD | undefined = active.planes?.[key];
+      if (plane) {
+        nextDrafts[key] = {
+          vlan_id: String(plane.vlan_id),
+          cidr: plane.cidr,
+          gateway: plane.gateway,
+          mtu: String(plane.mtu),
+          interfaces: (plane.interfaces || []).join(', '),
+        };
+      }
+    }
+    setPlaneDrafts(nextDrafts);
+  }, [active]);
+
+  const triggerDownload = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    try {
+      const planesPayload: Record<string, any> = {};
+      for (const key of PLANE_ORDER) {
+        const d = planeDrafts[key];
+        if (!d) continue;
+        planesPayload[key] = {
+          vlan_id: Number(d.vlan_id),
+          cidr: d.cidr.trim(),
+          gateway: d.gateway.trim(),
+          mtu: Number(d.mtu),
+          interfaces: d.interfaces
+            .split(/[,|\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+      }
+
+      const res = await safeJsonFetch('/api/v1/metal3/network/lld/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          site_name: siteName.trim() || 'field-site-lld',
+          lld_version: lldVersion.trim() || 'lld-site-custom',
+          pod_cidr: podCidr.trim(),
+          service_cidr: serviceCidr.trim(),
+          sriov_vlan_id: Number(sriovVlan),
+          dns_servers: dnsServersText.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean),
+          ntp_servers: ntpServersText.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean),
+          planes: planesPayload,
+        }),
+      });
+
+      if (res?.ok && res?.data?.active) {
+        const imported: SiteNetworkLLD = res.data.active;
+        setNotice({
+          type: 'success',
+          zh: `现场网络 LLD「${imported.site_name}」已验证生效：K8s 控制网 VLAN ${imported.planes.k8s_init.vlan_id} (${imported.planes.k8s_init.cidr})，数据网 VLAN ${imported.planes.external_data.vlan_id} (${imported.planes.external_data.cidr})，后续裸金属/Metal3 部署将优先按该设计下发。`,
+          en: `Site Network LLD '${imported.site_name}' validated & active: K8s Init VLAN ${imported.planes.k8s_init.vlan_id} (${imported.planes.k8s_init.cidr}), Data VLAN ${imported.planes.external_data.vlan_id} (${imported.planes.external_data.cidr}).`,
+        });
+        await onUpdated();
+      } else {
+        setNotice({
+          type: 'error',
+          zh: res?.error?.message || '现场网络 LLD 参数校验失败，请检查 VLAN、CIDR 或网段冲突。',
+          en: res?.error?.message || 'Site Network LLD validation failed.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportRawContent = async (raw: string, filenameHint?: string) => {
+    if (!raw.trim()) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const lower = (filenameHint || '').toLowerCase();
+      const format = lower.endsWith('.csv') ? 'csv' : lower.endsWith('.json') ? 'json' : lower.endsWith('.yaml') || lower.endsWith('.yml') ? 'yaml' : 'auto';
+      const res = await safeJsonFetch('/api/v1/metal3/network/lld/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          raw_content: raw,
+          format,
+          ...(filenameHint ? { site_name: filenameHint.replace(/\.(json|csv|ya?ml|txt)$/i, '') } : {}),
+        }),
+      });
+
+      if (res?.ok && res?.data?.active) {
+        const imported: SiteNetworkLLD = res.data.active;
+        setShowRawPaste(false);
+        setNotice({
+          type: 'success',
+          zh: `已从 ${imported.imported_format} 导入现场网络 LLD「${imported.site_name}」，所有 6 平面 VLAN/CIDR/MTU 校验通过并已生效。`,
+          en: `Imported Site Network LLD '${imported.site_name}' (${imported.imported_format}); all 6 planes validated and active.`,
+        });
+        await onUpdated();
+      } else {
+        setNotice({
+          type: 'error',
+          zh: res?.error?.message || 'LLD 文件解析或校验失败，请检查格式。',
+          en: res?.error?.message || 'Failed to parse or validate Site LLD file.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      setRawContent(content);
+      void handleImportRawContent(content, file.name);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleResetDefault = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/network/lld/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (res?.ok) {
+        setNotice({
+          type: 'success',
+          zh: '已清除现场 LLD 覆盖配置，恢复系统默认部署网络与 VLAN（BMC 100 · PXE 101 · K8s 100 · Data 200 · Ceph 300/301）。',
+          en: 'Cleared site LLD override and restored System Default VLANs (100/101/200/300/301) and baseline subnets.',
+        });
+        await onUpdated();
+      } else {
+        setNotice({
+          type: 'error',
+          zh: res?.error?.message || '恢复系统默认网络失败',
+          en: res?.error?.message || 'Failed to restore system default network',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isSiteLld = active?.mode === 'SITE_LLD';
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-5">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+              <FileSpreadsheet className="w-4 h-4 text-[#3B5F82]" />
+              {language === 'zh'
+                ? '现场网络 LLD 设计导入与系统默认 VLAN 回退策略'
+                : 'Site Network LLD Design Import & System Default VLAN Fallback'}
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold border ${
+                isSiteLld
+                  ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                  : 'bg-sky-50 text-[#3B5F82] border-sky-200'
+              }`}
+            >
+              {isSiteLld
+                ? language === 'zh'
+                  ? `现场 LLD 生效中: ${active?.site_name}`
+                  : `SITE_LLD ACTIVE: ${active?.site_name}`
+                : language === 'zh'
+                  ? '系统默认 VLAN 与网段模式 (Default Fallback)'
+                  : 'SYSTEM_DEFAULT MODE (VLAN 100/101/200/300/301)'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">
+            {language === 'zh'
+              ? '支持导入或在线填写现场网络 LLD（CSV / JSON / YAML / 表单），Metal3 部署集群、PXE 装机、Kube-OVN 与 Ceph 平面自动按 LLD 生效；未导入时自动采用系统默认 VLAN 与网段。'
+              : 'Import or edit field Network LLD parameters (CSV / JSON / YAML / Form) for Metal3 clusters, PXE, Kube-OVN, and Ceph planes; automatically falls back to System Default VLANs and CIDRs when unconfigured.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.csv,.yaml,.yml,.txt"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-1.5 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{language === 'zh' ? '导入 LLD 文件 (CSV/JSON/YAML)' : 'Import LLD File'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!showRawPaste && !rawContent && templates?.csv) {
+                setRawContent(templates.csv);
+              }
+              setShowRawPaste((prev) => !prev);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            {language === 'zh' ? (showRawPaste ? '收起文本导入' : '粘贴 LLD 文本') : showRawPaste ? 'Hide Raw Input' : 'Paste Raw LLD'}
+          </button>
+
+          {templates?.csv && (
+            <button
+              type="button"
+              onClick={() => triggerDownload('metal3-site-network-lld.csv', templates.csv, 'text/csv;charset=utf-8')}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
+          )}
+          {templates?.json && (
+            <button
+              type="button"
+              onClick={() => triggerDownload('metal3-site-network-lld.json', templates.json, 'application/json;charset=utf-8')}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>JSON</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResetDefault()}
+            className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{language === 'zh' ? '恢复系统默认网络与 VLAN' : 'Reset to System Default'}</span>
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            notice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-[#00875A]'
+              : 'bg-rose-50 border-rose-200 text-rose-700'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            <span>{language === 'zh' ? notice.zh : notice.en}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Raw Paste Drawer */}
+      {showRawPaste && (
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-800">
+              {language === 'zh' ? '粘贴现场 LLD (支持 CSV / JSON / YAML 块)' : 'Paste Field Network LLD (CSV / JSON / YAML)'}
+            </span>
+            <div className="flex items-center gap-2">
+              {templates?.csv && (
+                <button
+                  type="button"
+                  onClick={() => setRawContent(templates.csv)}
+                  className="text-[11px] font-semibold text-[#3B5F82] hover:underline cursor-pointer"
+                >
+                  {language === 'zh' ? '填入现场 CSV 示例' : 'Load Sample CSV'}
+                </button>
+              )}
+              {templates?.json && (
+                <button
+                  type="button"
+                  onClick={() => setRawContent(templates.json)}
+                  className="text-[11px] font-semibold text-[#00875A] hover:underline cursor-pointer"
+                >
+                  {language === 'zh' ? '填入现场 JSON 示例' : 'Load Sample JSON'}
+                </button>
+              )}
+            </div>
+          </div>
+          <textarea
+            rows={6}
+            value={rawContent}
+            onChange={(e) => setRawContent(e.target.value)}
+            placeholder={language === 'zh' ? '粘贴 CSV 或 JSON 格式的现场网络规划表...' : 'Paste CSV or JSON site network plan...'}
+            className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-[#00A971]"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRawPaste(false)}
+              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              {language === 'zh' ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !rawContent.trim()}
+              onClick={() => void handleImportRawContent(rawContent)}
+              className="px-3.5 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#008C5E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {language === 'zh' ? '解析并应用 LLD' : 'Parse & Apply LLD'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Editable LLD Form across 6 Planes + Global CIDRs */}
+      <form onSubmit={handleImportForm} className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              {language === 'zh' ? '现场站点标识 (Site ID)' : 'Site Name'}
+            </label>
+            <input
+              type="text"
+              value={siteName}
+              onChange={(e) => setSiteName(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pod CIDR</label>
+            <input
+              type="text"
+              value={podCidr}
+              onChange={(e) => setPodCidr(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Service CIDR</label>
+            <input
+              type="text"
+              value={serviceCidr}
+              onChange={(e) => setServiceCidr(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">SR-IOV VLAN ID</label>
+            <input
+              type="number"
+              min={1}
+              max={4094}
+              value={sriovVlan}
+              onChange={(e) => setSriovVlan(Number(e.target.value))}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              {language === 'zh' ? '现场 DNS 服务器' : 'Site DNS Servers'}
+            </label>
+            <input
+              type="text"
+              value={dnsServersText}
+              onChange={(e) => setDnsServersText(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              {language === 'zh' ? '现场 NTP 时钟源' : 'Site NTP Servers'}
+            </label>
+            <input
+              type="text"
+              value={ntpServersText}
+              onChange={(e) => setNtpServersText(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#00A971] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 uppercase tracking-wider font-mono">
+                <th className="py-2.5 px-3">{language === 'zh' ? '网络平面 (6-Plane)' : 'Network Plane'}</th>
+                <th className="py-2.5 px-3 w-24">VLAN ID</th>
+                <th className="py-2.5 px-3 w-44">Subnet CIDR</th>
+                <th className="py-2.5 px-3 w-40">Gateway</th>
+                <th className="py-2.5 px-3 w-24">MTU</th>
+                <th className="py-2.5 px-3">{language === 'zh' ? '物理网卡/绑定接口' : 'NIC Interfaces'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {PLANE_ORDER.map((key) => {
+                const plane = active?.planes?.[key];
+                const draft = planeDrafts[key];
+                if (!plane || !draft) return null;
+                return (
+                  <tr key={key} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold text-slate-900">
+                        {language === 'zh' ? plane.name_zh : plane.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">{key}</div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="number"
+                        min={1}
+                        max={4094}
+                        value={draft.vlan_id}
+                        onChange={(e) =>
+                          setPlaneDrafts((prev) => ({
+                            ...prev,
+                            [key]: { ...prev[key], vlan_id: e.target.value },
+                          }))
+                        }
+                        className="w-20 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="text"
+                        value={draft.cidr}
+                        onChange={(e) =>
+                          setPlaneDrafts((prev) => ({
+                            ...prev,
+                            [key]: { ...prev[key], cidr: e.target.value },
+                          }))
+                        }
+                        className="w-40 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="text"
+                        value={draft.gateway}
+                        onChange={(e) =>
+                          setPlaneDrafts((prev) => ({
+                            ...prev,
+                            [key]: { ...prev[key], gateway: e.target.value },
+                          }))
+                        }
+                        className="w-36 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="number"
+                        min={576}
+                        max={9216}
+                        value={draft.mtu}
+                        onChange={(e) =>
+                          setPlaneDrafts((prev) => ({
+                            ...prev,
+                            [key]: { ...prev[key], mtu: e.target.value },
+                          }))
+                        }
+                        className="w-20 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="text"
+                        value={draft.interfaces}
+                        onChange={(e) =>
+                          setPlaneDrafts((prev) => ({
+                            ...prev,
+                            [key]: { ...prev[key], interfaces: e.target.value },
+                          }))
+                        }
+                        className="w-full min-w-32 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <ShieldCheck className="w-4 h-4 text-[#00A971] shrink-0" />
+            <span>
+              {language === 'zh'
+                ? '提交后自动校验 6 平面 IPv4 CIDR 零重叠、VLAN (1-4094) 与 MTU (576-9216)，并同步下发至 EPH PXE、Kube-OVN Underlay 与 Target 集群模板。'
+                : 'Validates non-overlapping IPv4 CIDRs across all 6 planes, VLAN IDs (1-4094), and MTU (576-9216), then syncs to EPH PXE, Kube-OVN underlay, and cluster templates.'}
+            </span>
+          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#008C5E] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>{language === 'zh' ? '保存并应用现场 LLD 参数' : 'Validate & Apply Site LLD'}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

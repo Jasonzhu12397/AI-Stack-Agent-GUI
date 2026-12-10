@@ -1,0 +1,229 @@
+# Air-Gapped Hybrid Cluster API + Metal3 Deployment Manifest
+# - Zero GitHub / Zero runtime kubeadm or kubelet downloads (pre-baked in OS images)
+# - Control-Plane: syncs upstream external NTP & serves chronyd at K8s Init IP 10.240.10.20
+# - Pool 1 Workers: KubeVirt 3PP VNF VMs (metal3.io/node-pool=pool1 + 1Gi HugePages + chronyd -> 10.240.10.20)
+# - Pool 2 Workers: Cloud-Native CNF Pods (metal3.io/node-pool=pool2 + Multi-CNI + chronyd -> 10.240.10.20)
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: Cluster
+metadata:
+  name: hybrid-telco-ai-prod
+  namespace: capi-system
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks: ["10.244.0.0/16"]
+    services:
+      cidrBlocks: ["10.96.0.0/12"]
+  controlPlaneRef:
+    apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+    kind: KubeadmControlPlane
+    name: hybrid-telco-ai-cp
+  infrastructureRef:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: Metal3Cluster
+    name: hybrid-telco-ai-metal3
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: Metal3Cluster
+metadata:
+  name: hybrid-telco-ai-metal3
+  namespace: capi-system
+spec:
+  controlPlaneEndpoint:
+    host: 10.240.10.20
+    port: 6443
+  noCloudProvider: true
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+kind: KubeadmControlPlane
+metadata:
+  name: hybrid-telco-ai-cp
+  namespace: capi-system
+spec:
+  replicas: 3
+  version: v1.31.2
+  machineTemplate:
+    infrastructureRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+      kind: Metal3MachineTemplate
+      name: hybrid-cp-master-template
+  kubeadmConfigSpec:
+    clusterConfiguration:
+      imageRepository: registry.metal3.local:5000/k8s
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          node-labels: "metal3.io/node-pool=control-plane"
+    files:
+      - path: /etc/chrony/chrony.conf
+        owner: root:root
+        permissions: "0644"
+        content: |
+          server ntp1.upstream.corp iburst
+          server ntp2.upstream.corp iburst
+          allow 10.240.10.0/24
+          bindaddress 10.240.10.20
+          local stratum 3
+          makestep 1.0 3
+          rtcsync
+    preKubeadmCommands:
+      - "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet"
+      - "systemctl enable --now chronyd && systemctl restart chronyd"
+    postKubeadmCommands:
+      - "kubectl --kubeconfig=/etc/kubernetes/admin.conf apply -f /opt/metal3-offline/manifests/04-target-agent-offline-ds.yaml"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: Metal3MachineTemplate
+metadata:
+  name: hybrid-cp-master-template
+  namespace: capi-system
+spec:
+  template:
+    spec:
+      image:
+        url: http://10.240.10.20:6180/images/ubuntu-24.04-metal3-master-prebaked.qcow2
+        checksum: http://10.240.10.20:6180/images/ubuntu-24.04-metal3-master-prebaked.qcow2.sha256
+      dataTemplate:
+        name: target-cluster-offline-userdata
+---
+# Pool 1: Dedicated to KubeVirt 3PP VNF VMs
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineDeployment
+metadata:
+  name: worker-pool1-vnf-vms
+  namespace: capi-system
+spec:
+  clusterName: hybrid-telco-ai-prod
+  replicas: 4
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: hybrid-telco-ai-prod
+      metal3.io/node-pool: pool1
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/cluster-name: hybrid-telco-ai-prod
+        metal3.io/node-pool: pool1
+    spec:
+      clusterName: hybrid-telco-ai-prod
+      version: v1.31.2
+      bootstrap:
+        configRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          kind: KubeadmConfigTemplate
+          name: pool1-vnf-kubeadm-config
+      infrastructureRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+        kind: Metal3MachineTemplate
+        name: pool1-vnf-machine-template
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: Metal3MachineTemplate
+metadata:
+  name: pool1-vnf-machine-template
+  namespace: capi-system
+spec:
+  template:
+    spec:
+      hostSelector:
+        matchLabels:
+          metal3.io/node-pool: pool1
+      image:
+        url: http://10.240.10.20:6180/images/ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2
+        checksum: http://10.240.10.20:6180/images/ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2.sha256
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+kind: KubeadmConfigTemplate
+metadata:
+  name: pool1-vnf-kubeadm-config
+  namespace: capi-system
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "metal3.io/node-pool=pool1,kubevirt.io/schedulable=true"
+            register-with-taints: "metal3.io/workload-pool=pool1-vnf-vm:NoSchedule"
+      files:
+        - path: /etc/chrony/chrony.conf
+          owner: root:root
+          permissions: "0644"
+          content: |
+            server 10.240.10.20 iburst prefer
+            makestep 1.0 3
+            rtcsync
+      preKubeadmCommands:
+        - "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet"
+        - "systemctl enable --now chronyd && systemctl restart chronyd"
+---
+# Pool 2: Dedicated to Cloud-Native CNF Pods
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineDeployment
+metadata:
+  name: worker-pool2-cnf-pods
+  namespace: capi-system
+spec:
+  clusterName: hybrid-telco-ai-prod
+  replicas: 8
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: hybrid-telco-ai-prod
+      metal3.io/node-pool: pool2
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/cluster-name: hybrid-telco-ai-prod
+        metal3.io/node-pool: pool2
+    spec:
+      clusterName: hybrid-telco-ai-prod
+      version: v1.31.2
+      bootstrap:
+        configRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          kind: KubeadmConfigTemplate
+          name: pool2-cnf-kubeadm-config
+      infrastructureRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+        kind: Metal3MachineTemplate
+        name: pool2-cnf-machine-template
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: Metal3MachineTemplate
+metadata:
+  name: pool2-cnf-machine-template
+  namespace: capi-system
+spec:
+  template:
+    spec:
+      hostSelector:
+        matchLabels:
+          metal3.io/node-pool: pool2
+      image:
+        url: http://10.240.10.20:6180/images/ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2
+        checksum: http://10.240.10.20:6180/images/ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2.sha256
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+kind: KubeadmConfigTemplate
+metadata:
+  name: pool2-cnf-kubeadm-config
+  namespace: capi-system
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "metal3.io/node-pool=pool2,cnf.metal3.io/schedulable=true"
+            register-with-taints: "metal3.io/workload-pool=pool2-cnf-pod:NoSchedule"
+      files:
+        - path: /etc/chrony/chrony.conf
+          owner: root:root
+          permissions: "0644"
+          content: |
+            server 10.240.10.20 iburst prefer
+            makestep 1.0 3
+            rtcsync
+      preKubeadmCommands:
+        - "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet"
+        - "systemctl enable --now chronyd && systemctl restart chronyd"

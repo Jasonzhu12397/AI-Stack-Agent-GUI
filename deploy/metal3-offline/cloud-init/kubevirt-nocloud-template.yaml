@@ -1,0 +1,131 @@
+# KubeVirt Persistent VirtualMachine Delivery Template (CDI DataVolume + PVC)
+# Layer Separation:
+#   - Build-Time Image: Golden qcow2/raw disk imported via CDI DataVolume -> PersistentVolumeClaim (rook-ceph-rbd-external)
+#   - Boot-Time NoCloud: Injects independent machine identity, IP, DNS, NTP & K8s join config (Zero EPH credentials!)
+---
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: dv-target-vm-persistent-01
+  namespace: vnf-3pp-prod
+  labels:
+    metal3.io/node-pool: pool1
+    os-factory.metal3.io/distro: ubuntu-24.04
+    os-factory.metal3.io/profile: KUBEVIRT_WORKLOAD_VNF
+spec:
+  source:
+    http:
+      url: http://10.240.10.20:6180/vm-images/target-os-ubuntu-24.04-kubevirt_workload_vnf-v2.5.0.qcow2
+      checksum: sha256:88f19c2e6410d8a93f50a11b20e4d7781c3a0f29944d6e8f17c220a8e1102a1
+  pvc:
+    accessModes:
+      - ReadWriteOnce
+    storageClassName: rook-ceph-rbd-external
+    resources:
+      requests:
+        storage: 40Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cloudinit-target-vm-01-nocloud
+  namespace: vnf-3pp-prod
+  labels:
+    metal3.io/eph-secrets-excluded: "true"
+type: Opaque
+stringData:
+  userdata: |
+    #cloud-config
+    hostname: target-vm-01
+    manage_etc_hosts: true
+    # Strict Identity Isolation: Target VM creates its own ssh host keys & machine-id on first boot;
+    # EPH bootstrap keys and tokens are NEVER copied here.
+    ssh_pwauth: false
+    ntp:
+      enabled: true
+      ntp_client: chrony
+      servers:
+        - 10.240.10.20
+    runcmd:
+      - systemctl restart chronyd
+      - systemctl enable --now qemu-guest-agent
+      - systemctl enable --now target-agent || true
+  networkdata: |
+    version: 2
+    ethernets:
+      enp1s0:
+        addresses: [10.250.10.81/24]
+        gateway4: 10.250.10.1
+        nameservers:
+          addresses: [10.240.10.20]
+---
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: target-vm-01
+  namespace: vnf-3pp-prod
+  labels:
+    metal3.io/node-pool: pool1
+    os-factory.metal3.io/eph-isolated: "true"
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    - metadata:
+        name: dv-target-vm-persistent-01
+      spec:
+        source:
+          http:
+            url: http://10.240.10.20:6180/vm-images/target-os-ubuntu-24.04-kubevirt_workload_vnf-v2.5.0.qcow2
+        pvc:
+          accessModes: [ReadWriteOnce]
+          storageClassName: rook-ceph-rbd-external
+          resources:
+            requests:
+              storage: 40Gi
+  template:
+    metadata:
+      labels:
+        kubevirt.io/domain: target-vm-01
+        metal3.io/node-pool: pool1
+      annotations:
+        ovn.kubernetes.io/logical_switch: "vnf-underlay-vlan200"
+    spec:
+      nodeSelector:
+        metal3.io/node-pool: pool1
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool1-vnf-vm
+          effect: NoSchedule
+      domain:
+        cpu:
+          cores: 4
+          dedicatedCpuPlacement: true
+        memory:
+          guest: 16Gi
+          hugepages:
+            pageSize: 1Gi
+        devices:
+          disks:
+            - name: rootdisk
+              disk:
+                bus: virtio
+            - name: cloudinitdisk
+              disk:
+                bus: virtio
+          interfaces:
+            - name: default
+              masquerade: {}
+      networks:
+        - name: default
+          pod: {}
+      volumes:
+        - name: rootdisk
+          dataVolume:
+            name: dv-target-vm-persistent-01
+        - name: cloudinitdisk
+          cloudInitNoCloud:
+            secretRef:
+              name: cloudinit-target-vm-01-nocloud
+            networkDataSecretRef:
+              name: cloudinit-target-vm-01-nocloud

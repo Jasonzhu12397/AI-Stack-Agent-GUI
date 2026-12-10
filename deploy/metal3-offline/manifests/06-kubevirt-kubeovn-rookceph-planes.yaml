@@ -1,0 +1,237 @@
+# 4-Plane Network & Hybrid Workloads:
+# 1) KubeVirt v1.4.0 (Strict Pool 1 Placement for 3PP VNF VMs: metal3.io/node-pool=pool1)
+# 2) Kube-OVN v1.13.4 ProviderNetwork & Underlay VLAN 200 (External / Data Plane: 10.250.0.0/16)
+# 3) Rook-Ceph Dual Storage Network:
+#    - Rook-Ceph Init (cluster_network): 10.242.20.0/24 (VLAN 301, MTU 9000)
+#    - Rook-Ceph External (public_network): 10.241.10.0/24 (VLAN 300, MTU 9000)
+# 4) Strict Workload Isolation: Pool 1 (KubeVirt VMs) vs Pool 2 (Cloud-Native CNF Pods)
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+spec:
+  imageTag: v1.4.0
+  imageRegistry: registry.metal3.local:5000/kubevirt
+  imagePullPolicy: Never
+  configuration:
+    developerConfiguration:
+      featureGates:
+        - CPUManager
+        - LiveMigration
+        - SRIOVLiveMigration
+  workloads:
+    nodePlacement:
+      nodeSelector:
+        metal3.io/node-pool: pool1
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool1-vnf-vm
+          effect: NoSchedule
+---
+apiVersion: kubeovn.io/v1
+kind: ProviderNetwork
+metadata:
+  name: provider-external-data
+spec:
+  defaultInterface: eth-data
+  customInterfaces:
+    eth-data:
+      - bmh-worker-k8s-01
+      - bmh-worker-k8s-02
+      - bmh-worker-k8s-03
+      - bmh-worker-k8s-04
+---
+apiVersion: kubeovn.io/v1
+kind: Vlan
+metadata:
+  name: vlan200-external-data
+spec:
+  id: 200
+  provider: provider-external-data
+---
+apiVersion: kubeovn.io/v1
+kind: Subnet
+metadata:
+  name: vnf-underlay-vlan200
+spec:
+  protocol: IPv4
+  cidrBlock: 10.250.0.0/16
+  gateway: 10.250.0.1
+  provider: kube-ovn-underlay-vlan200.default
+  vlan: vlan200-external-data
+  u2oInterconnection: true
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: kube-ovn-underlay-vlan200
+  namespace: default
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "type": "kube-ovn",
+      "server_socket": "/run/openvswitch/kube-ovn-daemon.sock",
+      "provider": "kube-ovn-underlay-vlan200.default"
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: rook-ceph-init-net
+  namespace: rook-ceph
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "type": "macvlan",
+      "master": "bond-ceph-init.301",
+      "mode": "bridge",
+      "mtu": 9000,
+      "ipam": {
+        "type": "whereabouts",
+        "range": "10.242.20.0/24"
+      }
+    }
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: rook-ceph-external-net
+  namespace: rook-ceph
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "type": "macvlan",
+      "master": "bond-ceph-ext.300",
+      "mode": "bridge",
+      "mtu": 9000,
+      "ipam": {
+        "type": "whereabouts",
+        "range": "10.241.10.0/24"
+      }
+    }
+---
+apiVersion: ceph.rook.io/v1
+kind: CephCluster
+metadata:
+  name: rook-ceph-metal3
+  namespace: rook-ceph
+spec:
+  cephVersion:
+    image: registry.metal3.local:5000/rook/ceph:v18.2.4
+  dataDirHostPath: /var/lib/rook
+  network:
+    provider: host
+    addressRanges:
+      public:
+        - 10.241.10.0/24
+      cluster:
+        - 10.242.20.0/24
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+  storage:
+    useAllNodes: true
+    useAllDevices: false
+    deviceFilter: "^nvme[1-9]n1$"
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-ceph-rbd-external
+provisioner: rook-ceph.rbd.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  pool: replicapool-external
+  imageFormat: "2"
+  imageFeatures: layering
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rook-cephfs-external
+provisioner: rook-ceph.cephfs.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  fsName: cephfs-external
+  pool: cephfs-external-data0
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+---
+# Reference Pool 1 Workload: 3PP VNF VirtualMachine pinned exclusively to pool1
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: vnf-3pp-upf-pool1-ref
+  namespace: telco-vnf
+  labels:
+    metal3.io/workload-class: 3pp-vnf-vm
+spec:
+  runStrategy: Always
+  template:
+    spec:
+      nodeSelector:
+        metal3.io/node-pool: pool1
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool1-vnf-vm
+          effect: NoSchedule
+      domain:
+        cpu:
+          cores: 8
+          dedicatedCpuPlacement: true
+        memory:
+          hugepages:
+            pageSize: 1Gi
+          guest: 16Gi
+        devices:
+          interfaces:
+            - name: external-data
+              bridge: {}
+      networks:
+        - name: external-data
+          multus:
+            networkName: default/kube-ovn-underlay-vlan200
+---
+# Reference Pool 2 Workload: Cloud-Native 5GC CNF Pod pinned exclusively to pool2
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cnf-5gc-amf-pool2-ref
+  namespace: telco-cnf
+  labels:
+    metal3.io/workload-class: cloud-native-cnf
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cnf-5gc-amf
+  template:
+    metadata:
+      labels:
+        app: cnf-5gc-amf
+      annotations:
+        k8s.v1.cncf.io/networks: default/kube-ovn-underlay-vlan200
+    spec:
+      nodeSelector:
+        metal3.io/node-pool: pool2
+      tolerations:
+        - key: metal3.io/workload-pool
+          operator: Equal
+          value: pool2-cnf-pod
+          effect: NoSchedule
+      containers:
+        - name: amf-cnf
+          image: registry.metal3.local:5000/telco-cnf/5gc-amf:v2.1.0
+          imagePullPolicy: Never
+          resources:
+            requests:
+              cpu: "4"
+              memory: 8Gi

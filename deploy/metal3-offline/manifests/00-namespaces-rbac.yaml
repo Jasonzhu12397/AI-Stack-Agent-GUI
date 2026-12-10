@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: metal3-system
+  labels:
+    app.kubernetes.io/part-of: metal3-offline
+    eph-live-os/runtime: ram-tmpfs
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: capi-system
+  labels:
+    app.kubernetes.io/part-of: metal3-offline
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metal3-eph-agent-sa
+  namespace: metal3-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: capm3-target-agent-sa
+  namespace: capi-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: metal3-offline-operator-role
+rules:
+  - apiGroups: ["metal3.io"]
+    resources: ["baremetalhosts", "baremetalhosts/status", "bmceventsubscriptions", "hostfirmwaresettings", "preprovisioningimages"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["cluster.x-k8s.io", "infrastructure.cluster.x-k8s.io"]
+    resources: ["clusters", "machines", "machinesets", "machinedeployments", "metal3clusters", "metal3machines", "metal3machinetemplates", "metal3datas"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "secrets", "configmaps", "events", "services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: metal3-eph-agent-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: metal3-offline-operator-role
+subjects:
+  - kind: ServiceAccount
+    name: metal3-eph-agent-sa
+    namespace: metal3-system
+  - kind: ServiceAccount
+    name: capm3-target-agent-sa
+    namespace: capi-system

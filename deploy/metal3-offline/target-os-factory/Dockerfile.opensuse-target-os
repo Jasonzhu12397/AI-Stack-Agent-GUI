@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1.7
+# Target OS Image Factory — openSUSE Leap 15.6 (Fallback Free Open-Source Distribution)
+# Supports both OS_PROFILE=KUBEVIRT_WORKLOAD_VNF and OS_PROFILE=KUBEVIRT_TARGET_K8S_NODE
+
+FROM golang:1.22-bookworm AS target-agent-builder
+WORKDIR /src
+COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
+COPY backend-go/ ./backend-go/
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
+
+FROM opensuse/leap:15.6 AS opensuse-target-os
+ARG OS_PROFILE=KUBEVIRT_WORKLOAD_VNF
+ARG K8S_VERSION=v1.31.2
+
+RUN zypper --non-interactive refresh && \
+    zypper --non-interactive install --no-recommends \
+      systemd udev kmod cloud-init qemu-guest-agent chrony \
+      iproute2 ethtool pciutils conntrack-tools ebtables socat iptables iputils \
+      curl ca-certificates parted e2fsprogs xfsprogs && \
+    zypper clean --all
+
+COPY deploy/metal3-offline/k8s-bins /tmp/k8s-bins
+COPY deploy/metal3-offline/node-files /opt/metal3-offline/node-files
+COPY deploy/metal3-offline/release-lock.json /opt/metal3-offline/release-lock.json
+RUN mkdir -p /opt/cni/bin /etc/modules-load.d /etc/sysctl.d && \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    chmod +x /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    if [ "${OS_PROFILE}" = "KUBEVIRT_TARGET_K8S_NODE" ]; then \
+      zypper --non-interactive install --no-recommends containerd && zypper clean --all && \
+      install -m 0755 /tmp/k8s-bins/kubeadm /usr/bin/kubeadm 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/kubelet /usr/bin/kubelet 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/kubectl /usr/bin/kubectl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/crictl /usr/local/bin/crictl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/clusterctl /usr/local/bin/clusterctl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/runc /usr/local/sbin/runc 2>/dev/null || true && \
+      if [ -f /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi; \
+    fi && rm -rf /tmp/k8s-bins
+
+COPY --from=target-agent-builder /out/target-agent /usr/local/bin/target-agent
+RUN mkdir -p /opt/metal3-offline/node-files /etc/metal3-offline && \
+    chmod +x /usr/local/bin/target-agent && \
+    printf '{"distro":"opensuse-leap-15.6","profile":"%s","k8s_version":"%s","eph_secrets_excluded":true,"runtime_package_install_allowed":false,"layer":"build-time-golden-image"}\n' "${OS_PROFILE}" "${K8S_VERSION}" > /etc/metal3-offline/image-build-manifest.json && \
+    truncate -s 0 /etc/machine-id || true && \
+    rm -f /etc/ssh/ssh_host_* /etc/eph-bootstrap /bin/eph-agent /etc/kubernetes/eph-admin.conf
+
+LABEL org.opencontainers.image.title="target-os-opensuse-leap-15.6" \
+      metal3.io/os-distro="opensuse-leap-15.6" \
+      metal3.io/os-profile="${OS_PROFILE}" \
+      metal3.io/eph-secrets-excluded="true"

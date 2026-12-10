@@ -1,0 +1,110 @@
+#cloud-config
+# 目标裸金属节点 (Control Plane / GPU Worker) 全离线 cloud-init 配置
+# 由 Metal3 Ironic ConfigDrive / CAPM3 推送到每台裸机节点（零 git clone）
+
+manage_etc_hosts: true
+
+write_files:
+  - path: /etc/kubernetes/manifests/04-target-agent-offline-pod.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: capm3-target-agent-local
+        namespace: capi-system
+        labels:
+          app.kubernetes.io/name: capm3-target-agent
+          metal3.io/offline: "true"
+      spec:
+        hostNetwork: true
+        dnsPolicy: ClusterFirstWithHostNet
+        restartPolicy: Always
+        containers:
+          - name: target-agent
+            image: registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0
+            imagePullPolicy: Never
+            command: ["/bin/target-agent"]
+            env:
+              - name: OFFLINE_AIRGAP
+                value: "true"
+              - name: GITHUB_ACCESS
+                value: "false"
+              - name: PREBAKED_KUBEADM
+                value: "/usr/bin/kubeadm"
+              - name: PREBAKED_KUBELET
+                value: "/usr/bin/kubelet"
+              - name: CLUSTERCTL_CONFIG
+                value: "/etc/cluster-api/clusterctl.yaml"
+              - name: IRONIC_K8S_INIT_IP
+                value: "10.240.10.20"
+              - name: ROOK_CEPH_INIT_NET
+                value: "10.242.20.0/24"
+              - name: ROOK_CEPH_EXTERNAL_NET
+                value: "10.241.10.0/24"
+              - name: PROBE_PORT
+                value: "8082"
+            securityContext:
+              privileged: true
+              capabilities:
+                add: ["NET_ADMIN", "SYS_ADMIN", "IPC_LOCK"]
+            volumeMounts:
+              - name: target-ram-tmp
+                mountPath: /tmp
+        volumes:
+          - name: target-ram-tmp
+            emptyDir:
+              medium: Memory
+              sizeLimit: 128Mi
+
+  - path: /etc/chrony/chrony.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Target Worker chronyd: Sync strictly from K8s Init Ironic/Control-Plane IP
+      server 10.240.10.20 iburst prefer
+      makestep 1.0 3
+      rtcsync
+
+  - path: /etc/cluster-api/clusterctl.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      providers:
+        - name: "cluster-api"
+          url: "file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.8.4/core-components.yaml"
+          type: "CoreProvider"
+        - name: "kubeadm"
+          url: "file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml"
+          type: "BootstrapProvider"
+        - name: "kubeadm"
+          url: "file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.8.4/control-plane-components.yaml"
+          type: "ControlPlaneProvider"
+        - name: "metal3"
+          url: "file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml"
+          type: "InfrastructureProvider"
+        - name: "metal3"
+          url: "file:///opt/metal3/offline-repo/cluster-api/ipam-metal3/v1.8.0/ipam-components.yaml"
+          type: "IPAMProvider"
+      images:
+        all:
+          repository: "registry.metal3.local:5000"
+
+  - path: /etc/cni/net.d/00-multus.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {
+        "cniVersion": "0.3.1",
+        "name": "multus-cni-network",
+        "type": "multus",
+        "kubeconfig": "/etc/cni/net.d/multus.d/multus.kubeconfig"
+      }
+
+runcmd:
+  - [ bash, -c, "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet && test -x /usr/bin/kubectl && systemctl enable --now chronyd || true" ]
+  - [ bash, -c, "if [ -x /opt/metal3-offline/scripts/init-offline-clusterctl-repo.sh ]; then bash /opt/metal3-offline/scripts/init-offline-clusterctl-repo.sh; fi" ]
+  - [ bash, -c, "if [ -d /opt/metal3-offline/images ]; then for t in /opt/metal3-offline/images/*.tar; do [ -e \"$t\" ] && ctr -n k8s.io images import \"$t\"; done; fi" ]
+  - [ bash, -c, "modprobe mlx5_core vfio-pci || true" ]
+  - [ bash, -c, "systemctl daemon-reload && systemctl restart kubelet || true" ]

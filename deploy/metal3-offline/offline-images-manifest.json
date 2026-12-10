@@ -1,0 +1,274 @@
+{
+  "bundle_version": "v2.4.0-offline",
+  "git_clone_required": false,
+  "github_access_allowed": false,
+  "air_gapped_ready": true,
+  "image_pull_policy": "Never",
+  "local_oci_registry": "registry.metal3.local:5000",
+  "local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
+  "source_build_lock": "deploy/metal3-offline/source-build/metal3-sources-lock.json",
+  "release_lock": "deploy/metal3-offline/release-lock.json",
+  "release_manifest": "dist-offline/release-manifest.json",
+  "binaries": [
+    {
+      "name": "kubeadm",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubeadm",
+      "staged_file": "k8s-bins/kubeadm",
+      "sha256_lock": "release-lock.json#binaries[kubeadm]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "kubelet",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubelet",
+      "staged_file": "k8s-bins/kubelet",
+      "sha256_lock": "release-lock.json#binaries[kubelet]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "kubectl",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubectl",
+      "staged_file": "k8s-bins/kubectl",
+      "sha256_lock": "release-lock.json#binaries[kubectl]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "clusterctl",
+      "version": "v1.8.4",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/clusterctl",
+      "staged_file": "k8s-bins/clusterctl",
+      "sha256_lock": "release-lock.json#binaries[clusterctl]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "containerd",
+      "version": "v1.7.23",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/containerd",
+      "staged_file": "k8s-bins/containerd",
+      "sha256_lock": "release-lock.json#binaries[containerd]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "runc",
+      "version": "v1.1.15",
+      "arch": "amd64",
+      "install_path": "/usr/local/sbin/runc",
+      "staged_file": "k8s-bins/runc",
+      "sha256_lock": "release-lock.json#binaries[runc]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "cni-plugins",
+      "version": "v1.6.0",
+      "arch": "amd64",
+      "install_path": "/opt/cni/bin",
+      "staged_file": "k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz",
+      "sha256_lock": "release-lock.json#binaries[cni-plugins]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "crictl",
+      "version": "v1.31.1",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/crictl",
+      "staged_file": "k8s-bins/crictl",
+      "sha256_lock": "release-lock.json#binaries[crictl]",
+      "profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    }
+  ],
+  "eph_live_os": {
+    "name": "EPH-Live OS",
+    "version": "v2.4.0-ramdisk",
+    "kernel": "6.8.0-45-generic-eph-ram",
+    "root_filesystem": "squashfs + overlayfs on tmpfs (toram)",
+    "disk_write_policy": "ZERO_LOCAL_DISK_WRITE",
+    "ram_tmpfs_size_policy": "70% Physical RAM (default 64Gi / min 8Gi)",
+    "ai_agent_pod_mode": "IN_MEMORY_STATIC_POD",
+    "ai_agent_volume_medium": "Memory (tmpfs emptyDir)",
+    "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/usr/local/bin/crictl", "/usr/sbin/chronyd"],
+    "chronyd_upstream": "external-ntp (ntp1.upstream.corp, ntp2.upstream.corp)"
+  },
+  "cluster_api_os_deployment": {
+    "eph_node_os": {
+      "os_image": "eph-live-os-v2.4.0-amd64.iso",
+      "clusterctl_config": "/etc/cluster-api/clusterctl.yaml",
+      "local_provider_repo": "file:///opt/metal3/offline-repo/cluster-api",
+      "init_command": "clusterctl init --config=/etc/cluster-api/clusterctl.yaml --core=cluster-api:v1.8.4 --bootstrap=kubeadm:v1.8.4 --control-plane=kubeadm:v1.8.4 --infrastructure=metal3:v1.8.0 --ipam=metal3:v1.8.0",
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/bin/eph-agent"]
+    },
+    "target_node_os": {
+      "roles": ["control-plane", "pool1", "pool2"],
+      "builder": "deploy/metal3-offline/target-node-os/Dockerfile.target-node-os",
+      "clusterctl_config": "/etc/cluster-api/clusterctl.yaml",
+      "local_provider_repo": "file:///opt/metal3/offline-repo/cluster-api",
+      "init_command": "clusterctl init --kubeconfig=/etc/kubernetes/target-admin.conf --config=/etc/cluster-api/clusterctl.yaml --core=cluster-api:v1.8.4 --bootstrap=kubeadm:v1.8.4 --control-plane=kubeadm:v1.8.4 --infrastructure=metal3:v1.8.0 --ipam=metal3:v1.8.0",
+      "move_command": "clusterctl move --to-kubeconfig=/etc/kubernetes/target-admin.conf --namespace=metal3-system",
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/bin/target-agent"]
+    }
+  },
+  "network_and_ntp_planes": {
+    "k8s_init_cidr": "10.240.10.0/24",
+    "ironic_k8s_init_ip": "10.240.10.20",
+    "external_data_cidr": "10.250.0.0/16",
+    "rook_ceph_init_cluster_net": "10.242.20.0/24",
+    "rook_ceph_external_public_net": "10.241.10.0/24",
+    "worker_chronyd_target": "10.240.10.20 (K8s Init Ironic/Master NTP)"
+  },
+  "images": [
+    {
+      "name": "eph-agent",
+      "image": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0",
+      "tarball": "images/eph-agent-v2.4.0-go.tar",
+      "component": "EPH-Live OS In-Memory AI Agent Pod",
+      "runtime": "Go 1.22 Static Binary",
+      "memory_footprint_mb": 64
+    },
+    {
+      "name": "target-agent",
+      "image": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0",
+      "tarball": "images/target-agent-v2.4.0-go.tar",
+      "component": "Target Cluster Lifecycle AI Agent Pod/DaemonSet",
+      "runtime": "Go 1.22 Static Binary",
+      "memory_footprint_mb": 96
+    },
+    {
+      "name": "baremetal-operator",
+      "image": "registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1",
+      "tarball": "images/baremetal-operator-v0.7.1.tar",
+      "component": "Metal3 BareMetal Operator (BMO · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
+      "memory_footprint_mb": 128
+    },
+    {
+      "name": "cluster-api-provider-metal3",
+      "image": "registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0",
+      "tarball": "images/capm3-controller-v1.8.0.tar",
+      "component": "Cluster API Provider Metal3 (CAPM3 · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
+      "memory_footprint_mb": 160
+    },
+    {
+      "name": "ip-address-manager",
+      "image": "registry.metal3.local:5000/metal3-io/ip-address-manager:v1.8.0",
+      "tarball": "images/ipam-controller-v1.8.0.tar",
+      "component": "Metal3 IP Address Manager (IPAM · Built from vendor source)",
+      "runtime": "Go Controller (-mod=vendor)",
+      "memory_footprint_mb": 96
+    },
+    {
+      "name": "ironic-all-in-one",
+      "image": "registry.metal3.local:5000/metal3-io/ironic:26.1.0-offline",
+      "tarball": "images/ironic-26.1.0-offline.tar",
+      "component": "Ironic API + Conductor + Inspector + Httpd + Dnsmasq (10.240.10.20)",
+      "runtime": "Provisioner (--network=none RPM/Wheel build)",
+      "memory_footprint_mb": 512
+    },
+    {
+      "name": "kubevirt-operator",
+      "image": "registry.metal3.local:5000/kubevirt/virt-operator:v1.4.0",
+      "tarball": "images/kubevirt-v1.4.0.tar",
+      "component": "KubeVirt 3PP VNF VM Engine (Pool 1 Restricted)",
+      "runtime": "Virtualization Control Plane",
+      "memory_footprint_mb": 192
+    },
+    {
+      "name": "kube-ovn",
+      "image": "registry.metal3.local:5000/kubeovn/kube-ovn:v1.13.4",
+      "tarball": "images/kube-ovn-v1.13.4.tar",
+      "component": "Kube-OVN External/Data VLAN 200 CNI",
+      "runtime": "OVS/OVN SDN Controller",
+      "memory_footprint_mb": 256
+    },
+    {
+      "name": "rook-ceph",
+      "image": "registry.metal3.local:5000/rook/ceph:v1.15.4",
+      "tarball": "images/rook-ceph-v1.15.4.tar",
+      "component": "Rook-Ceph Dual-Plane Storage (Init 10.242.20.0/24 + External 10.241.10.0/24)",
+      "runtime": "Storage Operator",
+      "memory_footprint_mb": 256
+    },
+    {
+      "name": "pause",
+      "image": "registry.metal3.local:5000/k8s/pause:3.9",
+      "tarball": "images/pause-3.9.tar",
+      "component": "Kubelet Pod Sandbox",
+      "runtime": "Pause",
+      "memory_footprint_mb": 8
+    }
+  ],
+  "boot_artifacts": [
+    {
+      "file": "artifacts/eph-live-os/vmlinuz-eph-live",
+      "purpose": "EPH-Live OS Linux Kernel (toram + overlayfs + virtio/mlx5/nvme + chrony)"
+    },
+    {
+      "file": "artifacts/eph-live-os/initrd-eph-live.img",
+      "purpose": "EPH-Live OS Initramfs with tmpfs RAM rootfs & pre-loaded eph-agent + kubeadm/kubelet"
+    },
+    {
+      "file": "artifacts/eph-live-os/eph-live-os-v2.4.0-amd64.iso",
+      "purpose": "Redfish VirtualMedia / USB Bootable Offline ISO for EPH Bootstrap Node"
+    },
+    {
+      "file": "artifacts/ipa/ironic-python-agent.kernel",
+      "purpose": "Metal3 Target Host Inspection & Cleaning Kernel (vendored offline)"
+    },
+    {
+      "file": "artifacts/ipa/ironic-python-agent.initramfs",
+      "purpose": "Metal3 Target Host Inspection Ramdisk (vendored offline)"
+    }
+  ],
+  "k8s_node_os_images": [
+    {
+      "name": "ubuntu-24.04-metal3-master-prebaked.qcow2",
+      "role": "control-plane",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/usr/sbin/chronyd"],
+      "http_url": "http://10.240.10.20:6180/images/ubuntu-24.04-metal3-master-prebaked.qcow2"
+    },
+    {
+      "name": "ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2",
+      "role": "pool1",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/crictl", "/usr/sbin/chronyd"],
+      "http_url": "http://10.240.10.20:6180/images/ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2"
+    },
+    {
+      "name": "ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2",
+      "role": "pool2",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/crictl", "/usr/sbin/chronyd"],
+      "http_url": "http://10.240.10.20:6180/images/ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2"
+    }
+  ],
+  "vm_golden_images": [
+    {
+      "name": "3pp-upf-dpdk-vnf-v4.2.qcow2",
+      "target_pool": "pool1",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume": "dv-golden-3pp-upf-v4",
+      "http_url": "http://10.240.10.20:6180/vm-images/3pp-upf-dpdk-vnf-v4.2.qcow2"
+    },
+    {
+      "name": "3pp-sbc-ims-vnf-v7.1.qcow2",
+      "target_pool": "pool1",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume": "dv-golden-3pp-sbc-v7",
+      "http_url": "http://10.240.10.20:6180/vm-images/3pp-sbc-ims-vnf-v7.1.qcow2"
+    },
+    {
+      "name": "3pp-ngfw-security-v6.0.qcow2",
+      "target_pool": "pool1",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume": "dv-golden-3pp-ngfw-v6",
+      "http_url": "http://10.240.10.20:6180/vm-images/3pp-ngfw-security-v6.0.qcow2"
+    }
+  ]
+}

@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "registry_endpoint": "10.0.0.10:5000",
+  "base_image": "python:3.12-slim",
+  "images": {
+    "registry": "registry:3.1.2",
+    "vbmc": "quay.io/metal3-io/vbmc:latest",
+    "sushy-tools": "quay.io/metal3-io/sushy-tools:latest",
+    "httpd-infra": "quay.io/metal3-io/ironic:main",
+    "ironic": "quay.io/metal3-io/ironic:main",
+    "ironic-keepalived": "quay.io/metal3-io/keepalived:main",
+    "ipa-downloader": "quay.io/metal3-io/ironic-ipa-downloader:latest",
+    "baremetal-operator": "quay.io/metal3-io/baremetal-operator:main",
+    "capm3": "quay.io/metal3-io/cluster-api-provider-metal3:main",
+    "ipam": "quay.io/metal3-io/ip-address-manager:v1.9.6",
+    "irso": "quay.io/metal3-io/ironic-standalone-operator:latest",
+    "capi-controller": "registry.k8s.io/cluster-api/cluster-api-controller:v1.14.0",
+    "capi-kubeadm-bootstrap": "registry.k8s.io/cluster-api/kubeadm-bootstrap-controller:v1.14.0",
+    "capi-kubeadm-control-plane": "registry.k8s.io/cluster-api/kubeadm-control-plane-controller:v1.14.0",
+    "kube-apiserver": "registry.k8s.io/kube-apiserver:v1.37.2",
+    "kube-controller-manager": "registry.k8s.io/kube-controller-manager:v1.37.2",
+    "kube-scheduler": "registry.k8s.io/kube-scheduler:v1.37.2",
+    "etcd": "registry.k8s.io/etcd:3.6.4-0",
+    "coredns": "registry.k8s.io/coredns/coredns:v1.13.1",
+    "pause": "registry.k8s.io/pause:3.10.1",
+    "calico-node": "docker.io/calico/node:v3.30.2",
+    "calico-cni": "docker.io/calico/cni:v3.30.2",
+    "calico-pod2daemon-flexvol": "docker.io/calico/pod2daemon-flexvol:v3.30.2",
+    "calico-kube-controllers": "docker.io/calico/kube-controllers:v3.30.2",
+    "tigera-operator": "quay.io/tigera/operator:v1.38.2",
+    "rook-ceph-operator": "docker.io/rook/ceph:v1.17.4",
+    "ceph": "quay.io/ceph/ceph:v19.2.2",
+    "cephcsi": "quay.io/cephcsi/cephcsi:v3.14.0",
+    "csi-node-driver-registrar": "registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0",
+    "csi-resizer": "registry.k8s.io/sig-storage/csi-resizer:v1.13.2",
+    "csi-provisioner": "registry.k8s.io/sig-storage/csi-provisioner:v5.2.0",
+    "csi-snapshotter": "registry.k8s.io/sig-storage/csi-snapshotter:v8.2.1",
+    "csi-attacher": "registry.k8s.io/sig-storage/csi-attacher:v4.8.1",
+    "kube-ovn": "docker.io/kubeovn/kube-ovn:v1.13.0",
+    "vpc-nat-gateway": "docker.io/kubeovn/vpc-nat-gateway:v1.13.0",
+    "virt-operator": "quay.io/kubevirt/virt-operator:v1.4.0",
+    "virt-api": "quay.io/kubevirt/virt-api:v1.4.0",
+    "virt-controller": "quay.io/kubevirt/virt-controller:v1.4.0",
+    "virt-handler": "quay.io/kubevirt/virt-handler:v1.4.0",
+    "virt-launcher": "quay.io/kubevirt/virt-launcher:v1.4.0",
+    "sriov-network-operator": "ghcr.io/k8snetworkplumbingwg/sriov-network-operator:v1.6.0",
+    "sriov-network-operator-config-daemon": "ghcr.io/k8snetworkplumbingwg/sriov-network-operator-config-daemon:v1.6.0",
+    "sriov-cni": "ghcr.io/k8snetworkplumbingwg/sriov-cni:v2.10.0",
+    "ib-sriov-cni": "ghcr.io/k8snetworkplumbingwg/ib-sriov-cni:v1.3.0",
+    "ovs-cni-plugin": "ghcr.io/k8snetworkplumbingwg/ovs-cni-plugin:v0.39.0",
+    "rdma-cni": "ghcr.io/k8snetworkplumbingwg/rdma-cni:v1.4.0",
+    "sriov-network-device-plugin": "ghcr.io/k8snetworkplumbingwg/sriov-network-device-plugin:v3.10.0",
+    "network-resources-injector": "ghcr.io/k8snetworkplumbingwg/network-resources-injector:v1.8.0",
+    "sriov-network-operator-webhook": "ghcr.io/k8snetworkplumbingwg/sriov-network-operator-webhook:v1.6.0",
+    "sriov-network-metrics-exporter": "ghcr.io/k8snetworkplumbingwg/sriov-network-metrics-exporter:v1.2.0",
+    "kube-rbac-proxy": "gcr.io/kubebuilder/kube-rbac-proxy:v0.15.0",
+    "cert-manager-controller": "quay.io/jetstack/cert-manager-controller:v1.16.3",
+    "cert-manager-webhook": "quay.io/jetstack/cert-manager-webhook:v1.16.3",
+    "cert-manager-cainjector": "quay.io/jetstack/cert-manager-cainjector:v1.16.3",
+    "kyverno": "ghcr.io/kyverno/kyverno:v1.13.2",
+    "kyverno-pre": "ghcr.io/kyverno/kyvernopre:v1.13.2",
+    "kyverno-background-controller": "ghcr.io/kyverno/background-controller:v1.13.2",
+    "kyverno-cleanup-controller": "ghcr.io/kyverno/cleanup-controller:v1.13.2",
+    "kyverno-reports-controller": "ghcr.io/kyverno/reports-controller:v1.13.2"
+  },
+  "binaries": {
+    "clusterctl": {
+      "version": "v1.14.0",
+      "url": "https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.14.0/clusterctl-linux-amd64",
+      "sha256": "919ec7acb93ebdec9cde46727a1ddb8810ce55dd9ceef2d416ab65b6783bb58a"
+    },
+    "kubectl": {
+      "version": "v1.37.2",
+      "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl",
+      "sha256": "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
+    },
+    "kubeadm": {
+      "version": "v1.37.2",
+      "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubeadm",
+      "sha256": "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b"
+    },
+    "kubelet": {
+      "version": "v1.37.2",
+      "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubelet",
+      "sha256": "a0e0c4baca9d7e1e0a674359f1615b562a1091dc414c6f7a6094ec23aa2cbe59"
+    },
+    "containerd": {
+      "version": "2.1.4",
+      "url": "https://github.com/containerd/containerd/releases/download/v2.1.4/containerd-2.1.4-linux-amd64.tar.gz",
+      "sha256": "316d510a0428276d931023f72c09fdff1a6ba81d6cc36f31805fea6a3c88f515"
+    },
+    "runc": {
+      "version": "v1.3.0",
+      "url": "https://github.com/opencontainers/runc/releases/download/v1.3.0/runc.amd64",
+      "sha256": "028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
+    },
+    "crictl": {
+      "version": "v1.37.0",
+      "url": "https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.37.0/crictl-v1.37.0-linux-amd64.tar.gz",
+      "sha256": "67c983ee8a6bbce73d39a186e633c5fe4f8a70e62171ac3bd92a9c1b2c601670"
+    },
+    "cni-plugins": {
+      "version": "v1.9.0",
+      "url": "https://github.com/containernetworking/plugins/releases/download/v1.9.0/cni-plugins-linux-amd64-v1.9.0.tgz",
+      "sha256": "58c03705426e929658f45a851df15a86d06ef680cacbf3f2dc127731ca265c28"
+    }
+  },
+  "python_requirements": [
+    "httpx>=0.27,<1.0",
+    "pydantic>=2.8,<3.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "PyYAML>=6.0,<7.0"
+  ],
+  "ipa": {
+    "branch": "master",
+    "flavor": "centos9",
+    "url": "https://tarballs.opendev.org/openstack/ironic-python-agent/dib/ipa-centos9-master.tar.gz"
+  },
+  "services": {
+    "vbmc": {
+      "container": {
+        "ports": [
+          {
+            "containerPort": 6240,
+            "hostPort": 6240
+          }
+        ]
+      },
+      "pod": {
+        "hostNetwork": true,
+        "dnsPolicy": "ClusterFirstWithHostNet"
+      }
+    },
+    "sushy-tools": {
+      "container": {
+        "ports": [
+          {
+            "containerPort": 8000,
+            "hostPort": 8000
+          }
+        ]
+      },
+      "pod": {
+        "hostNetwork": true,
+        "dnsPolicy": "ClusterFirstWithHostNet"
+      }
+    },
+    "httpd-infra": {
+      "container": {
+        "command": [
+          "/bin/runhttpd"
+        ],
+        "env": [
+          {
+            "name": "PROVISIONING_INTERFACE",
+            "value": "ironicendpoint"
+          }
+        ],
+        "ports": [
+          {
+            "containerPort": 6180,
+            "hostPort": 6180
+          }
+        ],
+        "volumeMounts": [
+          {
+            "name": "shared",
+            "mountPath": "/shared"
+          }
+        ]
+      },
+      "pod": {
+        "hostNetwork": true,
+        "dnsPolicy": "ClusterFirstWithHostNet",
+        "volumes": [
+          {
+            "name": "shared",
+            "hostPath": {
+              "path": "/opt/metal3-data",
+              "type": "DirectoryOrCreate"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,133 @@
+#cloud-config
+# EPH-Live OS 引导节点全离线 cloud-init 配置
+# 直接通过 Ironic ConfigDrive / NoCloud 推送到 eph-node，将内存态 AI Agent Pod YAML 写入 tmpfs 并启动
+
+hostname: eph-bootstrap-node-01
+manage_etc_hosts: true
+
+write_files:
+  - path: /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        name: metal3-eph-agent-inmem
+        namespace: metal3-system
+        labels:
+          app.kubernetes.io/name: metal3-eph-agent
+          eph-live-os/runtime: ram-tmpfs
+          eph-live-os/pod-mode: in-memory-static-pod
+          metal3.io/offline: "true"
+      spec:
+        hostNetwork: true
+        dnsPolicy: ClusterFirstWithHostNet
+        restartPolicy: Always
+        nodeSelector:
+          node-role.kubernetes.io/bootstrap: "true"
+        tolerations:
+          - operator: Exists
+            effect: NoSchedule
+        containers:
+          - name: eph-agent
+            image: registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0
+            imagePullPolicy: Never
+            command: ["/bin/eph-agent"]
+            env:
+              - name: EPH_LIVE_OS
+                value: "true"
+              - name: EPH_RUNTIME_MODE
+                value: "RAM_TMPFS"
+              - name: IRONIC_ENDPOINT
+                value: "http://10.240.10.20:6385/v1"
+              - name: GITHUB_ACCESS
+                value: "false"
+              - name: OFFLINE_AIRGAP
+                value: "true"
+            securityContext:
+              privileged: true
+              readOnlyRootFilesystem: true
+            volumeMounts:
+              - name: ram-eph-state
+                mountPath: /run/eph-agent
+              - name: ram-dnsmasq-leases
+                mountPath: /var/lib/dnsmasq
+              - name: ram-tftp-boot
+                mountPath: /tftpboot
+              - name: ram-tmp
+                mountPath: /tmp
+        volumes:
+          - name: ram-eph-state
+            emptyDir:
+              medium: Memory
+              sizeLimit: 128Mi
+          - name: ram-dnsmasq-leases
+            emptyDir:
+              medium: Memory
+              sizeLimit: 64Mi
+          - name: ram-tftp-boot
+            emptyDir:
+              medium: Memory
+              sizeLimit: 256Mi
+          - name: ram-tmp
+            emptyDir:
+              medium: Memory
+              sizeLimit: 64Mi
+
+  - path: /etc/chrony/chrony.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # EPH-Live OS chronyd: Sync strictly from upstream external NTP
+      server ntp1.upstream.corp iburst
+      server ntp2.upstream.corp iburst
+      makestep 1.0 3
+      rtcsync
+
+  - path: /etc/cluster-api/clusterctl.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      providers:
+        - name: "cluster-api"
+          url: "file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.8.4/core-components.yaml"
+          type: "CoreProvider"
+        - name: "kubeadm"
+          url: "file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml"
+          type: "BootstrapProvider"
+        - name: "kubeadm"
+          url: "file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.8.4/control-plane-components.yaml"
+          type: "ControlPlaneProvider"
+        - name: "metal3"
+          url: "file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml"
+          type: "InfrastructureProvider"
+        - name: "metal3"
+          url: "file:///opt/metal3/offline-repo/cluster-api/ipam-metal3/v1.8.0/ipam-components.yaml"
+          type: "IPAMProvider"
+      images:
+        all:
+          repository: "registry.metal3.local:5000"
+
+  - path: /etc/metal3-offline/runtime.env
+    owner: root:root
+    permissions: "0644"
+    content: |
+      EPH_LIVE_OS=true
+      EPH_RUNTIME_MODE=RAM_TMPFS
+      OFFLINE_AIRGAP=true
+      GITHUB_ACCESS=false
+      GIT_CLONE_REQUIRED=false
+      PREBAKED_KUBEADM=/usr/bin/kubeadm
+      PREBAKED_KUBELET=/usr/bin/kubelet
+      PREBAKED_KUBECTL=/usr/bin/kubectl
+      PREBAKED_CLUSTERCTL=/usr/local/bin/clusterctl
+      CLUSTERCTL_CONFIG=/etc/cluster-api/clusterctl.yaml
+      IRONIC_K8S_INIT_IP=10.240.10.20
+
+runcmd:
+  - [ bash, -c, "test -x /usr/bin/kubeadm && test -x /usr/bin/kubelet && test -x /usr/bin/kubectl && test -x /usr/local/bin/clusterctl && systemctl enable --now chronyd || true" ]
+  - [ bash, -c, "if [ -x /opt/metal3-offline/scripts/init-offline-clusterctl-repo.sh ]; then /opt/metal3-offline/scripts/init-offline-clusterctl-repo.sh; fi" ]
+  - [ bash, -c, "mkdir -p /run/eph-agent /var/lib/dnsmasq /tftpboot && mountpoint -q /run/eph-agent || mount -t tmpfs -o size=128M tmpfs /run/eph-agent" ]
+  - [ bash, -c, "if [ -d /opt/metal3-offline/images ]; then for t in /opt/metal3-offline/images/*.tar; do [ -e \"$t\" ] && ctr -n k8s.io images import \"$t\"; done; fi" ]
+  - [ bash, -c, "systemctl daemon-reload && systemctl restart kubelet || true" ]

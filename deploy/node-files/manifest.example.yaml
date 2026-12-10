@@ -1,0 +1,58 @@
+# The bundle is the OS node-files directory (normally /node_files). Stages are
+# executed in this order by the Target Agent, one shell entrypoint at a time.
+# Copy this file to node_files/manifest.yaml and list only reviewed scripts.
+#
+# A stage may declare explicit repair hooks shipped inside the bundle. With
+# `"auto_repair": true` the Agent runs them after a failure, retries the stage
+# once, and learns which repair script worked for that failure signature:
+#
+#   - phase: postkubeadm
+#     script: configure_network.sh
+#     on_failure:
+#       - script: repair_network.sh
+#         timeout_seconds: 300
+#
+# A stage may also declare one explicit inverse script:
+#
+#   - phase: preinit
+#     script: preinit.sh
+#     rollback: rollback_preinit.sh
+#
+# Pin reviewed content. Any mismatch blocks the whole bundle before the first
+# stage runs (NODE_FILES_DIGEST_MISMATCH). A stage may alternatively carry its
+# own `sha256:`; manifest-level checksums also cover helper scripts that are
+# never listed as stages.
+#
+# checksums:
+#   preinit.sh: "<64 lowercase hex characters>"
+bundle_dir: /node_files
+# Read-only host gate checked before any stage runs. A missing item blocks
+# execution with NODE_FILES_PREFLIGHT_FAILED and no side effects.
+preflight:
+  commands: [bash, python3]
+  paths: [/node_files]
+  min_free_disk_gb: 20
+  kernel_modules: [br_netfilter, overlay]
+  systemd_units: [containerd]
+stages:
+  - phase: preinit
+    script: preinit.sh
+    timeout_seconds: 900
+  - phase: preinit
+    script: disk_partitioning.sh
+    timeout_seconds: 900
+  - phase: prekubeadm
+    script: prepare_cloud_init.sh
+    timeout_seconds: 600
+  - phase: prekubeadm
+    script: update_kubeadm_config.sh
+    timeout_seconds: 600
+  - phase: postkubeadm
+    script: postkubeadm_k8s_steps.sh
+    timeout_seconds: 1200
+  - phase: postkubeadm
+    script: configure_network.sh
+    timeout_seconds: 900
+  - phase: finalize
+    script: finalize_postkubeadm.sh
+    timeout_seconds: 900

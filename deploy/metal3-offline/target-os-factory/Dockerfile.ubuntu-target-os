@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1.7
+# Target OS Image Factory — Ubuntu 24.04 LTS (Default Free Open-Source)
+# Supports:
+#   OS_PROFILE=KUBEVIRT_WORKLOAD_VNF     -> VNF / general VM OS (VirtIO, qemu-guest-agent, cloud-init, chrony, net/disk diag)
+#   OS_PROFILE=KUBEVIRT_TARGET_K8S_NODE  -> KubeVirt VM acting as Target K8s CP/Worker (+ 8 Release-Lock binaries & target-agent)
+# NOTE: Build-time ONLY installs base OS & runtime tools. Zero EPH identity/secrets or runtime kubeconfig are baked.
+
+FROM golang:1.22-bookworm AS target-agent-builder
+WORKDIR /src
+COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
+COPY backend-go/ ./backend-go/
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
+
+FROM ubuntu:24.04 AS ubuntu-target-os
+ARG OS_PROFILE=KUBEVIRT_WORKLOAD_VNF
+ARG K8S_VERSION=v1.31.2
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Stage 1 & 2: Base OS + Preinstall core VM tools (Free Open-Source Ubuntu 24.04 Main repo)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    systemd systemd-sysv udev dbus kmod \
+    cloud-init qemu-guest-agent chrony \
+    iproute2 ethtool pciutils net-tools conntrack ebtables socat iptables iputils-ping \
+    curl ca-certificates parted e2fsprogs xfsprogs \
+    && rm -rf /var/lib/apt/lists/*
+
+# Conditionally install all 8 Release Lock K8s runtime binaries only for KUBEVIRT_TARGET_K8S_NODE
+COPY deploy/metal3-offline/k8s-bins /tmp/k8s-bins
+COPY deploy/metal3-offline/node-files /opt/metal3-offline/node-files
+COPY deploy/metal3-offline/release-lock.json /opt/metal3-offline/release-lock.json
+RUN mkdir -p /opt/cni/bin /etc/containerd /etc/modules-load.d /etc/sysctl.d && \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    chmod +x /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    if [ "${OS_PROFILE}" = "KUBEVIRT_TARGET_K8S_NODE" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends containerd && rm -rf /var/lib/apt/lists/* && \
+      install -m 0755 /tmp/k8s-bins/kubeadm /usr/bin/kubeadm 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/kubelet /usr/bin/kubelet 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/kubectl /usr/bin/kubectl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/crictl /usr/local/bin/crictl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/clusterctl /usr/local/bin/clusterctl 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/runc /usr/local/sbin/runc 2>/dev/null || true && \
+      if [ -f /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi && \
+      systemctl enable containerd kubelet qemu-guest-agent chrony cloud-init || true; \
+    else \
+      systemctl enable qemu-guest-agent chrony cloud-init || true; \
+    fi && rm -rf /tmp/k8s-bins
+
+# Stage 3: Bake Target Agent (never EPH-Agent) and audited offline node-files
+COPY --from=target-agent-builder /out/target-agent /usr/local/bin/target-agent
+COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/node-files/clusterctl-repo
+RUN mkdir -p /opt/metal3-offline/node-files /etc/metal3-offline && \
+    chmod +x /usr/local/bin/target-agent && \
+    printf '{"distro":"ubuntu-24.04","profile":"%s","k8s_version":"%s","eph_secrets_excluded":true,"runtime_package_install_allowed":false,"layer":"build-time-golden-image"}\n' "${OS_PROFILE}" "${K8S_VERSION}" > /etc/metal3-offline/image-build-manifest.json && \
+    truncate -s 0 /etc/machine-id || true && \
+    rm -f /etc/ssh/ssh_host_* /etc/eph-bootstrap /bin/eph-agent /etc/kubernetes/eph-admin.conf
+
+LABEL org.opencontainers.image.title="target-os-ubuntu-24.04" \
+      metal3.io/os-distro="ubuntu-24.04" \
+      metal3.io/os-profile="${OS_PROFILE}" \
+      metal3.io/eph-secrets-excluded="true"

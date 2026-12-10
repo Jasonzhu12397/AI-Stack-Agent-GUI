@@ -1,0 +1,23 @@
+# =========================================================================
+# Air-Gapped EPH-Node Bootstrap AI Agent Containerfile (Zero Base Pull: scratch)
+# Expects statically compiled CGO_ENABLED=0 binary staged at build context: eph-agent
+# Built offline via: docker build --network=none -t registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0 -f Dockerfile.eph-agent ...
+# =========================================================================
+FROM scratch
+
+LABEL org.opencontainers.image.title="metal3-eph-ai-agent" \
+      org.opencontainers.image.version="v2.4.0" \
+      metal3.io/offline="true" \
+      eph-live-os/runtime="ram-tmpfs"
+
+COPY eph-agent /bin/eph-agent
+COPY eph-agent /usr/local/bin/eph-agent
+
+ENV EPH_LIVE_OS="true" \
+    EPH_RUNTIME_MODE="RAM_TMPFS" \
+    OFFLINE_AIRGAP="true" \
+    GITHUB_ACCESS="false" \
+    PROBE_PORT="8081"
+
+EXPOSE 8081 9091
+ENTRYPOINT ["/bin/eph-agent"]

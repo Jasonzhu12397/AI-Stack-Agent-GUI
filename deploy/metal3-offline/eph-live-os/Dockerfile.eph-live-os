@@ -1,0 +1,76 @@
+# syntax=docker/dockerfile:1.7
+# Debian 12 EPH-Live OS: In-Memory Bootstrap OS + RAM AI Agent + Zero-GitHub Metal3 Archive
+# Pre-bakes all 8 Release-Lock binaries (kubeadm, kubelet, kubectl, clusterctl, containerd, runc, cni-plugins, crictl),
+# Python3 runtime for EPH bootstrap, chrony, cloud-init (NoCloud Seed), net/diag tools, kernel modules, audited /node_files,
+# and embedded local Registry / Ironic / Metal3 OCI archives. Does NOT require qemu-guest-agent.
+
+FROM golang:1.22-bookworm AS eph-agent-builder
+WORKDIR /src
+COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
+COPY backend-go/ ./backend-go/
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent)
+RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
+    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
+
+FROM debian:bookworm-slim AS eph-live-rootfs
+ARG EPH_LIVE_VERSION=v2.4.0-ramdisk
+ARG K8S_VERSION=v1.31.2
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    systemd systemd-sysv squashfs-tools live-boot cloud-init chrony \
+    python3 python3-minimal python3-yaml \
+    iproute2 dnsmasq iptables conntrack ethtool socat iputils-ping curl ca-certificates kmod pciutils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pre-bake all 8 Release Lock binaries + static eph-agent/target-agent
+COPY --from=eph-agent-builder /out/eph-agent /bin/eph-agent
+COPY --from=eph-agent-builder /out/eph-agent /usr/local/bin/eph-agent
+COPY --from=eph-agent-builder /out/target-agent /bin/target-agent
+COPY --from=eph-agent-builder /out/target-agent /usr/local/bin/target-agent
+COPY deploy/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm
+COPY deploy/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet
+COPY deploy/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl
+COPY deploy/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl
+COPY deploy/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl
+COPY deploy/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd
+COPY deploy/metal3-offline/k8s-bins/runc /usr/local/sbin/runc
+COPY deploy/metal3-offline/k8s-bins/ /opt/metal3-offline/k8s-bins/
+
+# Embed Release Lock, audited /node_files, CAPI local file:// repo & offline manifests
+COPY deploy/metal3-offline/release-lock.json /opt/metal3-offline/release-lock.json
+COPY deploy/metal3-offline/node-files /opt/metal3-offline/node-files
+COPY deploy/metal3-offline/manifests /opt/metal3-offline/manifests
+COPY deploy/metal3-offline/source-build /opt/metal3-offline/source-build
+COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/clusterctl-repo
+COPY deploy/metal3-offline/scripts /opt/metal3-offline/scripts
+COPY deploy/metal3-offline/offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
+COPY deploy/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh
+
+RUN mkdir -p /opt/cni/bin /etc/chrony /etc/cluster-api /etc/kubernetes/manifests /etc/modules-load.d /etc/sysctl.d /run/containerd /opt/metal3-offline/images /opt/metal3/offline-repo/cluster-api /var/lib/cloud/seed/nocloud && \
+    if [ -f /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi && \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    printf "# EPH-Live OS chronyd (Upstream External NTP)\nserver ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf && \
+    cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
+    cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
+    cp /opt/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml && \
+    chmod +x /bin/eph-agent /usr/local/bin/eph-agent /bin/target-agent /usr/local/bin/target-agent \
+      /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl \
+      /usr/local/sbin/eph-live-init.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
+    truncate -s 0 /etc/machine-id || true && \
+    rm -f /etc/ssh/ssh_host_*
+
+LABEL org.opencontainers.image.title="Debian 12 EPH-Live OS" \
+      org.opencontainers.image.version="${EPH_LIVE_VERSION}" \
+      eph-live-os.base="debian-12-bookworm" \
+      eph-live-os.k8s-version="${K8S_VERSION}" \
+      eph-live-os.runtime="ram-tmpfs" \
+      eph-live-os.boot-seed="nocloud" \
+      eph-live-os.python-runtime="true" \
+      eph-live-os.prebaked-kubeadm="true" \
+      eph-live-os.prebaked-kubelet="true" \
+      eph-live-os.clusterctl-offline-repo="file:///opt/metal3/offline-repo/cluster-api" \
+      eph-live-os.zero-github="true"

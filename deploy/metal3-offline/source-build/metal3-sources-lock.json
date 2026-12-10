@@ -1,0 +1,73 @@
+{
+  "schema_version": "metal3-offline-source-lock/v1",
+  "policy": "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
+  "local_oci_registry": "registry.metal3.local:5000",
+  "local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
+  "go_toolchain": "1.22",
+  "go_build_flags": "-mod=vendor",
+  "goproxy_offline": "off",
+  "components": [
+    {
+      "name": "baremetal-operator",
+      "upstream_repo": "https://github.com/metal3-io/baremetal-operator",
+      "pinned_tag": "v0.7.1",
+      "local_source_dir": "vendor-src/metal3/baremetal-operator",
+      "go_module_vendor": true,
+      "dockerfile": "Dockerfile",
+      "target_image": "registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1",
+      "tarball": "images/baremetal-operator-v0.7.1.tar",
+      "crds": ["baremetalhosts.metal3.io", "bmceventsubscriptions.metal3.io", "firmwareschemas.metal3.io", "hostfirmwaresettings.metal3.io", "preprovisioningimages.metal3.io"]
+    },
+    {
+      "name": "cluster-api-provider-metal3",
+      "upstream_repo": "https://github.com/metal3-io/cluster-api-provider-metal3",
+      "pinned_tag": "v1.8.0",
+      "local_source_dir": "vendor-src/metal3/cluster-api-provider-metal3",
+      "go_module_vendor": true,
+      "dockerfile": "Dockerfile",
+      "target_image": "registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0",
+      "tarball": "images/capm3-controller-v1.8.0.tar",
+      "crds": ["metal3clusters.infrastructure.cluster.x-k8s.io", "metal3machines.infrastructure.cluster.x-k8s.io", "metal3machinetemplates.infrastructure.cluster.x-k8s.io", "metal3datas.infrastructure.cluster.x-k8s.io", "metal3datatemplates.infrastructure.cluster.x-k8s.io"]
+    },
+    {
+      "name": "ip-address-manager",
+      "upstream_repo": "https://github.com/metal3-io/ip-address-manager",
+      "pinned_tag": "v1.8.0",
+      "local_source_dir": "vendor-src/metal3/ip-address-manager",
+      "go_module_vendor": true,
+      "dockerfile": "Dockerfile",
+      "target_image": "registry.metal3.local:5000/metal3-io/ip-address-manager:v1.8.0",
+      "tarball": "images/ipam-controller-v1.8.0.tar",
+      "crds": ["ippools.ipam.metal3.io", "ipclaims.ipam.metal3.io", "ipaddresses.ipam.metal3.io"]
+    },
+    {
+      "name": "ironic-image",
+      "upstream_repo": "https://github.com/metal3-io/ironic-image",
+      "pinned_tag": "26.1.0",
+      "local_source_dir": "vendor-src/metal3/ironic-image",
+      "go_module_vendor": false,
+      "dockerfile": "Dockerfile",
+      "target_image": "registry.metal3.local:5000/metal3-io/ironic:26.1.0-offline",
+      "tarball": "images/ironic-26.1.0-offline.tar",
+      "rpm_wheel_cache": "vendor-src/metal3/ironic-wheels-rpms"
+    },
+    {
+      "name": "eph-agent",
+      "upstream_repo": "in-repo://backend-go/cmd/eph-agent",
+      "pinned_tag": "v2.4.0",
+      "local_source_dir": "backend-go",
+      "go_module_vendor": false,
+      "target_image": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0",
+      "tarball": "images/eph-agent-v2.4.0-go.tar"
+    },
+    {
+      "name": "target-agent",
+      "upstream_repo": "in-repo://backend-go/cmd/target-agent",
+      "pinned_tag": "v2.4.0",
+      "local_source_dir": "backend-go",
+      "go_module_vendor": false,
+      "target_image": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0",
+      "tarball": "images/target-agent-v2.4.0-go.tar"
+    }
+  ]
+}

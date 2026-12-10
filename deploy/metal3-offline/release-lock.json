@@ -1,0 +1,149 @@
+{
+  "schema_version": "metal3.offline-release-lock/v2",
+  "release_id": "ai-agent-stack-v2.4.0-offline",
+  "simulation_baseline": true,
+  "policy": {
+    "single_release_lock_enforced": true,
+    "runtime_package_install_allowed": false,
+    "runtime_binary_download_allowed": false,
+    "eph_and_target_k8s_compatibility": "EPH Bootstrap OS, Target Bare-Metal OS, and KubeVirt Target K8s Node OS MUST share identical Kubernetes minor/patch lock (v1.31.2) and compatible CAPI v1.8.4 contracts.",
+    "never_bake_eph_identity_into_target": true
+  },
+  "kubernetes_version": "v1.31.2",
+  "cluster_api_version": "v1.8.4",
+  "metal3_capm3_version": "v1.8.0",
+  "bmo_version": "v0.7.1",
+  "ironic_version": "26.1.0-offline",
+  "binaries": [
+    {
+      "name": "kubeadm",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubeadm",
+      "staged_path": "deploy/metal3-offline/k8s-bins/kubeadm",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-kubeadm-v1.31.2-linux-amd64",
+      "transit_source": "https://dl.k8s.io/release/v1.31.2/bin/linux/amd64/kubeadm",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "kubelet",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubelet",
+      "staged_path": "deploy/metal3-offline/k8s-bins/kubelet",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-kubelet-v1.31.2-linux-amd64",
+      "transit_source": "https://dl.k8s.io/release/v1.31.2/bin/linux/amd64/kubelet",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "kubectl",
+      "version": "v1.31.2",
+      "arch": "amd64",
+      "install_path": "/usr/bin/kubectl",
+      "staged_path": "deploy/metal3-offline/k8s-bins/kubectl",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-kubectl-v1.31.2-linux-amd64",
+      "transit_source": "https://dl.k8s.io/release/v1.31.2/bin/linux/amd64/kubectl",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "clusterctl",
+      "version": "v1.8.4",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/clusterctl",
+      "staged_path": "deploy/metal3-offline/k8s-bins/clusterctl",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-clusterctl-v1.8.4-linux-amd64",
+      "transit_source": "https://releases.cluster-api.sigs.k8s.io/v1.8.4/clusterctl-linux-amd64",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "containerd",
+      "version": "v1.7.23",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/containerd",
+      "staged_path": "deploy/metal3-offline/k8s-bins/containerd",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-containerd-v1.7.23-linux-amd64",
+      "transit_source": "https://mirrors.corp.internal/containerd/containerd-1.7.23-linux-amd64.tar.gz",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "runc",
+      "version": "v1.1.15",
+      "arch": "amd64",
+      "install_path": "/usr/local/sbin/runc",
+      "staged_path": "deploy/metal3-offline/k8s-bins/runc",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-runc-v1.1.15-amd64",
+      "transit_source": "https://mirrors.corp.internal/opencontainers/runc-v1.1.15.amd64",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "cni-plugins",
+      "version": "v1.6.0",
+      "arch": "amd64",
+      "install_path": "/opt/cni/bin",
+      "staged_path": "deploy/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-cni-plugins-v1.6.0-amd64",
+      "transit_source": "https://mirrors.corp.internal/containernetworking/cni-plugins-linux-amd64-v1.6.0.tgz",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    },
+    {
+      "name": "crictl",
+      "version": "v1.31.1",
+      "arch": "amd64",
+      "install_path": "/usr/local/bin/crictl",
+      "staged_path": "deploy/metal3-offline/k8s-bins/crictl",
+      "sha256_mode": "verified-on-stage",
+      "sha256_expected": "sha256:prebaked-lock-crictl-v1.31.1-linux-amd64",
+      "transit_source": "https://mirrors.corp.internal/cri-tools/crictl-v1.31.1-linux-amd64.tar.gz",
+      "required_profiles": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"]
+    }
+  ],
+  "os_profiles": {
+    "EPH_LIVE_OS": {
+      "base_os": "debian:bookworm-slim",
+      "boot_config_mode": "NoCloud Seed + iPXE toram",
+      "disk_write_policy": "ZERO_LOCAL_DISK_WRITE",
+      "required_packages": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl", "chrony", "cloud-init", "python3", "socat", "conntrack", "iptables", "ethtool"],
+      "python_runtime": "REQUIRED_EPH_BOOTSTRAP",
+      "qemu_guest_agent": "NOT_REQUIRED",
+      "sriov_dpdk": "OPTIONAL_BY_HARDWARE_ROLE",
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh"],
+      "embedded_archives": ["/opt/metal3-offline/images/local-registry.tar", "/opt/metal3-offline/images/ironic-26.1.0-offline.tar", "/opt/metal3-offline/images/capm3-controller-v1.8.0.tar", "/opt/metal3-offline/images/baremetal-operator-v0.7.1.tar"]
+    },
+    "TARGET_BAREMETAL_OS": {
+      "base_os": "ubuntu:24.04",
+      "boot_config_mode": "CAPI Machine Template (Metal3DataTemplate + KubeadmConfigTemplate)",
+      "disk_write_policy": "PERSISTENT_BAREMETAL_ROOTFS",
+      "required_packages": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl", "chrony", "cloud-init", "target-agent", "socat", "conntrack", "iptables", "ethtool"],
+      "python_runtime": "OPTIONAL_TARGET_AGENT_DIAG",
+      "qemu_guest_agent": "NOT_REQUIRED",
+      "sriov_dpdk": "BY_HARDWARE_ROLE_POOL1_POOL2",
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "8021q"]
+    },
+    "KUBEVIRT_GUEST_OS": {
+      "base_os": "ubuntu:24.04 / opensuse/leap:15.6",
+      "boot_config_mode": "CDI DataVolume/PVC + cloudInitNoCloud",
+      "disk_write_policy": "PERSISTENT_ROOK_CEPH_PVC_QCOW2",
+      "sub_profiles": ["KUBEVIRT_WORKLOAD_VNF", "KUBEVIRT_TARGET_K8S_NODE"],
+      "required_packages_common": ["qemu-guest-agent", "cloud-init", "chrony", "socat", "conntrack", "iptables", "ethtool"],
+      "required_packages_k8s_node": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl", "target-agent"],
+      "qemu_guest_agent": "REQUIRED_KUBEVIRT_GUEST",
+      "sriov_dpdk": "OPTIONAL_BY_VNF_ROLE",
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "virtio_blk", "virtio_net", "vfio-pci", "8021q"]
+    }
+  },
+  "audited_node_files": {
+    "manifest": "deploy/metal3-offline/node-files/SHA256SUMS",
+    "files": [
+      "deploy/metal3-offline/node-files/99-k8s-modules.conf",
+      "deploy/metal3-offline/node-files/99-k8s-sysctl.conf",
+      "deploy/metal3-offline/node-files/preflight-net-ntp-diag.sh"
+    ]
+  }
+}

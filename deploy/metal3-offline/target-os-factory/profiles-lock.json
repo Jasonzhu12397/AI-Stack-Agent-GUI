@@ -1,0 +1,166 @@
+{
+  "schema_version": "metal3.target-os-factory/v2",
+  "release_lock": "deploy/metal3-offline/release-lock.json",
+  "simulation_baseline": true,
+  "default_distro": "ubuntu-24.04",
+  "distros": {
+    "debian-12-bookworm": {
+      "id": "debian-12-bookworm",
+      "label": "Debian 12 Bookworm (EPH-Live RAM Bootstrap OS)",
+      "base_image": "debian:bookworm-slim",
+      "package_manager": "apt",
+      "kernel_package": "linux-image-amd64",
+      "license": "Debian DFSG Free Open-Source"
+    },
+    "ubuntu-24.04": {
+      "id": "ubuntu-24.04",
+      "label": "Ubuntu 24.04 LTS (Noble Numbat · Default Target Bare-Metal & KubeVirt OS)",
+      "base_image": "ubuntu:24.04",
+      "package_manager": "apt",
+      "kernel_package": "linux-image-generic-hwe-24.04",
+      "license": "Ubuntu Main / GPLv2 / Apache-2.0 (100% Free Open-Source)"
+    },
+    "opensuse-leap-15.6": {
+      "id": "opensuse-leap-15.6",
+      "label": "openSUSE Leap 15.6 (Fallback Free Open-Source)",
+      "base_image": "opensuse/leap:15.6",
+      "package_manager": "zypper",
+      "kernel_package": "kernel-default",
+      "license": "openSUSE GPLv2 / MIT / Apache-2.0 (100% Free Open-Source)"
+    }
+  },
+  "profiles": {
+    "EPH_LIVE_OS": {
+      "profile": "EPH_LIVE_OS",
+      "purpose": "Debian 12 Pure-RAM EPH Bootstrap Live OS (ISO + SquashFS + NoCloud Seed)",
+      "k8s_version": "v1.31.2",
+      "preinstalled_components": [
+        "systemd",
+        "squashfs-tools",
+        "live-boot",
+        "cloud-init",
+        "chrony",
+        "python3",
+        "containerd",
+        "runc",
+        "cni-plugins",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "crictl",
+        "clusterctl",
+        "socat",
+        "conntrack",
+        "iptables",
+        "ethtool",
+        "eph-agent",
+        "embedded-local-registry-ironic-metal3-archives"
+      ],
+      "k8s_node_components_included": true,
+      "qemu_guest_agent_required": false,
+      "python_runtime_required": true,
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs"]
+    },
+    "TARGET_BAREMETAL_OS": {
+      "profile": "TARGET_BAREMETAL_OS",
+      "purpose": "Physical Target Bare-Metal OS (Control Plane / Pool 1 / Pool 2 via CAPI Machine Template)",
+      "k8s_version": "v1.31.2",
+      "preinstalled_components": [
+        "systemd",
+        "cloud-init",
+        "chrony",
+        "containerd",
+        "runc",
+        "cni-plugins",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "crictl",
+        "clusterctl",
+        "socat",
+        "conntrack",
+        "iptables",
+        "ethtool",
+        "target-agent",
+        "sriov-dpdk-by-hardware-role"
+      ],
+      "k8s_node_components_included": true,
+      "qemu_guest_agent_required": false,
+      "python_runtime_required": false,
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "8021q"]
+    },
+    "KUBEVIRT_WORKLOAD_VNF": {
+      "profile": "KUBEVIRT_WORKLOAD_VNF",
+      "purpose": "KubeVirt 3PP VNF & General Business Workloads (Pool 1 persistent qcow2 via CDI PVC)",
+      "preinstalled_components": [
+        "systemd",
+        "linux-virtio-drivers",
+        "qemu-guest-agent",
+        "cloud-init",
+        "chrony",
+        "socat",
+        "conntrack",
+        "iptables",
+        "ethtool",
+        "iproute2",
+        "pciutils",
+        "dpdk-tools-optional",
+        "target-agent"
+      ],
+      "k8s_node_components_included": false,
+      "qemu_guest_agent_required": true,
+      "hypervisor_on_host_only": "/dev/kvm and QEMU hypervisor stay on Pool 1 host nodes"
+    },
+    "KUBEVIRT_TARGET_K8S_NODE": {
+      "profile": "KUBEVIRT_TARGET_K8S_NODE",
+      "purpose": "KubeVirt VM acting as Target Kubernetes Control Plane or Worker Node (qcow2 via CDI PVC)",
+      "k8s_version": "v1.31.2",
+      "preinstalled_components": [
+        "systemd",
+        "linux-virtio-drivers",
+        "qemu-guest-agent",
+        "cloud-init",
+        "chrony",
+        "containerd",
+        "runc",
+        "cni-plugins",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "crictl",
+        "clusterctl",
+        "socat",
+        "conntrack",
+        "iptables",
+        "ethtool",
+        "target-agent",
+        "calico-multus-sriov-kernel-modules"
+      ],
+      "k8s_node_components_included": true,
+      "qemu_guest_agent_required": true,
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "virtio_blk", "virtio_net", "8021q"],
+      "hypervisor_on_host_only": "KVM/QEMU runs on physical host virt-launcher unless explicit nested-virt requested"
+    }
+  },
+  "isolation_invariants": {
+    "never_bake_eph_secrets": true,
+    "never_copy_eph_identity": true,
+    "forbidden_paths_in_target_image": [
+      "/etc/eph-bootstrap",
+      "/bin/eph-agent",
+      "/etc/kubernetes/eph-admin.conf",
+      "/root/.ssh/eph_bootstrap_id_ed25519"
+    ],
+    "boot_time_only_fields": [
+      "hostname",
+      "instance_id",
+      "ip_cidr",
+      "dns_servers",
+      "ntp_upstream",
+      "node_role",
+      "cluster_api_endpoint",
+      "cluster_ca_hash",
+      "bootstrap_join_token"
+    ]
+  }
+}

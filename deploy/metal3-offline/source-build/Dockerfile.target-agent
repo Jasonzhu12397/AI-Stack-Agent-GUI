@@ -1,0 +1,20 @@
+# =========================================================================
+# Air-Gapped Target Cluster AI Agent Containerfile (Zero Base Pull: scratch)
+# Expects statically compiled CGO_ENABLED=0 binary staged at build context: target-agent
+# Built offline via: docker build --network=none -t registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0 -f Dockerfile.target-agent ...
+# =========================================================================
+FROM scratch
+
+LABEL org.opencontainers.image.title="capm3-target-ai-agent" \
+      org.opencontainers.image.version="v2.4.0" \
+      metal3.io/offline="true"
+
+COPY target-agent /bin/target-agent
+COPY target-agent /usr/local/bin/target-agent
+
+ENV OFFLINE_AIRGAP="true" \
+    GITHUB_ACCESS="false" \
+    PROBE_PORT="8082"
+
+EXPOSE 8082 9092
+ENTRYPOINT ["/bin/target-agent"]
