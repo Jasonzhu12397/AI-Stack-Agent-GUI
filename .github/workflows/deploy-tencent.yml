@@ -1,0 +1,32 @@
+name: Deploy Tencent Cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build frontend
+        run: npm run build
+      - name: Package deployable files
+        run: tar czf /tmp/aiagent-v2-deploy.tgz dist src
+      - name: Install SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
+          chmod 600 ~/.ssh/deploy_rsa
+          ssh-keyscan -H "${{ secrets.TENCENT_HOST }}" >> ~/.ssh/known_hosts
+      - name: Upload and restart
+        run: |
+          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "cd /opt/aiagent-v2 && tar xzf /tmp/aiagent-v2-deploy.tgz && systemctl restart aiagent-v2.service && sleep 3 && systemctl is-active aiagent-v2.service"
