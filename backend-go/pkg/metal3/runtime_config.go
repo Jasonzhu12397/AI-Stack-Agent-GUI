@@ -344,7 +344,7 @@ type DiscoveryResult struct {
 
 func discoverCandidate(raw string) DiscoveryResult {
 	result := DiscoveryResult{Endpoint: raw, State: "unreachable"}
-	client, err := newIronicClientForEndpoint(raw)
+	client, err := newIronicClientForEndpointWithTimeout(raw, 3*time.Second)
 	if err != nil {
 		result.Detail = err.Error()
 		return result

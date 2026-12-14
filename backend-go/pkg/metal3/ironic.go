@@ -34,6 +34,10 @@ func newIronicClient() (*ironicClient, error) {
 }
 
 func newIronicClientForEndpoint(raw string) (*ironicClient, error) {
+	return newIronicClientForEndpointWithTimeout(raw, ironicRequestTimeout)
+}
+
+func newIronicClientForEndpointWithTimeout(raw string, timeout time.Duration) (*ironicClient, error) {
 	endpoint := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if endpoint == "" {
 		return nil, fmt.Errorf("Ironic endpoint is empty")
@@ -48,7 +52,7 @@ func newIronicClientForEndpoint(raw string) (*ironicClient, error) {
 		endpoint:   endpoint,
 		username:   strings.TrimSpace(os.Getenv("IRONIC_USERNAME")),
 		password:   os.Getenv("IRONIC_PASSWORD"),
-		httpClient: &http.Client{Timeout: ironicRequestTimeout},
+		httpClient: &http.Client{Timeout: timeout},
 	}, nil
 }
 
