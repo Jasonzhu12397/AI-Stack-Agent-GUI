@@ -111,6 +111,15 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
   const [delegating, setDelegating] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
 
+  // Credential / endpoint configuration modal
+  const [credentialTarget, setCredentialTarget] = useState<ExternalAgentPublic | null>(null);
+  const [credEndpoint, setCredEndpoint] = useState('');
+  const [credAuthType, setCredAuthType] = useState<AuthType>('OAUTH2');
+  const [credClientId, setCredClientId] = useState('');
+  const [credTokenUrl, setCredTokenUrl] = useState('');
+  const [credSecret, setCredSecret] = useState('');
+  const [credSaving, setCredSaving] = useState(false);
+
   useEffect(() => {
     setDelegatePrompt((prev) => {
       const zhDef = '请分析当前项目的技术架构与安全检查要点';
@@ -201,6 +210,47 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
     } finally {
       setTestingId(null);
       await fetchAll();
+    }
+  };
+
+  const openCredentialModal = (agent: ExternalAgentPublic) => {
+    setCredentialTarget(agent);
+    setCredEndpoint(agent.endpoint_url || '');
+    setCredAuthType(agent.auth_type || 'OAUTH2');
+    setCredClientId(agent.oauth_client_id || '');
+    setCredTokenUrl(agent.oauth_token_url || '');
+    setCredSecret('');
+  };
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credentialTarget) return;
+    setCredSaving(true);
+    setNotice(null);
+    try {
+      await apiFetch(`/external-agents/${encodeURIComponent(credentialTarget.id)}`, {
+        method: 'PATCH',
+        body: {
+          endpoint_url: credEndpoint.trim(),
+          auth_type: credAuthType,
+          oauth_client_id: credClientId.trim() || undefined,
+          oauth_token_url: credAuthType === 'OAUTH2' ? credTokenUrl.trim() || undefined : undefined,
+          secret_value: credSecret.trim() || undefined,
+        },
+      });
+      setNotice({
+        type: 'success',
+        message: isZh
+          ? '凭据与端点已保存到服务端 Vault，请执行连接测试核验。'
+          : 'Credentials and endpoint saved to the server-side Vault. Run a connectivity test to verify.',
+      });
+      setCredentialTarget(null);
+      setCredSecret('');
+      await fetchAll();
+    } catch (err: any) {
+      setNotice({ type: 'error', message: `${err?.code || 'CONFIG_FAILED'}: ${err?.message || (isZh ? '保存失败' : 'Save failed')}` });
+    } finally {
+      setCredSaving(false);
     }
   };
 
@@ -430,6 +480,18 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => openCredentialModal(agent)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer ${
+                      agent.has_secret
+                        ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                        : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800 font-medium'
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{agent.has_secret ? (isZh ? '更新凭据' : 'Update Credentials') : (isZh ? '配置凭据' : 'Configure Credentials')}</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={testingId === agent.id}
                     onClick={() => void handleTest(agent.id)}
                     className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
@@ -439,7 +501,8 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={!agent.enabled}
+                    disabled={!agent.enabled || ((agent.auth_type === 'API_KEY' || agent.auth_type === 'BEARER_TOKEN' || agent.auth_type === 'OAUTH2') && !agent.has_secret)}
+                    title={((agent.auth_type === 'API_KEY' || agent.auth_type === 'BEARER_TOKEN' || agent.auth_type === 'OAUTH2') && !agent.has_secret) ? (isZh ? '请先配置 Vault 凭据' : 'Configure Vault credentials first') : undefined}
                     onClick={() => {
                       setDelegateTarget(agent);
                       setDelegateProject(agent.allowed_project_ids[0] || 'proj_infra_ops');
@@ -724,6 +787,94 @@ export const ExternalAiView: React.FC<ExternalAiViewProps> = ({
                   className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer"
                 >
                   {submitting ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存并注册' : 'Save & Register')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Credential Configuration Modal */}
+      {credentialTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {isZh ? `配置服务端凭据 · ${credentialTarget.name_zh || credentialTarget.name}` : `Server-side Credentials · ${credentialTarget.name}`}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {isZh ? '密钥仅写入服务端 Vault，浏览器不回显明文。' : 'Secrets are written to the server-side Vault only and never echoed to the browser.'}
+                </p>
+              </div>
+              <button type="button" onClick={() => setCredentialTarget(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCredentials} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">{isZh ? 'HTTPS 服务端点' : 'HTTPS Endpoint URL'}</label>
+                <input
+                  required
+                  value={credEndpoint}
+                  onChange={(e) => setCredEndpoint(e.target.value)}
+                  placeholder="https://agent.partner.com/a2a/v1/tasks"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-medium mb-1">{isZh ? '认证模式' : 'Authentication Mode'}</label>
+                  <select
+                    value={credAuthType}
+                    onChange={(e) => setCredAuthType(e.target.value as AuthType)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
+                  >
+                    <option value="OAUTH2">OAuth 2.0 Client Secret</option>
+                    <option value="API_KEY">API Key</option>
+                    <option value="BEARER_TOKEN">Bearer Token</option>
+                    <option value="NONE">None (Explicit Public)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-medium mb-1">{isZh ? '服务端密钥' : 'Server-side Secret'}</label>
+                  <input
+                    type="password"
+                    value={credSecret}
+                    onChange={(e) => setCredSecret(e.target.value)}
+                    placeholder={credAuthType === 'OAUTH2' ? 'OAuth Client Secret' : credAuthType === 'API_KEY' ? 'API Key' : 'Bearer Token'}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
+                  />
+                </div>
+              </div>
+              {credAuthType === 'OAUTH2' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-medium mb-1">OAuth Client ID</label>
+                    <input
+                      value={credClientId}
+                      onChange={(e) => setCredClientId(e.target.value)}
+                      placeholder="a2a-client-id"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-medium mb-1">OAuth Token URL</label>
+                    <input
+                      value={credTokenUrl}
+                      onChange={(e) => setCredTokenUrl(e.target.value)}
+                      placeholder="https://auth.partner.com/oauth/token"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button type="button" onClick={() => setCredentialTarget(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer">
+                  {isZh ? '取消' : 'Cancel'}
+                </button>
+                <button type="submit" disabled={credSaving} className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer">
+                  {credSaving ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存到 Vault' : 'Save to Vault')}
                 </button>
               </div>
             </form>
