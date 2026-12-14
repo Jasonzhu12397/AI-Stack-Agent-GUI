@@ -589,6 +589,11 @@ func (e *Engine) GetStatus() map[string]interface{} {
 			"mode":                   map[bool]string{true: "live", false: "simulation"}[bmcLiveMode()],
 			"credentials_configured": credentialsConfigured,
 		},
+		"ironic": map[string]interface{}{
+			"enabled":              ironicEnabled(),
+			"endpoint_configured":  strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")) != "",
+			"image_url_configured": strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL")) != "",
+		},
 		"eph_node":     e.ephNodeState,
 		"hosts_total":  len(e.hosts),
 		"alerts_count": len(e.alerts),
@@ -835,6 +840,36 @@ func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
 	host.ProvisioningStatus = "Inspecting"
 	host.UpdatedAt = time.Now()
 	e.mu.Unlock()
+
+	if ironicEnabled() {
+		message, err := ironicInspectHost(name, bmcAddress)
+		if err != nil {
+			e.mu.Lock()
+			if current, ok := e.hosts[name]; ok {
+				current.ProvisioningStatus = "Error"
+			}
+			e.mu.Unlock()
+			return nil, fmt.Errorf("Ironic inspection failed: %w", err)
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		h, exists := e.hosts[name]
+		if !exists {
+			return nil, fmt.Errorf("BareMetalHost '%s' not found", name)
+		}
+		h.ProvisioningStatus = "Available"
+		h.UpdatedAt = time.Now()
+		e.controllerLogs = append([]map[string]interface{}{{
+			"id":         fmt.Sprintf("log_ironic_inspect_%d", time.Now().UnixNano()),
+			"timestamp":  time.Now().Format(time.RFC3339),
+			"stream":     "ironic-redirect",
+			"source":     "ironic-conductor",
+			"level":      "success",
+			"message":    message,
+			"raw_output": "[ironic:live] POST /v1/nodes/{uuid}/states/inspect",
+		}}, e.controllerLogs...)
+		return h, nil
+	}
 
 	var inventory *redfishInventory
 	if bmcLiveMode() {
@@ -2603,11 +2638,27 @@ func (e *Engine) ValidateManifest(req models.ManifestValidationRequest) models.M
 // GetHostTelemetry returns deep real-time Redfish BMC sensor telemetry.
 func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, error) {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-
 	host, exists := e.hosts[hostName]
+	bmcAddress := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+	}
+	e.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+
+	if bmcLiveMode() {
+		telemetry, err := redfishTelemetry(bmcAddress)
+		if err != nil {
+			return nil, fmt.Errorf("Redfish telemetry failed: %w", err)
+		}
+		telemetry["host_name"] = host.Name
+		telemetry["power_status"] = host.PowerStatus
+		telemetry["provisioning_status"] = host.ProvisioningStatus
+		telemetry["rack_location"] = host.RackLocation
+		telemetry["bmc_address"] = bmcAddress
+		return telemetry, nil
 	}
 
 	return map[string]interface{}{
@@ -2615,7 +2666,8 @@ func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, erro
 		"power_status":        host.PowerStatus,
 		"provisioning_status": host.ProvisioningStatus,
 		"rack_location":       host.RackLocation,
-		"bmc_address":         host.BMCAddress,
+		"bmc_address":         bmcAddress,
+		"mode":                "simulation",
 		"cpu_cores":           128,
 		"cpu_temp_c":          host.Sensors["cpu_temp_c"],
 		"dimm_temp_c":         36.4,
@@ -2630,20 +2682,62 @@ func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, erro
 	}, nil
 }
 
-// ReprovisionHost triggers out-of-band Ironic virtual media re-imaging.
+// ReprovisionHost triggers a real Redfish one-shot PXE boot in live mode.
 func (e *Engine) ReprovisionHost(hostName string) (*models.BareMetalHost, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
+	e.mu.RLock()
 	host, exists := e.hosts[hostName]
+	bmcAddress := ""
+	bootImage := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+		bootImage = host.BootImage
+	}
+	e.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
 	}
 
+	var liveMessage string
+	if ironicEnabled() {
+		imageURL := strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
+		if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
+			imageURL = bootImage
+		}
+		message, err := ironicProvisionHost(hostName, bmcAddress, imageURL)
+		if err != nil {
+			return nil, fmt.Errorf("Ironic reprovision failed: %w", err)
+		}
+		liveMessage = message
+	} else if bmcLiveMode() {
+		var err error
+		liveMessage, err = redfishPxeBoot(bmcAddress)
+		if err != nil {
+			return nil, fmt.Errorf("Redfish reprovision failed: %w", err)
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists = e.hosts[hostName]
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
 	host.ProvisioningStatus = "Provisioning"
 	host.PowerStatus = "REBOOTING"
+	host.ProvisioningProgressPercent = 10
 	host.UpdatedAt = time.Now()
-
+	if liveMessage != "" {
+		host.SerialConsoleRecent = append([]string{fmt.Sprintf("[BMC] %s", liveMessage)}, host.SerialConsoleRecent...)
+		e.controllerLogs = append([]map[string]interface{}{{
+			"id":         fmt.Sprintf("log_redfish_pxe_%d", time.Now().UnixNano()),
+			"timestamp":  time.Now().Format(time.RFC3339),
+			"stream":     "ironic-redirect",
+			"source":     "redfish-bmc",
+			"level":      "info",
+			"message":    fmt.Sprintf("Reprovision PXE boot requested for %s", hostName),
+			"raw_output": fmt.Sprintf("[redfish-bmc:live] %s", liveMessage),
+		}}, e.controllerLogs...)
+	}
 	return host, nil
 }
 

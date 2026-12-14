@@ -2298,7 +2298,11 @@ func (s *Server) registerRoutes() {
 		name := r.PathValue("name")
 		telem, err := s.Metal3.GetHostTelemetry(name)
 		if err != nil {
-			writeError(w, http.StatusNotFound, err.Error())
+			status := http.StatusNotFound
+			if strings.Contains(err.Error(), "Redfish") {
+				status = http.StatusBadGateway
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "telemetry": telem})
@@ -2311,7 +2315,11 @@ func (s *Server) registerRoutes() {
 		}
 		host, err := s.Metal3.ReprovisionHost(name)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "Redfish") {
+				status = http.StatusBadGateway
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "host": host})

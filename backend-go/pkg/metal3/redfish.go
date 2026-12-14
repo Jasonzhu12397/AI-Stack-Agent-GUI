@@ -283,3 +283,151 @@ func numberValue(value interface{}) float64 {
 		return 0
 	}
 }
+
+// redfishPxeBoot configures a one-shot PXE boot override and restarts the host.
+func redfishPxeBoot(address string) (string, error) {
+	credentials, err := bmcCredentialsFromEnv()
+	if err != nil {
+		return "", err
+	}
+	client := newRedfishClient(credentials)
+	systemURL, err := client.systemPath(address)
+	if err != nil {
+		return "", err
+	}
+	_, _, err = client.request(http.MethodPatch, systemURL, map[string]interface{}{
+		"Boot": map[string]string{
+			"BootSourceOverrideTarget":  "Pxe",
+			"BootSourceOverrideEnabled": "Once",
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("Redfish PXE boot override failed: %w", err)
+	}
+	_, _, status, err := redfishSetPower(address, "pxe-boot")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("PXE one-shot boot override applied and Pxe reset accepted (HTTP %d)", status), nil
+}
+
+// redfishTelemetry reads real thermal and power sensors from the BMC.
+func redfishTelemetry(address string) (map[string]interface{}, error) {
+	credentials, err := bmcCredentialsFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	client := newRedfishClient(credentials)
+	systemURL, err := client.systemPath(address)
+	if err != nil {
+		return nil, err
+	}
+	origin, _, _ := normalizeRedfishAddress(address)
+
+	telemetry := map[string]interface{}{
+		"mode":        "live",
+		"system_path": systemURL,
+		"updated_at":  time.Now().Format(time.RFC3339),
+	}
+
+	_, chassisCollection, err := client.request(http.MethodGet, origin+"/redfish/v1/Chassis", nil)
+	if err != nil {
+		return nil, err
+	}
+	chassisPath := ""
+	if members, ok := chassisCollection["Members"].([]interface{}); ok && len(members) > 0 {
+		if first, ok := members[0].(map[string]interface{}); ok {
+			chassisPath, _ = first["@odata.id"].(string)
+		}
+	}
+	if chassisPath == "" {
+		chassisPath = "/redfish/v1/Chassis/1"
+	}
+	chassisURL := origin + strings.TrimRight(chassisPath, "/")
+
+	thermalReadings := make([]map[string]interface{}, 0)
+	inletTemp := 0.0
+	cpuTemp := 0.0
+	dimmTemp := 0.0
+	fanRPM := 0.0
+	if _, thermal, err := client.request(http.MethodGet, chassisURL+"/Thermal", nil); err == nil {
+		if temps, ok := thermal["Temperatures"].([]interface{}); ok {
+			for _, raw := range temps {
+				reading, ok := raw.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				name, _ := reading["Name"].(string)
+				value := numberValue(reading["ReadingCelsius"])
+				if value == 0 {
+					continue
+				}
+				thermalReadings = append(thermalReadings, map[string]interface{}{
+					"name":    name,
+					"celsius": value,
+					"health":  reading["Status"],
+				})
+				lower := strings.ToLower(name)
+				switch {
+				case strings.Contains(lower, "inlet") || strings.Contains(lower, "ambient") || strings.Contains(lower, "exhaust"):
+					inletTemp = value
+				case strings.Contains(lower, "dimm") || strings.Contains(lower, "memory"):
+					dimmTemp = value
+				case strings.Contains(lower, "cpu") || strings.Contains(lower, "processor") || strings.Contains(lower, "soc"):
+					if value > cpuTemp {
+						cpuTemp = value
+					}
+				}
+			}
+		}
+		if fans, ok := thermal["Fans"].([]interface{}); ok {
+			for _, raw := range fans {
+				fan, ok := raw.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				value := numberValue(fan["Reading"])
+				if value > fanRPM {
+					fanRPM = value
+				}
+			}
+		}
+	}
+
+	powerWatts := 0.0
+	powerSupplies := make([]map[string]interface{}, 0)
+	if _, power, err := client.request(http.MethodGet, chassisURL+"/Power", nil); err == nil {
+		if controls, ok := power["PowerControl"].([]interface{}); ok {
+			for _, raw := range controls {
+				control, ok := raw.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if value := numberValue(control["PowerConsumedWatts"]); value > powerWatts {
+					powerWatts = value
+				}
+			}
+		}
+		if supplies, ok := power["PowerSupplies"].([]interface{}); ok {
+			for _, raw := range supplies {
+				psu, ok := raw.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				powerSupplies = append(powerSupplies, map[string]interface{}{
+					"name":   psu["Name"],
+					"health": psu["Status"],
+				})
+			}
+		}
+	}
+
+	telemetry["cpu_temp_c"] = cpuTemp
+	telemetry["inlet_temp_c"] = inletTemp
+	telemetry["dimm_temp_c"] = dimmTemp
+	telemetry["fan_rpm"] = fanRPM
+	telemetry["power_watt"] = powerWatts
+	telemetry["temperatures"] = thermalReadings
+	telemetry["power_supplies"] = powerSupplies
+	return telemetry, nil
+}

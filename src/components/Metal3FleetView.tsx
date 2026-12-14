@@ -7229,24 +7229,51 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 </div>
 
                 {hostTelemetry ? (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs font-mono pt-1">
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                      <span className="text-[10px] text-slate-500 block">PCIe Link Speed</span>
-                      <span className="text-[#3B5F82] font-bold">{hostTelemetry.pcie_link_speed}</span>
+                  hostTelemetry.mode === 'live' ? (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs font-mono pt-1">
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">CPU Temp</span>
+                        <span className="text-[#3B5F82] font-bold">{Number(hostTelemetry.cpu_temp_c || 0).toFixed(1)}°C</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Inlet Temp</span>
+                        <span className="text-[#00875A] font-bold">{Number(hostTelemetry.inlet_temp_c || 0).toFixed(1)}°C</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Max Fan</span>
+                        <span className="text-amber-700 font-bold">{Math.round(Number(hostTelemetry.fan_rpm || 0))} RPM</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Power Draw</span>
+                        <span className="text-slate-800 font-bold">{Math.round(Number(hostTelemetry.power_watt || 0))} W</span>
+                      </div>
+                      {(hostTelemetry.temperatures || []).slice(0, 4).map((reading: any, index: number) => (
+                        <div key={`${reading?.name || 'sensor'}-${index}`} className="p-2.5 rounded-lg bg-white border border-slate-200">
+                          <span className="text-[10px] text-slate-500 block truncate">{reading?.name || 'Sensor'}</span>
+                          <span className="text-slate-800 font-bold">{Number(reading?.celsius || 0).toFixed(1)}°C</span>
+                        </div>
+                      ))}
                     </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                      <span className="text-[10px] text-slate-500 block">PSU Efficiency</span>
-                      <span className="text-[#00875A] font-bold">{hostTelemetry.psu_efficiency}</span>
+                  ) : (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs font-mono pt-1">
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">PCIe Link Speed</span>
+                        <span className="text-[#3B5F82] font-bold">{hostTelemetry.pcie_link_speed}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">PSU Efficiency</span>
+                        <span className="text-[#00875A] font-bold">{hostTelemetry.psu_efficiency}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">NVLink Bandwidth</span>
+                        <span className="text-amber-700 font-bold">{hostTelemetry.nvlink_bandwidth}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">RoCEv2 GID</span>
+                        <span className="text-slate-800 font-bold text-[10px] truncate block">{hostTelemetry.roce_gid}</span>
+                      </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                      <span className="text-[10px] text-slate-500 block">NVLink Bandwidth</span>
-                      <span className="text-amber-700 font-bold">{hostTelemetry.nvlink_bandwidth}</span>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                      <span className="text-[10px] text-slate-500 block">RoCEv2 GID</span>
-                      <span className="text-slate-800 font-bold text-[10px] truncate block">{hostTelemetry.roce_gid}</span>
-                    </div>
-                  </div>
+                  )
                 ) : (
                   <div className="text-[11px] text-slate-500 font-mono py-1">
                     {language === 'zh' ? '点击“探针轮询”获取实时 PCIe Gen5、PSU 钛金能效与 NVLink 带宽状态。' : 'Click "Probe" to query live PCIe Gen5, 80 PLUS Titanium PSU, and NVLink bus status.'}

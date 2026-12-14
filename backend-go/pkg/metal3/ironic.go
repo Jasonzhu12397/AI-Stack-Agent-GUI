@@ -1,0 +1,193 @@
+package metal3
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+const ironicRequestTimeout = 25 * time.Second
+
+func ironicEnabled() bool {
+	return strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")) != ""
+}
+
+type ironicClient struct {
+	endpoint   string
+	username   string
+	password   string
+	httpClient *http.Client
+}
+
+func newIronicClient() (*ironicClient, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")), "/")
+	if endpoint == "" {
+		return nil, fmt.Errorf("Ironic endpoint is not configured. Set IRONIC_ENDPOINT to enable native Metal3 provisioning")
+	}
+	if parsed, err := url.Parse(endpoint); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, fmt.Errorf("invalid IRONIC_ENDPOINT %q", endpoint)
+	}
+	if !strings.HasSuffix(endpoint, "/v1") {
+		endpoint += "/v1"
+	}
+	return &ironicClient{
+		endpoint:   endpoint,
+		username:   strings.TrimSpace(os.Getenv("IRONIC_USERNAME")),
+		password:   os.Getenv("IRONIC_PASSWORD"),
+		httpClient: &http.Client{Timeout: ironicRequestTimeout},
+	}, nil
+}
+
+func (c *ironicClient) request(method, path string, body interface{}) (int, map[string]interface{}, error) {
+	var payload []byte
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		payload = encoded
+	}
+	target := c.endpoint + path
+	req, err := http.NewRequest(method, target, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, err
+	}
+	if c.username != "" {
+		req.SetBasicAuth(c.username, c.password)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-OpenStack-Ironic-API-Version", "1.80")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("Ironic request %s %s failed: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	var parsed map[string]interface{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &parsed)
+	}
+	if resp.StatusCode >= 400 {
+		message := ""
+		if parsed != nil {
+			message, _ = parsed["error_message"].(string)
+			if message == "" {
+				message, _ = parsed["faultstring"].(string)
+			}
+			if message == "" {
+				message = strings.TrimSpace(string(raw))
+				if len(message) > 200 {
+					message = message[:200]
+				}
+			}
+		}
+		return resp.StatusCode, parsed, fmt.Errorf("Ironic %s %s failed (%d): %s", method, path, resp.StatusCode, message)
+	}
+	return resp.StatusCode, parsed, nil
+}
+
+func (c *ironicClient) findNode(hostName, bmcAddress string) (map[string]interface{}, error) {
+	_, payload, err := c.request(http.MethodGet, "/nodes?detail=true", nil)
+	if err != nil {
+		return nil, err
+	}
+	nodes, _ := payload["nodes"].([]interface{})
+	bmcIP := ""
+	if origin, _, err := normalizeRedfishAddress(bmcAddress); err == nil {
+		if parsed, err := url.Parse(origin); err == nil {
+			bmcIP = parsed.Hostname()
+		}
+	}
+	for _, raw := range nodes {
+		node, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := node["name"].(string)
+		uuidValue, _ := node["uuid"].(string)
+		if strings.EqualFold(strings.TrimSpace(name), hostName) || (uuidValue != "" && uuidValue == hostName) {
+			return node, nil
+		}
+		if driverInfo, ok := node["driver_info"].(map[string]interface{}); ok && bmcIP != "" {
+			address, _ := driverInfo["address"].(string)
+			ipmiAddress, _ := driverInfo["ipmi_address"].(string)
+			if strings.Contains(address, bmcIP) || strings.Contains(ipmiAddress, bmcIP) {
+				return node, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("Ironic node for BareMetalHost '%s' (BMC %s) was not found", hostName, bmcIP)
+}
+
+func ironicInspectHost(hostName, bmcAddress string) (string, error) {
+	client, err := newIronicClient()
+	if err != nil {
+		return "", err
+	}
+	node, err := client.findNode(hostName, bmcAddress)
+	if err != nil {
+		return "", err
+	}
+	uuidValue, _ := node["uuid"].(string)
+	if uuidValue == "" {
+		return "", fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	}
+	state, _ := node["provision_state"].(string)
+	if strings.EqualFold(state, "enroll") || strings.EqualFold(state, "verifying") {
+		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/manage", nil); err != nil {
+			return "", fmt.Errorf("Ironic manage transition failed: %w", err)
+		}
+	}
+	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/inspect", nil); err != nil {
+		return "", fmt.Errorf("Ironic inspect transition failed: %w", err)
+	}
+	return fmt.Sprintf("Ironic node %s (%s) accepted inspect; provision_state=%s", uuidValue, hostName, state), nil
+}
+
+func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) {
+	if strings.TrimSpace(imageURL) == "" {
+		return "", fmt.Errorf("no OS image URL is configured. Set METAL3_DEFAULT_IMAGE_URL or pass image_url")
+	}
+	client, err := newIronicClient()
+	if err != nil {
+		return "", err
+	}
+	node, err := client.findNode(hostName, bmcAddress)
+	if err != nil {
+		return "", err
+	}
+	uuidValue, _ := node["uuid"].(string)
+	if uuidValue == "" {
+		return "", fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	}
+	state, _ := node["provision_state"].(string)
+	if strings.EqualFold(state, "enroll") {
+		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/manage", nil); err != nil {
+			return "", fmt.Errorf("Ironic manage transition failed: %w", err)
+		}
+	}
+	if strings.EqualFold(state, "manageable") || strings.EqualFold(state, "enroll") {
+		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provide", nil); err != nil {
+			return "", fmt.Errorf("Ironic provide transition failed: %w", err)
+		}
+	}
+	_, _, err = client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provision", map[string]interface{}{
+		"instance_info": map[string]interface{}{
+			"image_source":      imageURL,
+			"image_disk_format": "qcow2",
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("Ironic provision failed: %w", err)
+	}
+	return fmt.Sprintf("Ironic node %s (%s) accepted image %s", uuidValue, hostName, imageURL), nil
+}

@@ -126,3 +126,78 @@ func TestRegisterAndDeleteBareMetalHost(t *testing.T) {
 		t.Fatalf("expected deleted host to be absent")
 	}
 }
+
+func TestRedfishPxeBootAndTelemetry(t *testing.T) {
+	t.Setenv("METAL3_BMC_USERNAME", "admin")
+	t.Setenv("METAL3_BMC_PASSWORD", "secret")
+	t.Setenv("METAL3_BMC_TLS_INSECURE", "true")
+	t.Setenv("METAL3_BMC_TIMEOUT_MS", "5000")
+
+	var bootOverride map[string]interface{}
+	resetCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, password, ok := r.BasicAuth()
+		if !ok || username != "admin" || password != "secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Systems":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Members": []interface{}{map[string]interface{}{"@odata.id": "/redfish/v1/Systems/1"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Systems/1":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"PowerState": "On",
+				"Boot":       map[string]interface{}{"BootSourceOverrideTarget": "None"},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/redfish/v1/Systems/1":
+			_ = json.NewDecoder(r.Body).Decode(&bootOverride)
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset":
+			resetCalls++
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Chassis":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"Members": []interface{}{map[string]interface{}{"@odata.id": "/redfish/v1/Chassis/1"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Chassis/1/Thermal":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"Temperatures": []interface{}{
+					map[string]interface{}{"Name": "CPU1 Temp", "ReadingCelsius": 58, "Status": map[string]interface{}{"Health": "OK"}},
+					map[string]interface{}{"Name": "Inlet Temp", "ReadingCelsius": 24, "Status": map[string]interface{}{"Health": "OK"}},
+					map[string]interface{}{"Name": "DIMM1 Temp", "ReadingCelsius": 33, "Status": map[string]interface{}{"Health": "OK"}},
+				},
+				"Fans": []interface{}{map[string]interface{}{"Name": "Fan1A", "Reading": 5400}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Chassis/1/Power":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"PowerControl":  []interface{}{map[string]interface{}{"PowerConsumedWatts": 620}},
+				"PowerSupplies": []interface{}{map[string]interface{}{"Name": "PSU1", "Status": map[string]interface{}{"Health": "OK"}}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	message, err := redfishPxeBoot(server.URL)
+	if err != nil {
+		t.Fatalf("redfish pxe boot: %v", err)
+	}
+	if resetCalls != 1 {
+		t.Fatalf("expected one reset call, got %d", resetCalls)
+	}
+	boot, _ := bootOverride["Boot"].(map[string]interface{})
+	if boot["BootSourceOverrideTarget"] != "Pxe" || boot["BootSourceOverrideEnabled"] != "Once" {
+		t.Fatalf("unexpected boot override payload: %v", bootOverride)
+	}
+
+	telemetry, err := redfishTelemetry(server.URL)
+	if err != nil {
+		t.Fatalf("redfish telemetry: %v", err)
+	}
+	if telemetry["cpu_temp_c"] != 58.0 || telemetry["inlet_temp_c"] != 24.0 || telemetry["dimm_temp_c"] != 33.0 || telemetry["fan_rpm"] != 5400.0 || telemetry["power_watt"] != 620.0 {
+		t.Fatalf("unexpected telemetry: %+v", telemetry)
+	}
+	if message == "" {
+		t.Fatalf("expected a live PXE boot message")
+	}
+}
