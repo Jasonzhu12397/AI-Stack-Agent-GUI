@@ -613,28 +613,42 @@ func (e *Engine) ListHosts() []*models.BareMetalHost {
 
 // PowerAction executes Redfish out-of-band power state modification.
 func (e *Engine) PowerAction(hostName, action string) (*models.BareMetalHost, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
+	e.mu.RLock()
 	host, exists := e.hosts[hostName]
+	bmcAddress := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+	}
+	e.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
 	}
 
+	var liveLog map[string]interface{}
 	if bmcLiveMode() {
-		resetType, systemURL, statusCode, err := redfishSetPower(host.BMCAddress, action)
+		resetType, systemURL, statusCode, err := redfishSetPower(bmcAddress, action)
 		if err != nil {
 			return nil, fmt.Errorf("Redfish power action failed: %w", err)
 		}
-		e.controllerLogs = append([]map[string]interface{}{{
+		liveLog = map[string]interface{}{
 			"id":         fmt.Sprintf("log_redfish_%d", time.Now().UnixNano()),
 			"timestamp":  time.Now().Format(time.RFC3339),
 			"stream":     "ironic-redirect",
 			"source":     "redfish-bmc",
 			"level":      "info",
-			"message":    fmt.Sprintf("Redfish ResetType %s accepted by %s (HTTP %d)", resetType, host.BMCAddress, statusCode),
+			"message":    fmt.Sprintf("Redfish ResetType %s accepted by %s (HTTP %d)", resetType, bmcAddress, statusCode),
 			"raw_output": fmt.Sprintf("[redfish-bmc:live] POST %s/Actions/ComputerSystem.Reset -> %s (HTTP %d)", systemURL, resetType, statusCode),
-		}}, e.controllerLogs...)
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists = e.hosts[hostName]
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	if liveLog != nil {
+		e.controllerLogs = append([]map[string]interface{}{liveLog}, e.controllerLogs...)
 	}
 
 	switch strings.ToLower(strings.TrimSpace(action)) {
@@ -806,22 +820,43 @@ func (e *Engine) GetHost(name string) (*models.BareMetalHost, error) {
 
 // InspectHost triggers out-of-band Ironic hardware introspection.
 func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
+	e.mu.RLock()
+	host, exists := e.hosts[name]
+	bmcAddress := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+	}
+	e.mu.RUnlock()
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", name)
+	}
+
+	e.mu.Lock()
+	host.ProvisioningStatus = "Inspecting"
+	host.UpdatedAt = time.Now()
+	e.mu.Unlock()
+
+	var inventory *redfishInventory
+	if bmcLiveMode() {
+		var err error
+		inventory, err = redfishInspect(bmcAddress)
+		if err != nil {
+			e.mu.Lock()
+			if current, ok := e.hosts[name]; ok {
+				current.ProvisioningStatus = "Error"
+			}
+			e.mu.Unlock()
+			return nil, fmt.Errorf("Redfish inspection failed: %w", err)
+		}
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
-
 	h, exists := e.hosts[name]
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", name)
 	}
-	h.ProvisioningStatus = "Inspecting"
-	h.UpdatedAt = time.Now()
-
-	if bmcLiveMode() {
-		inventory, err := redfishInspect(h.BMCAddress)
-		if err != nil {
-			h.ProvisioningStatus = "Error"
-			return nil, fmt.Errorf("Redfish inspection failed: %w", err)
-		}
+	if inventory != nil {
 		if inventory.Manufacturer != "" {
 			h.Hardware["vendor"] = inventory.Manufacturer
 		}
