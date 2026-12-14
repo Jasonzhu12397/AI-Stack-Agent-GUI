@@ -48,6 +48,7 @@ import { globalQuantumAgentEngine, parseOpenQasm2 } from '../domain/quantumAgent
 import { globalExternalAiGateway } from '../domain/externalAiGateway';
 import { globalPersonalAgentEngine } from '../domain/personalAgent';
 import { chatRouter } from './chatRoutes';
+import { workbenchRouter } from './workbenchRoutes';
 import { externalAiRouter } from './externalAiRoutes';
 import {
   Run,
@@ -118,6 +119,7 @@ apiRouter.use((req: Request, res: Response, next) => {
 
 apiRouter.use(chatRouter);
 apiRouter.use(externalAiRouter);
+apiRouter.use(workbenchRouter);
 
 // 1. Health check
 apiRouter.get('/health', (req: Request, res: Response) => {

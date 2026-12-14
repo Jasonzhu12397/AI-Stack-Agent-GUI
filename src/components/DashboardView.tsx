@@ -30,6 +30,7 @@ import {
 } from 'recharts';
 import { useLanguage } from '../context/LanguageContext';
 import { apiFetch } from '../utils/apiClient';
+import { WorkbenchWeatherMap } from './WorkbenchWeatherMap';
 
 interface DashboardViewProps {
   metrics: any;
@@ -250,6 +251,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-[11px] text-[#00875A] mt-1">{t.metricWalActive}</div>
         </div>
       </div>
+
+      <WorkbenchWeatherMap language={language} />
 
       {/* Cluster Health Overview & Resource Capacity Forecasting */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">

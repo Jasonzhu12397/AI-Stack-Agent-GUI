@@ -56,7 +56,7 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSuccess }) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
   const [regChannel, setRegChannel] = useState<'phone' | 'email' | 'both'>('phone');
 

@@ -112,6 +112,7 @@ async function startServer() {
         req.headers.authorization.toLowerCase().startsWith('bearer ');
       const handledDirectlyByNode =
         targetPath.startsWith('/api/v1/health') ||
+        targetPath.startsWith('/api/v1/workbench') ||
         targetPath.startsWith('/api/v1/agents') ||
         targetPath.startsWith('/api/v1/workflows') ||
         targetPath.startsWith('/api/v1/auth') ||

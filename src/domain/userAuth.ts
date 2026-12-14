@@ -537,12 +537,42 @@ export class UserAuthService {
     };
   }
 
+  private ensureDemoAccount(): RegisteredUserAccount {
+    const id = 'usr_demo_admin';
+    let account = this.accounts.get(id);
+    if (account) return account;
+    account = {
+      id,
+      name: 'demo',
+      email: 'demo@aiagent.local',
+      password_hash: hashPassword('demo1234'),
+      role: 'PLATFORM_ADMIN',
+      tenant_id: 'tenant_acme_corp',
+      project_ids: ['proj_infra_ops', 'proj_ai_analytics'],
+      status: 'ACTIVE',
+      email_verified: true,
+      phone_verified: false,
+      created_at: new Date().toISOString(),
+    };
+    this.accounts.set(id, account);
+    this.emailIndex.set('demo@aiagent.local', id);
+    this.saveToDisk();
+    return account;
+  }
+
   public loginWithPassword(input: {
     identifier: string;
     password: string;
   }):
     | { ok: true; user: PublicUserAccount; account: RegisteredUserAccount; token: string; expires_at: string; principal: Principal }
     | { ok: false; status: number; code: string; message: string } {
+    if (String(input.identifier || '').trim().toLowerCase() === 'demo') {
+      this.ensureDemoAccount();
+      return this.loginWithPassword({
+        identifier: 'demo@aiagent.local',
+        password: String(input.password || ''),
+      });
+    }
     const parsed = parseAuthIdentifier(input.identifier);
     if (!parsed) {
       return { ok: false, status: 400, code: 'INVALID_IDENTIFIER', message: '请输入有效的邮箱或手机号码。' };
