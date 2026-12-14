@@ -1,9 +1,9 @@
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Principal } from '../contracts/types';
 
-export type AiProviderId = 'qwen' | 'doubao' | 'openai' | 'deepseek';
+export type AiApiStyle = 'OPENAI' | 'ANTHROPIC' | 'GEMINI';
+export type AiProviderId = string;
 
 export interface AiProviderInfo {
   id: AiProviderId;
@@ -11,9 +11,11 @@ export interface AiProviderInfo {
   base_url: string;
   default_model: string;
   api_key_env: string;
+  api_style: AiApiStyle;
   configured: boolean;
   model: string;
   source: 'ENV' | 'VAULT' | 'NONE';
+  custom: boolean;
 }
 
 export interface AiChatMessage {
@@ -25,39 +27,71 @@ interface StoredAiProviderConfig {
   api_key?: string;
   base_url?: string;
   model?: string;
+  name?: string;
+  api_style?: AiApiStyle;
+  custom?: boolean;
+  allow_no_auth?: boolean;
   updated_at: string;
   updated_by?: string;
 }
 
-const PROVIDERS: Record<AiProviderId, { name: string; base_url: string; default_model: string; api_key_env: string }> = {
+const BUILTIN_PROVIDERS: Record<string, { name: string; base_url: string; default_model: string; api_key_env: string; api_style: AiApiStyle }> = {
   qwen: {
     name: 'Qwen (通义千问)',
     base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     default_model: 'qwen-plus',
     api_key_env: 'DASHSCOPE_API_KEY',
+    api_style: 'OPENAI',
   },
   doubao: {
     name: 'Doubao (豆包 / Ark)',
     base_url: 'https://ark.cn-beijing.volces.com/api/v3',
     default_model: 'doubao-1-5-pro-32k-250115',
     api_key_env: 'ARK_API_KEY',
+    api_style: 'OPENAI',
   },
   openai: {
     name: 'OpenAI',
     base_url: 'https://api.openai.com/v1',
     default_model: 'gpt-4o-mini',
     api_key_env: 'OPENAI_API_KEY',
+    api_style: 'OPENAI',
   },
   deepseek: {
     name: 'DeepSeek',
     base_url: 'https://api.deepseek.com/v1',
     default_model: 'deepseek-chat',
     api_key_env: 'DEEPSEEK_API_KEY',
+    api_style: 'OPENAI',
+  },
+  anthropic: {
+    name: 'Anthropic Claude',
+    base_url: 'https://api.anthropic.com',
+    default_model: 'claude-3-5-sonnet-latest',
+    api_key_env: 'ANTHROPIC_API_KEY',
+    api_style: 'ANTHROPIC',
+  },
+  gemini: {
+    name: 'Google Gemini',
+    base_url: 'https://generativelanguage.googleapis.com/v1beta',
+    default_model: 'gemini-2.5-flash',
+    api_key_env: 'GEMINI_API_KEY',
+    api_style: 'GEMINI',
   },
 };
 
+function normalizeBaseUrl(baseUrl: string): string {
+  return String(baseUrl || '').trim().replace(/\/$/, '');
+}
+
+function openAiCompletionUrl(baseUrl: string): string {
+  const base = normalizeBaseUrl(baseUrl);
+  if (/\/chat\/completions$/i.test(base)) return base;
+  return `${base}/chat/completions`;
+}
+
 export class AiGatewayService {
-  private configs = new Map<AiProviderId, StoredAiProviderConfig>();
+  private configs = new Map<string, StoredAiProviderConfig>();
   private persistFilePath: string | null;
   public lastSavedAt: string | null = null;
 
@@ -73,9 +107,7 @@ export class AiGatewayService {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.persistFilePath, 'utf-8')) as Record<string, any>;
       for (const [provider, value] of Object.entries(parsed.providers || {})) {
-        if (PROVIDERS[provider as AiProviderId] && value && typeof value === 'object') {
-          this.configs.set(provider as AiProviderId, value as StoredAiProviderConfig);
-        }
+        if (value && typeof value === 'object') this.configs.set(provider, value as StoredAiProviderConfig);
       }
       this.lastSavedAt = typeof parsed.saved_at === 'string' ? parsed.saved_at : null;
     } catch {
@@ -98,38 +130,55 @@ export class AiGatewayService {
     }
   }
 
-  private effective(provider: AiProviderId): {
+  private envPrefixFor(provider: string): string {
+    return `AI_GATEWAY_${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  }
+
+  private effective(provider: string): {
     info: Omit<AiProviderInfo, 'configured' | 'source'>;
     apiKey: string;
     source: AiProviderInfo['source'];
-  } {
-    const base = PROVIDERS[provider];
+    usable: boolean;
+  } | null {
+    const builtin = BUILTIN_PROVIDERS[provider];
     const stored = this.configs.get(provider);
-    const envKey = String(process.env[base.api_key_env] || '').trim();
+    if (!builtin && !stored) return null;
+    const apiStyle = (stored?.api_style || builtin?.api_style || 'OPENAI') as AiApiStyle;
+    const apiKeyEnv = builtin?.api_key_env || `${this.envPrefixFor(provider)}_API_KEY`;
+    const envKey = String(process.env[apiKeyEnv] || '').trim();
     const apiKey = envKey || stored?.api_key?.trim() || '';
+    const envPrefix = builtin?.api_key_env.replace(/_API_KEY$/, '') || this.envPrefixFor(provider);
+    const baseUrl = stored?.base_url || String(process.env[`${envPrefix}_BASE_URL`] || '') || builtin?.base_url || '';
+    const defaultModel = builtin?.default_model || 'default';
+    const model = stored?.model?.trim() || String(process.env[`${envPrefix}_MODEL`] || '') || defaultModel;
     return {
       info: {
         id: provider,
-        name: base.name,
-        base_url: (stored?.base_url || process.env[`${base.api_key_env.replace(/_API_KEY$/, '')}_BASE_URL`] || base.base_url).replace(/\/$/, ''),
-        default_model: base.default_model,
-        api_key_env: base.api_key_env,
-        model: stored?.model?.trim() || String(process.env[`${base.api_key_env.replace(/_API_KEY$/, '')}_MODEL`] || '') || base.default_model,
+        name: stored?.name?.trim() || builtin?.name || provider,
+        base_url: normalizeBaseUrl(baseUrl),
+        default_model: defaultModel,
+        api_key_env: apiKeyEnv,
+        api_style: apiStyle,
+        model,
+        custom: !builtin,
       },
       apiKey,
       source: envKey ? 'ENV' : stored?.api_key ? 'VAULT' : 'NONE',
+      usable: Boolean(apiKey) || Boolean(stored?.custom && stored.allow_no_auth),
     };
   }
 
   public getStatus() {
-    const providers: AiProviderInfo[] = (Object.keys(PROVIDERS) as AiProviderId[]).map((id) => {
-      const eff = this.effective(id);
-      return { ...eff.info, configured: Boolean(eff.apiKey), source: eff.source };
-    });
+    const providerIds = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.configs.keys()]));
+    const providers: AiProviderInfo[] = providerIds
+      .map((id) => this.effective(id))
+      .filter((value): value is NonNullable<typeof value> => Boolean(value))
+      .map((eff) => ({ ...eff.info, configured: eff.usable, source: eff.source }));
     return {
       ready: providers.some((p) => p.configured),
       active_provider: providers.find((p) => p.configured)?.id || null,
       providers,
+      api_styles: ['OPENAI', 'ANTHROPIC', 'GEMINI'],
       storage: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : 'IN_MEMORY',
       last_saved_at: this.lastSavedAt,
     };
@@ -138,16 +187,32 @@ export class AiGatewayService {
   public configure(
     principal: Principal,
     providerId: string,
-    input: { api_key?: string; base_url?: string; model?: string },
+    input: {
+      api_key?: string;
+      base_url?: string;
+      model?: string;
+      name?: string;
+      api_style?: AiApiStyle | string;
+      custom?: boolean;
+      allow_no_auth?: boolean;
+    },
   ): { ok: true; data: ReturnType<AiGatewayService['getStatus']> } | { ok: false; status: number; code: string; message: string } {
     if (!['PLATFORM_ADMIN', 'CONNECTOR_ADMIN', 'APP_DEVELOPER'].includes(principal.role)) {
       return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Only administrators can configure the AI gateway.' };
     }
-    if (!PROVIDERS[providerId as AiProviderId]) {
-      return { ok: false, status: 404, code: 'AI_PROVIDER_NOT_FOUND', message: `Unknown AI provider '${providerId}'.` };
+    const id = String(providerId || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{1,63}$/.test(id)) {
+      return { ok: false, status: 400, code: 'INVALID_PROVIDER_ID', message: 'Provider id must be 2-64 lowercase letters, numbers, underscore or hyphen.' };
     }
-    const provider = providerId as AiProviderId;
-    const existing = this.configs.get(provider) || { updated_at: new Date().toISOString() };
+    const builtin = BUILTIN_PROVIDERS[id];
+    const existing = this.configs.get(id) || { updated_at: new Date().toISOString() };
+    if (!builtin) existing.custom = true;
+    if (!builtin && !existing.base_url && !input.base_url?.trim()) {
+      return { ok: false, status: 400, code: 'CUSTOM_BASE_URL_REQUIRED', message: 'A custom provider requires base_url.' };
+    }
+    if (!builtin && !existing.model && !input.model?.trim()) {
+      return { ok: false, status: 400, code: 'CUSTOM_MODEL_REQUIRED', message: 'A custom provider requires model.' };
+    }
     if (typeof input.api_key === 'string' && input.api_key.trim()) existing.api_key = input.api_key.trim();
     if (typeof input.base_url === 'string' && input.base_url.trim()) {
       try {
@@ -156,56 +221,128 @@ export class AiGatewayService {
       } catch {
         return { ok: false, status: 400, code: 'INVALID_BASE_URL', message: 'base_url must be a valid HTTP(S) URL.' };
       }
-      existing.base_url = input.base_url.trim();
+      existing.base_url = normalizeBaseUrl(input.base_url);
     }
     if (typeof input.model === 'string' && input.model.trim()) existing.model = input.model.trim();
+    if (typeof input.name === 'string' && input.name.trim()) existing.name = input.name.trim().slice(0, 80);
+    if (typeof input.allow_no_auth === 'boolean') existing.allow_no_auth = input.allow_no_auth;
+    if (typeof input.api_style === 'string' && input.api_style.trim()) {
+      const style = input.api_style.trim().toUpperCase() as AiApiStyle;
+      if (!['OPENAI', 'ANTHROPIC', 'GEMINI'].includes(style)) {
+        return { ok: false, status: 400, code: 'INVALID_API_STYLE', message: 'api_style must be OPENAI, ANTHROPIC or GEMINI.' };
+      }
+      existing.api_style = style;
+    }
     existing.updated_at = new Date().toISOString();
     existing.updated_by = principal.actor_id;
-    this.configs.set(provider, existing);
+    this.configs.set(id, existing);
     this.saveToDisk();
     return { ok: true, data: this.getStatus() };
   }
 
+  public remove(principal: Principal, providerId: string): { ok: true; data: ReturnType<AiGatewayService['getStatus']> } | { ok: false; status: number; code: string; message: string } {
+    if (!['PLATFORM_ADMIN', 'CONNECTOR_ADMIN'].includes(principal.role)) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Only administrators can remove AI providers.' };
+    }
+    if (BUILTIN_PROVIDERS[providerId]) {
+      return { ok: false, status: 409, code: 'BUILTIN_PROVIDER_IMMUTABLE', message: 'Built-in providers cannot be deleted; clear the vault key instead.' };
+    }
+    this.configs.delete(providerId);
+    this.saveToDisk();
+    return { ok: true, data: this.getStatus() };
+  }
+
+  private buildRequest(eff: NonNullable<ReturnType<AiGatewayService['effective']>>, model: string, input: {
+    messages: AiChatMessage[];
+    temperature?: number;
+    max_tokens?: number;
+  }): { url: string; headers: Record<string, string>; body: string } {
+    const temperature = typeof input.temperature === 'number' ? input.temperature : 0.4;
+    const maxTokens = input.max_tokens || 600;
+    if (eff.info.api_style === 'ANTHROPIC') {
+      const base = normalizeBaseUrl(eff.info.base_url);
+      const system = input.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      const messages = input.messages.filter((m) => m.role !== 'system');
+      return {
+        url: /\/v1$/.test(base) ? `${base}/messages` : `${base}/v1/messages`,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': eff.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({ model, max_tokens: maxTokens, temperature, system: system || undefined, messages }),
+      };
+    }
+    if (eff.info.api_style === 'GEMINI') {
+      const base = normalizeBaseUrl(eff.info.base_url);
+      const system = input.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      const contents = input.messages.filter((m) => m.role !== 'system').map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      }));
+      return {
+        url: `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(eff.apiKey)}`,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents,
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+          generationConfig: { temperature, maxOutputTokens: maxTokens },
+        }),
+      };
+    }
+    return {
+      url: openAiCompletionUrl(eff.info.base_url),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(eff.apiKey ? { Authorization: `Bearer ${eff.apiKey}` } : {}),
+      },
+      body: JSON.stringify({ model, messages: input.messages, temperature, max_tokens: maxTokens }),
+    };
+  }
+
+  private extractText(style: AiApiStyle, payload: any): string {
+    if (style === 'ANTHROPIC') {
+      return String((payload?.content || []).map((part: any) => part?.text || '').join('')).trim();
+    }
+    if (style === 'GEMINI') {
+      const candidates = payload?.candidates || [];
+      return String((candidates[0]?.content?.parts || []).map((part: any) => part?.text || '').join('')).trim();
+    }
+    return String(payload?.choices?.[0]?.message?.content || payload?.data?.choices?.[0]?.message?.content || '').trim();
+  }
+
   public async generate(input: {
-    provider?: AiProviderId;
+    provider?: string;
     model?: string;
     messages: AiChatMessage[];
     temperature?: number;
     max_tokens?: number;
   }): Promise<
-    | { ok: true; content: string; provider: AiProviderId; model: string; latency_ms: number }
+    | { ok: true; content: string; provider: string; model: string; api_style: AiApiStyle; latency_ms: number }
     | { ok: false; code: string; message: string }
   > {
-    const requested = input.provider && PROVIDERS[input.provider] ? input.provider : undefined;
-    const candidates = requested
-      ? [requested, ...(Object.keys(PROVIDERS) as AiProviderId[]).filter((id) => id !== requested)]
-      : (Object.keys(PROVIDERS) as AiProviderId[]);
-    const chosen = candidates.find((id) => this.effective(id).apiKey);
+    const requested = input.provider && this.effective(String(input.provider)) ? String(input.provider) : undefined;
+    const allConfigured = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.configs.keys()]))
+      .filter((id) => Boolean(this.effective(id)?.usable));
+    const chosen = requested && this.effective(requested)?.usable ? requested : allConfigured[0];
     if (!chosen) {
       return {
         ok: false,
         code: 'AI_PROVIDER_NOT_CONFIGURED',
-        message: 'No AI provider is configured. Add a Qwen, Doubao, OpenAI or DeepSeek API key in the AI Gateway panel.',
+        message: 'No AI provider is configured. Add any OpenAI-compatible, Anthropic or Gemini gateway in the AI Gateway panel.',
       };
     }
-    const eff = this.effective(chosen);
+    const eff = this.effective(chosen)!;
     const model = input.model?.trim() || eff.info.model;
     const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45_000);
     try {
-      const response = await fetch(`${eff.info.base_url}/chat/completions`, {
+      const request = this.buildRequest(eff, model, input);
+      const response = await fetch(request.url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${eff.apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: input.messages,
-          temperature: typeof input.temperature === 'number' ? input.temperature : 0.4,
-          max_tokens: input.max_tokens || 600,
-        }),
+        headers: request.headers,
+        body: request.body,
         signal: controller.signal,
       });
       const payload: any = await response.json().catch(() => ({}));
@@ -213,12 +350,12 @@ export class AiGatewayService {
         return {
           ok: false,
           code: 'AI_PROVIDER_HTTP_ERROR',
-          message: `Provider ${chosen} returned HTTP ${response.status}: ${String(payload?.error?.message || payload?.message || 'unknown error').slice(0, 180)}`,
+          message: `Provider ${chosen} returned HTTP ${response.status}: ${String(payload?.error?.message || payload?.error || payload?.message || 'unknown error').slice(0, 180)}`,
         };
       }
-      const content = String(payload?.choices?.[0]?.message?.content || payload?.data?.choices?.[0]?.message?.content || '').trim();
+      const content = this.extractText(eff.info.api_style, payload);
       if (!content) return { ok: false, code: 'AI_EMPTY_RESPONSE', message: `Provider ${chosen} returned an empty completion.` };
-      return { ok: true, content, provider: chosen, model, latency_ms: Date.now() - started };
+      return { ok: true, content, provider: chosen, model, api_style: eff.info.api_style, latency_ms: Date.now() - started };
     } catch (error: any) {
       return {
         ok: false,

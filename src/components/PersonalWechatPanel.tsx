@@ -51,6 +51,8 @@ interface AiProvider {
   source: string;
   model: string;
   api_key_env: string;
+  api_style: string;
+  custom: boolean;
 }
 
 interface WechatState {
@@ -79,6 +81,13 @@ export const PersonalWechatPanel: React.FC = () => {
   const [providerId, setProviderId] = useState('qwen');
   const [providerKey, setProviderKey] = useState('');
   const [providerModel, setProviderModel] = useState('');
+  const [customId, setCustomId] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customBaseUrl, setCustomBaseUrl] = useState('');
+  const [customModel, setCustomModel] = useState('');
+  const [customStyle, setCustomStyle] = useState('OPENAI');
+  const [customKey, setCustomKey] = useState('');
+  const [customNoAuth, setCustomNoAuth] = useState(false);
 
   const fetchState = useCallback(async () => {
     setLoading(true);
@@ -149,6 +158,32 @@ export const PersonalWechatPanel: React.FC = () => {
       await fetchState();
     } catch (err: any) {
       setNotice({ type: 'error', text: `${err?.code || 'AI_CONFIG_FAILED'}: ${err?.message || (isZh ? 'AI 网关配置失败' : 'AI gateway configuration failed')}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveCustomProvider = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await apiFetch(`/ai-gateway/providers/${encodeURIComponent(customId.trim().toLowerCase())}`, {
+        method: 'POST',
+        body: {
+          name: customName.trim() || customId.trim(),
+          base_url: customBaseUrl.trim(),
+          model: customModel.trim(),
+          api_style: customStyle,
+          custom: true,
+          api_key: customKey.trim() || undefined,
+          allow_no_auth: customNoAuth,
+        },
+      });
+      setNotice({ type: 'success', text: isZh ? '自定义模型网关已接入 AI Gateway。' : 'Custom model gateway added to the AI Gateway.' });
+      setCustomKey('');
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'AI_CONFIG_FAILED'}: ${err?.message || (isZh ? '接入失败' : 'Failed to add gateway')}` });
     } finally {
       setBusy(false);
     }
@@ -315,10 +350,9 @@ export const PersonalWechatPanel: React.FC = () => {
               <span className="text-slate-500">{isZh ? '回复模型' : 'Reply model'}</span>
               <select value={policy?.model_id || 'auto'} onChange={(e) => policy && setPolicy({ ...policy, model_id: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500">
                 <option value="auto">{isZh ? '自动选择已配置模型' : 'Auto (first configured provider)'}</option>
-                <option value="qwen">Qwen</option>
-                <option value="doubao">Doubao</option>
-                <option value="openai">OpenAI</option>
-                <option value="deepseek">DeepSeek</option>
+                {(state?.ai_gateway.providers || []).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}{p.configured ? '' : (isZh ? ' (未配置密钥)' : ' (no key)')}</option>
+                ))}
               </select>
             </label>
             <label className="block space-y-1 text-[11px]">
@@ -375,10 +409,9 @@ export const PersonalWechatPanel: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <select value={providerId} onChange={(e) => setProviderId(e.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                <option value="qwen">Qwen / DashScope</option>
-                <option value="doubao">Doubao / Ark</option>
-                <option value="openai">OpenAI</option>
-                <option value="deepseek">DeepSeek</option>
+                {(state?.ai_gateway.providers || []).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} · {p.api_style}</option>
+                ))}
               </select>
               <input value={providerModel} onChange={(e) => setProviderModel(e.target.value)} placeholder={isZh ? '模型名（可选）' : 'Model (optional)'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
             </div>
@@ -386,6 +419,29 @@ export const PersonalWechatPanel: React.FC = () => {
             <div className="flex items-center gap-2">
               <button type="button" onClick={() => void configureProvider()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '保存密钥' : 'Save key'}</button>
               <button type="button" onClick={() => void testProvider()} disabled={busy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '测试模型' : 'Test model'}</button>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-slate-700">{isZh ? '接入任意模型网关' : 'Add any model gateway'}</div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <input value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder={isZh ? 'Provider ID（如 openrouter）' : 'Provider ID (e.g. openrouter)'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
+                <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={isZh ? '显示名称' : 'Display name'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+              </div>
+              <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder={isZh ? '模型名，如 anthropic/claude-sonnet-4' : 'Model id'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
+                <select value={customStyle} onChange={(e) => setCustomStyle(e.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                  <option value="OPENAI">OpenAI-compatible</option>
+                  <option value="ANTHROPIC">Anthropic Messages</option>
+                  <option value="GEMINI">Gemini generateContent</option>
+                </select>
+              </div>
+              <input type="password" value={customKey} onChange={(e) => setCustomKey(e.target.value)} placeholder={isZh ? 'API Key（可留空）' : 'API key (optional)'} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                <input type="checkbox" checked={customNoAuth} onChange={(e) => setCustomNoAuth(e.target.checked)} className="accent-slate-800" />
+                {isZh ? '该网关无需鉴权（如本机 vLLM / Ollama）' : 'Gateway requires no auth (e.g. local vLLM / Ollama)'}
+              </label>
+              <button type="button" onClick={() => void saveCustomProvider()} disabled={busy || !customId.trim() || !customBaseUrl.trim() || !customModel.trim()} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-[11px] cursor-pointer">{isZh ? '接入自定义网关' : 'Add custom gateway'}</button>
             </div>
 
             <div className="border-t border-slate-200 pt-3 space-y-2">

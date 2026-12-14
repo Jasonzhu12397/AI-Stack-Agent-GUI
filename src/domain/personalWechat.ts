@@ -421,9 +421,7 @@ export class PersonalWechatService {
         this.saveToDisk();
         processed += 1;
         const ai = await globalAiGateway.generate({
-          provider: this.state.policy.model_id !== 'auto' && ['qwen', 'doubao', 'openai', 'deepseek'].includes(this.state.policy.model_id)
-            ? (this.state.policy.model_id as any)
-            : undefined,
+          provider: this.state.policy.model_id !== 'auto' ? this.state.policy.model_id : undefined,
           messages: this.buildReplyMessages(inbound),
           temperature: 0.5,
           max_tokens: 500,

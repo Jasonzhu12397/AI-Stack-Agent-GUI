@@ -67,10 +67,16 @@ personalWechatRouter.post('/ai-gateway/providers/:id', (req, res) => {
   res.json({ success: true, data: result.data });
 });
 
+personalWechatRouter.delete('/ai-gateway/providers/:id', (req, res) => {
+  const result = globalAiGateway.remove(principalOf(req), req.params.id);
+  if (!result.ok) return error(res, result.status, result.code, result.message);
+  res.json({ success: true, data: result.data });
+});
+
 personalWechatRouter.post('/ai-gateway/test', async (req, res) => {
   const provider = String(req.body?.provider || '').trim();
   const result = await globalAiGateway.generate({
-    provider: ['qwen', 'doubao', 'openai', 'deepseek'].includes(provider) ? (provider as any) : undefined,
+    provider: provider || undefined,
     messages: [
       { role: 'system', content: 'You are a connectivity probe. Reply with exactly: OK' },
       { role: 'user', content: 'Reply OK.' },
