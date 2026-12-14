@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { ModelConfig } from '../contracts/types';
+import { globalAiGateway } from './aiGateway';
 
 export const SEEDED_MODELS: ModelConfig[] = [
   {
@@ -240,6 +241,23 @@ const ALLOWLISTED_PROVIDER_HOSTS = new Set([
   'ark.cn-beijing.volces.com',
 ]);
 
+const MODEL_PROVIDER_TO_GATEWAY: Record<string, string> = {
+  GOOGLE_GEMINI: 'gemini',
+  OPENAI: 'openai',
+  DEEPSEEK: 'deepseek',
+  DOUBAO: 'doubao',
+  QWEN: 'qwen',
+};
+
+function vaultKeyForModel(model: ModelConfig, env: Record<string, string | undefined>): string {
+  // Custom env objects are explicit caller/test credentials. The production
+  // runtime uses process.env, where the server-side AI Gateway Vault is a valid
+  // second credential source.
+  if (env !== process.env) return '';
+  const gatewayId = MODEL_PROVIDER_TO_GATEWAY[model.provider];
+  return gatewayId ? globalAiGateway.getApiKey(gatewayId) : '';
+}
+
 export function enrichModelsWithEnv(
   models: ModelConfig[],
   env: Record<string, string | undefined> = process.env,
@@ -248,7 +266,8 @@ export function enrichModelsWithEnv(
     if (m.provider === 'AUTO' || m.provider === 'FAKE' || m.is_fake) {
       return { ...m, configured: true };
     }
-    const keyConfigured = m.api_key_env ? Boolean(env[m.api_key_env]?.trim()) : false;
+    const envKey = m.api_key_env ? Boolean(env[m.api_key_env]?.trim()) : false;
+    const keyConfigured = envKey || Boolean(vaultKeyForModel(m, env));
     return { ...m, configured: keyConfigured };
   });
 }
@@ -801,12 +820,16 @@ export async function callGeminiChatCompletion(params: {
   signal?: AbortSignal;
 }): Promise<UnifiedModelResult> {
   const env = params.env || process.env;
-  const apiKey = env.GEMINI_API_KEY?.trim();
+  const envKey = env.GEMINI_API_KEY?.trim();
+  // Explicit env objects are used by tests and callers that supply their own credentials.
+  // Only the production process falls back to the server-side AI Gateway vault.
+  const vaultKey = params.env ? '' : globalAiGateway.getApiKey('gemini');
+  const apiKey = envKey || vaultKey;
   if (!apiKey) {
     return {
       ok: false,
       code: 'GEMINI_API_KEY_MISSING',
-      reason: '未检测到服务端 GEMINI_API_KEY，请在 Settings > Secrets 中确认已配置 Gemini API Key。',
+      reason: '未检测到 Gemini API Key。请在“个人 Agent → AI Gateway”中选择 Google Gemini 并保存 API Key，或配置服务端 GEMINI_API_KEY。',
       retryable: false,
     };
   }

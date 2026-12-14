@@ -168,6 +168,10 @@ export class AiGatewayService {
     };
   }
 
+  public getApiKey(providerId: string): string {
+    return this.effective(String(providerId || '').trim().toLowerCase())?.apiKey || '';
+  }
+
   public getStatus() {
     const providerIds = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.configs.keys()]));
     const providers: AiProviderInfo[] = providerIds
