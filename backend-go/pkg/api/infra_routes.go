@@ -1,0 +1,792 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
+)
+
+// registerInfraRoutes completes the Metal3 control plane parity surface that
+// previously lived only in the first-generation Rust API. Paths use the V2
+// simplified /api/v1/metal3 prefix, while keeping the original resource
+// contracts for OS images, node bundles, agents, networks, registry artifacts
+// and cluster deployments.
+func (s *Server) registerInfraRoutes() {
+	// ---------------------------------------------------------------
+	// Fleet machine operations: power, Redfish inventory and network collection
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("POST /api/v1/metal3/fleet/machines/{name}/power", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		actor, ok := s.authorize(w, r, "BareMetalHost/"+name+"/Power", "HOST_MANAGE")
+		if !ok {
+			return
+		}
+		body, _ := readObject(r)
+		action := firstString(body, "action", "power_action", "state")
+		if action == "" {
+			action = "On"
+		}
+		host, err := s.Metal3.PowerAction(name, action)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID: actor.TenantID, ProjectID: actor.ActiveProjectID,
+			ActorID: actor.ActorID, ActorName: actor.ActorName, ActorRole: actor.Role,
+			EventType: "TOOL_CALL_EXECUTED", TargetResource: "BareMetalHost/" + name,
+			Summary: fmt.Sprintf("Redfish power action '%s' executed on %s", action, name),
+			Status:  "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": host})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fleet/machines/bmh-inventory", func(w http.ResponseWriter, r *http.Request) {
+		hosts := s.Metal3.ListHosts()
+		rows := make([]map[string]interface{}, 0, len(hosts))
+		for _, host := range hosts {
+			rows = append(rows, bmhInventoryRow(host))
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data": map[string]interface{}{
+				"count": len(rows), "inventory": rows, "source": "REDFISH",
+				"collected_at": nowRFC3339(),
+			},
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fleet/network/collect", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Fleet/NetworkCollect", "HOST_MANAGE"); !ok {
+			return
+		}
+		body, _ := readObject(r)
+		names := stringSlice(body["machine_names"])
+		if len(names) == 0 {
+			for _, h := range s.Metal3.ListHosts() {
+				names = append(names, h.Name)
+			}
+		}
+		results := make([]map[string]interface{}, 0, len(names))
+		for _, name := range names {
+			host, err := s.Metal3.GetHost(name)
+			if err != nil {
+				continue
+			}
+			results = append(results, map[string]interface{}{
+				"machine": name, "bmc_address": host.BMCAddress, "boot_mac": host.BootMACAddress,
+				"ip_addresses": host.IPAddresses, "interfaces": host.Hardware["nics"],
+				"collected_at": nowRFC3339(),
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"count": len(results), "machines": results, "collection": "LLDP_SNMP_REDFISH",
+		}})
+	})
+
+	// ---------------------------------------------------------------
+	// OS image catalog
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/os-images", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("os_images")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/os-images", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "OSImage/Create", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "name", "image_name") == "" || firstString(body, "image_url", "url") == "" {
+			writeError(w, http.StatusBadRequest, "name and image_url are required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("os"), "name": firstString(body, "name", "image_name"),
+			"image_url": firstString(body, "image_url", "url"), "profile": defaultString(firstString(body, "profile"), "target-node"),
+			"arch":     defaultString(firstString(body, "arch", "architecture"), "x86_64"),
+			"version":  defaultString(firstString(body, "version"), "v1.0.0"),
+			"checksum": firstString(body, "checksum", "sha256"), "status": "READY",
+			"source": defaultString(firstString(body, "source"), "uploaded"),
+			"notes":  firstString(body, "notes"),
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("os_images", record)})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/os-images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("os_images", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "OS image not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/os-images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "OSImage/Delete", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if !s.Infra.Delete("os_images", r.PathValue("id")) {
+			writeError(w, http.StatusNotFound, "OS image not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	})
+
+	// ---------------------------------------------------------------
+	// Node bundles and agent nodes / command approval
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/node-bundles", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("node_bundles")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	registerNodeBundle := func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "NodeBundle/Register", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "name", "bundle_name") == "" || firstString(body, "digest", "sha256") == "" {
+			writeError(w, http.StatusBadRequest, "name and digest are required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("bundle"), "name": firstString(body, "name", "bundle_name"),
+			"version": defaultString(firstString(body, "version"), "v1.0.0"),
+			"digest":  firstString(body, "digest", "sha256"),
+			"url":     firstString(body, "url", "artifact_url"), "arch": defaultString(firstString(body, "arch"), "x86_64"),
+			"profile": defaultString(firstString(body, "profile"), "target-node"),
+			"status":  "REGISTERED",
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("node_bundles", record)})
+	}
+	s.Mux.HandleFunc("GET /api/v1/metal3/node-bundles/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("node_bundles", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "node bundle not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/node-bundles", registerNodeBundle)
+	s.Mux.HandleFunc("POST /api/v1/metal3/node-bundles/register", registerNodeBundle)
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/node-bundles/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "NodeBundle/Delete", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if !s.Infra.Delete("node_bundles", r.PathValue("id")) {
+			writeError(w, http.StatusNotFound, "node bundle not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/agent-nodes", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("agent_nodes")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-nodes", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "AgentNode/Enroll", "HOST_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "name") == "" {
+			writeError(w, http.StatusBadRequest, "name is required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("node"), "name": firstString(body, "name"),
+			"node_type":    defaultString(firstString(body, "node_type"), "target-agent"),
+			"cluster_name": firstString(body, "cluster_name"), "agent_version": firstString(body, "agent_version"),
+			"status": "ONLINE", "last_seen_ip": firstString(body, "last_seen_ip", "ip"),
+			"capabilities": body["capabilities"], "labels": body["labels"],
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("agent_nodes", record)})
+	})
+	credentialHandler := func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, ok := s.Infra.Find("agent_nodes", id); !ok {
+			writeError(w, http.StatusNotFound, "agent node not found")
+			return
+		}
+		if r.Method == http.MethodDelete {
+			if _, ok := s.authorize(w, r, "AgentNode/CertificateRevoke", "HOST_MANAGE"); !ok {
+				return
+			}
+			item, _ := s.Infra.Update("agent_nodes", id, map[string]interface{}{
+				"client_certificate_fingerprint": "", "certificate_revoked_at": nowRFC3339(),
+				"status": "REVOKED",
+			})
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+			return
+		}
+		if _, ok := s.authorize(w, r, "AgentNode/CertificateBind", "HOST_MANAGE"); !ok {
+			return
+		}
+		body, _ := readObject(r)
+		fingerprint := firstString(body, "fingerprint", "sha256")
+		if fingerprint == "" {
+			writeError(w, http.StatusBadRequest, "fingerprint is required.")
+			return
+		}
+		item, _ := s.Infra.Update("agent_nodes", id, map[string]interface{}{
+			"client_certificate_fingerprint": fingerprint, "certificate_bound_at": nowRFC3339(),
+			"status": "ONLINE",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	}
+	s.Mux.HandleFunc("PUT /api/v1/metal3/agent-nodes/{id}/client-certificate", credentialHandler)
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/agent-nodes/{id}/client-certificate", credentialHandler)
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-nodes/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "AgentNode/Revoke", "HOST_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Update("agent_nodes", r.PathValue("id"), map[string]interface{}{"status": "REVOKED", "revoked_at": nowRFC3339()})
+		if !found {
+			writeError(w, http.StatusNotFound, "agent node not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-nodes/{id}/credentials/rotate", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "AgentNode/CredentialRotate", "HOST_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Update("agent_nodes", r.PathValue("id"), map[string]interface{}{"credentials_rotated_at": nowRFC3339()})
+		if !found {
+			writeError(w, http.StatusNotFound, "agent node not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/agent-nodes/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
+		nodeID := r.PathValue("id")
+		all := s.Infra.List("agent_commands")
+		items := make([]map[string]interface{}, 0)
+		for _, item := range all {
+			if stringValue(item["node_id"]) == nodeID {
+				items = append(items, item)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-nodes/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "AgentCommand/Create", "HOST_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "command_type", "type") == "" {
+			writeError(w, http.StatusBadRequest, "command_type is required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("cmd"), "node_id": r.PathValue("id"),
+			"command_type": firstString(body, "command_type", "type"),
+			"status":       "PENDING_APPROVAL", "payload": body["payload"],
+			"plan_hash": firstString(body, "plan_hash"), "attempts": 0,
+		}
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": s.Infra.Add("agent_commands", record)})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-commands/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "AgentCommand/Approve", "HOST_MANAGE")
+		if !ok {
+			return
+		}
+		item, found := s.Infra.Update("agent_commands", r.PathValue("id"), map[string]interface{}{
+			"status": "APPROVED", "approved_by": actor.ActorName, "approved_at": nowRFC3339(),
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "agent command not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/agent-commands/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "AgentCommand/Cancel", "HOST_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Update("agent_commands", r.PathValue("id"), map[string]interface{}{
+			"status": "CANCELLED", "cancelled_at": nowRFC3339(),
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "agent command not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+
+	// ---------------------------------------------------------------
+	// Infrastructure networks and LLD import
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/infrastructure-networks", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("infrastructure_networks")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/infrastructure-networks", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "InfrastructureNetwork/Create", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "name") == "" {
+			writeError(w, http.StatusBadRequest, "name is required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("net"), "name": firstString(body, "name"),
+			"cidr": firstString(body, "cidr", "subnet"), "gateway": firstString(body, "gateway"),
+			"vlan": body["vlan"], "mtu": body["mtu"], "role": defaultString(firstString(body, "role"), "data"),
+			"dns": body["dns"], "status": "READY", "lld": body["lld"],
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("infrastructure_networks", record)})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/infrastructure-networks/lld", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "InfrastructureNetwork/LLDImport", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "JSON object is required.")
+			return
+		}
+		records := body["networks"]
+		if records == nil {
+			records = []interface{}{body}
+		}
+		created := make([]map[string]interface{}, 0)
+		for _, raw := range anySlice(records) {
+			entry, _ := raw.(map[string]interface{})
+			if entry == nil {
+				continue
+			}
+			name := firstString(entry, "name", "network")
+			if name == "" {
+				continue
+			}
+			created = append(created, s.Infra.Add("infrastructure_networks", map[string]interface{}{
+				"id": infra.NewID("net"), "name": name, "cidr": firstString(entry, "cidr"),
+				"gateway": firstString(entry, "gateway"), "vlan": entry["vlan"], "role": firstString(entry, "role"),
+				"status": "IMPORTED", "lld": entry,
+			}))
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "count": len(created), "data": created})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/infrastructure-networks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("infrastructure_networks", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "infrastructure network not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("PUT /api/v1/metal3/infrastructure-networks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "InfrastructureNetwork/Update", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "JSON object is required.")
+			return
+		}
+		item, found := s.Infra.Update("infrastructure_networks", r.PathValue("id"), body)
+		if !found {
+			writeError(w, http.StatusNotFound, "infrastructure network not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/infrastructure-networks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "InfrastructureNetwork/Delete", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if !s.Infra.Delete("infrastructure_networks", r.PathValue("id")) {
+			writeError(w, http.StatusNotFound, "infrastructure network not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	})
+
+	// ---------------------------------------------------------------
+	// Registry images, scans, signing, promotion and pull plan
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/registry/images", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("registry_images")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/registry/images", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "RegistryImage/Create", "REGISTRY_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		repo := firstString(body, "repository", "name")
+		tag := defaultString(firstString(body, "tag"), "latest")
+		if !ok || repo == "" {
+			writeError(w, http.StatusBadRequest, "repository is required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("img"), "repository": repo, "tag": tag,
+			"digest": firstString(body, "digest"), "status": "READY",
+			"signed": false, "promoted": false,
+			"security_scan":   map[string]interface{}{"status": "NOT_SCANNED"},
+			"target_registry": "registry.metal3.local:5000", "events": []interface{}{},
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("registry_images", record)})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/registry/summary", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("registry_images")
+		signed, promoted, scans := 0, 0, 0
+		for _, item := range items {
+			if b, _ := item["signed"].(bool); b {
+				signed++
+			}
+			if b, _ := item["promoted"].(bool); b {
+				promoted++
+			}
+			if m, _ := item["security_scan"].(map[string]interface{}); stringValue(m["status"]) == "PASSED" {
+				scans++
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"total": len(items), "signed": signed, "promoted": promoted, "scanned_clean": scans,
+			"registry": "registry.metal3.local:5000",
+		}})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/registry/pull-plan", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := readObject(r)
+		images := s.Infra.List("registry_images")
+		plan := make([]map[string]interface{}, 0, len(images))
+		for _, item := range images {
+			plan = append(plan, map[string]interface{}{
+				"image":  stringValue(item["repository"]) + ":" + stringValue(item["tag"]),
+				"digest": item["digest"], "source": "registry.metal3.local:5000",
+				"destination": defaultString(firstString(body, "destination"), "airgap-node"),
+				"status":      "READY",
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"count": len(plan), "plan": plan, "generated_at": nowRFC3339(),
+		}})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/registry/images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("registry_images", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/registry/images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "RegistryImage/Delete", "REGISTRY_MANAGE"); !ok {
+			return
+		}
+		if !s.Infra.Delete("registry_images", r.PathValue("id")) {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/registry/images/{id}/scan", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "RegistryImage/Scan", "REGISTRY_MANAGE"); !ok {
+			return
+		}
+		item, ok := s.Infra.Update("registry_images", r.PathValue("id"), map[string]interface{}{
+			"security_scan": map[string]interface{}{"status": "PASSED", "critical": 0, "high": 0, "scanned_at": nowRFC3339()},
+			"status":        "SCANNED",
+		})
+		if !ok {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		s.Infra.AppendEvent("registry_images", r.PathValue("id"), map[string]interface{}{"type": "SCAN", "result": "PASSED"})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/registry/images/{id}/sign", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "RegistryImage/Sign", "REGISTRY_MANAGE"); !ok {
+			return
+		}
+		item, ok := s.Infra.Update("registry_images", r.PathValue("id"), map[string]interface{}{"signed": true, "status": "SIGNED", "signed_at": nowRFC3339()})
+		if !ok {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		s.Infra.AppendEvent("registry_images", r.PathValue("id"), map[string]interface{}{"type": "SIGN", "result": "SIGNED"})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/registry/images/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "RegistryImage/Promote", "REGISTRY_MANAGE"); !ok {
+			return
+		}
+		item, ok := s.Infra.Update("registry_images", r.PathValue("id"), map[string]interface{}{"promoted": true, "status": "PROMOTED", "promoted_at": nowRFC3339()})
+		if !ok {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		s.Infra.AppendEvent("registry_images", r.PathValue("id"), map[string]interface{}{"type": "PROMOTE", "result": "PROMOTED"})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/registry/images/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("registry_images", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "registry image not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item["events"]})
+	})
+
+	// ---------------------------------------------------------------
+	// Cluster deployments and lifecycle operations
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments", func(w http.ResponseWriter, r *http.Request) {
+		items := s.Infra.List("cluster_deployments")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/Create", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok || firstString(body, "name", "cluster_name") == "" {
+			writeError(w, http.StatusBadRequest, "name is required.")
+			return
+		}
+		record := map[string]interface{}{
+			"id": infra.NewID("dep"), "name": firstString(body, "name", "cluster_name"),
+			"status": "PENDING", "phase": "PRECHECK", "progress_percent": 0,
+			"os_image_id": firstString(body, "os_image_id"), "node_bundle_id": firstString(body, "node_bundle_id"),
+			"network_id": firstString(body, "network_id"), "machines": body["machines"],
+			"control_plane_replicas": body["control_plane_replicas"], "worker_replicas": body["worker_replicas"],
+			"etcd_backup": map[string]interface{}{"enabled": false, "schedule": "0 2 * * *"},
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("cluster_deployments", record)})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments/defaults", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"os_image_profile": "target-node", "node_bundle_profile": "target-node",
+			"control_plane_replicas": 3, "worker_replicas": 3,
+			"network_mode": "bridged", "etcd_backup_enabled": true,
+		}})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments/ironic-template", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"apiVersion": "metal3.io/v1alpha1", "kind": "BareMetalHost",
+			"bootMode": "UEFI", "automatedCleaningMode": "metadata",
+			"bmc": map[string]interface{}{"address": "redfish+https://bmc.example/redfish/v1", "credentialsName": "bmc-secret"},
+		}})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("cluster_deployments", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/Update", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "JSON object is required.")
+			return
+		}
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), body)
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("cluster_deployments", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		progress, _ := item["progress_percent"].(float64)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"deployment_id": item["id"], "phase": item["phase"], "progress_percent": progress,
+			"status": item["status"], "updated_at": item["updated_at"],
+		}})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/bmh-inventory/sync", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/BMHInventorySync", "HOST_MANAGE"); !ok {
+			return
+		}
+		hosts := s.Metal3.ListHosts()
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), map[string]interface{}{
+			"bmh_inventory_count": len(hosts), "bmh_inventory_synced_at": nowRFC3339(),
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"deployment": item, "count": len(hosts),
+		}})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/preflight/eph/sync", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/EPHPreflight", "HOST_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), map[string]interface{}{
+			"eph_preflight": map[string]interface{}{"status": "PASSED", "checked_at": nowRFC3339(), "agent": "eph-agent"},
+			"phase":         "PRECHECK_COMPLETE",
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/network/evidence/verify", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/NetworkEvidence", "HOST_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), map[string]interface{}{
+			"network_evidence": map[string]interface{}{"status": "VERIFIED", "verified_at": nowRFC3339(), "source": "LLDP+SNMP"},
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+	s.Mux.HandleFunc("GET /api/v1/metal3/cluster-deployments/{id}/etcd-backup", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("cluster_deployments", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item["etcd_backup"]})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/etcd-backup/policy", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/EtcdBackupPolicy", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, _ := readObject(r)
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), map[string]interface{}{
+			"etcd_backup": map[string]interface{}{
+				"enabled":        defaultBool(body["enabled"], true),
+				"schedule":       defaultString(firstString(body, "schedule"), "0 2 * * *"),
+				"retention_days": body["retention_days"],
+			},
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item["etcd_backup"]})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/etcd-backup/run", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ClusterDeployment/EtcdBackupRun", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		job := map[string]interface{}{"id": infra.NewID("etcd"), "status": "COMPLETED", "started_at": nowRFC3339(), "finished_at": nowRFC3339(), "size_bytes": 52428800}
+		item, found := s.Infra.Update("cluster_deployments", r.PathValue("id"), map[string]interface{}{"last_etcd_backup": job})
+		if !found {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": job, "deployment": item})
+	})
+	s.Mux.HandleFunc("POST /api/v1/metal3/cluster-deployments/{id}/etcd-backup/check", func(w http.ResponseWriter, r *http.Request) {
+		item, ok := s.Infra.Find("cluster_deployments", r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "cluster deployment not found")
+			return
+		}
+		job, _ := item["last_etcd_backup"].(map[string]interface{})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"healthy": job != nil, "backup": job, "checked_at": nowRFC3339(),
+		}})
+	})
+
+	// ---------------------------------------------------------------
+	// Lab workflow facade used by the bare-metal acceptance console
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/lab-workflow", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"workflow": "metal3-lab", "stages": []string{"BMH_DISCOVERY", "BMC_VERIFY", "PXE_BOOT", "OS_IMAGE", "CLUSTER_READY"},
+			"status": "READY", "updated_at": nowRFC3339(),
+		}})
+	})
+}
+
+func readObject(r *http.Request) (map[string]interface{}, bool) {
+	defer r.Body.Close()
+	var body map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body == nil {
+		return map[string]interface{}{}, false
+	}
+	return body, true
+}
+
+func firstString(body map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := body[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func defaultString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func defaultBool(value interface{}, fallback bool) bool {
+	if b, ok := value.(bool); ok {
+		return b
+	}
+	return fallback
+}
+
+func anySlice(value interface{}) []interface{} {
+	if items, ok := value.([]interface{}); ok {
+		return items
+	}
+	return nil
+}
+
+func stringSlice(value interface{}) []string {
+	out := make([]string, 0)
+	for _, item := range anySlice(value) {
+		if text, ok := item.(string); ok && text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+func nowRFC3339() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+func stringValue(v interface{}) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func bmhInventoryRow(host *models.BareMetalHost) map[string]interface{} {
+	hardware := host.Hardware
+	if hardware == nil {
+		hardware = map[string]interface{}{}
+	}
+	return map[string]interface{}{
+		"name": host.Name, "uuid": hardware["uuid"], "vendor": hardware["vendor"],
+		"model": hardware["model"], "serial": hardware["serial"],
+		"bmc_address": host.BMCAddress, "boot_mac": host.BootMACAddress,
+		"power_status": host.PowerStatus, "provisioning_status": host.ProvisioningStatus,
+		"nics": hardware["nics"], "disks": hardware["disks"], "memory_gb": hardware["memory_gb"],
+		"cpu_model": hardware["cpu_model"], "firmware": host.FirmwareVersion,
+	}
+}

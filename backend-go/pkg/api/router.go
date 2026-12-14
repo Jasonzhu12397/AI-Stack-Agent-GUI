@@ -16,6 +16,7 @@ import (
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/connectors"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/dag"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fleet"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/mcp"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
@@ -30,6 +31,7 @@ type Server struct {
 	Policy      *policy.PolicyEngine
 	Metal3      *metal3.Engine
 	Fleet       *fleet.Service
+	Infra       *infra.Service
 	Connectors  *connectors.Registry
 	Telemetry   *telemetry.Collector
 	MCP         *mcp.Registry
@@ -43,6 +45,7 @@ func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Se
 		Policy:      policy.NewPolicyEngine(),
 		Metal3:      m3,
 		Fleet:       fleet.New(m3, ""),
+		Infra:       infra.New(""),
 		Connectors:  conn,
 		Telemetry:   telemetry.NewCollector(m3),
 		MCP:         mcp.NewRegistry(),
@@ -51,6 +54,7 @@ func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Se
 	}
 	srv.registerRoutes()
 	srv.registerFleetRoutes()
+	srv.registerInfraRoutes()
 	return srv
 }
 
