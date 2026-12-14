@@ -53,6 +53,7 @@ func (e *Engine) StartController(ctx context.Context) {
 	e.mu.Unlock()
 
 	go e.versionCtrl.reconcileLoop(ctx)
+	go e.ironicInventoryLoop(ctx)
 	if mgr != nil {
 		mgr.StartReconcileLoop(ctx, 1500*time.Millisecond)
 	}

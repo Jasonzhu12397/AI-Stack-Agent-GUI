@@ -1,6 +1,7 @@
 package metal3
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -978,6 +979,37 @@ func (e *Engine) SetSOLConsole(hostName string, enabled bool) (map[string]interf
 	}
 	e.mu.Unlock()
 	return map[string]interface{}{"host": hostName, "enabled": enabled, "console": info}, nil
+}
+
+// ironicInventoryLoop keeps Ironic discovery and node reconciliation running
+// in the background. When the control plane becomes reachable it activates
+// automatically; when connected it keeps power/provisioning state current.
+func (e *Engine) ironicInventoryLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !ironicEnabled() {
+				if endpoint := e.AutoConnectIronic(); endpoint != "" {
+					e.mu.Lock()
+					e.appendControllerLogLocked("info", fmt.Sprintf("Ironic control plane auto-connected at %s", endpoint))
+					e.mu.Unlock()
+				}
+				continue
+			}
+			result, err := e.SyncFromIronic()
+			e.mu.Lock()
+			if err != nil {
+				e.appendControllerLogLocked("warning", fmt.Sprintf("Ironic inventory reconcile failed: %v", err))
+			} else {
+				e.appendControllerLogLocked("info", fmt.Sprintf("Ironic inventory reconciled: %v", result))
+			}
+			e.mu.Unlock()
+		}
+	}
 }
 
 // ListClusters returns all active target Kubernetes clusters sorted cleanly.
