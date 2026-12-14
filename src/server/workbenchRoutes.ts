@@ -173,37 +173,57 @@ async function searchPoiAmap(params: {
     .filter(Boolean) as Array<AmapPlace & { distance_m?: number; type?: string }>;
 }
 
-async function routeAmap(origin: [number, number], destination: [number, number], mode: string) {
+async function routeAmap(origin: [number, number], destination: [number, number], mode: string, city?: string) {
   const key = amapKey();
   if (!key) throw new Error('AMAP_API_KEY is not configured');
   const type = ['walking', 'bicycling', 'transit'].includes(mode) ? mode : 'driving';
   const originText = `${origin[0].toFixed(6)},${origin[1].toFixed(6)}`;
   const destinationText = `${destination[0].toFixed(6)},${destination[1].toFixed(6)}`;
-  const url =
-    `${AMAP_BASE}/v3/direction/${type}?origin=${originText}&destination=${destinationText}` +
-    `&extensions=all&strategy=0&key=${encodeURIComponent(key)}`;
+  const url = type === 'transit'
+    ? `${AMAP_BASE}/v3/direction/transit/integrated?origin=${originText}&destination=${destinationText}` +
+      `&city=${encodeURIComponent(city || '')}&cityd=${encodeURIComponent(city || '')}&key=${encodeURIComponent(key)}`
+    : `${AMAP_BASE}/v3/direction/${type}?origin=${originText}&destination=${destinationText}` +
+      `&extensions=all&strategy=0&key=${encodeURIComponent(key)}`;
   const body = await fetchJson(url);
   if (!amapOk(body)) throw amapError(body, 'Amap route planning failed');
-  const path =
-    body?.route?.paths?.[0] ||
-    body?.route?.transits?.[0] ||
-    null;
+  const path = type === 'transit' ? body?.route?.transits?.[0] : body?.route?.paths?.[0];
   if (!path) return null;
-  const steps = type === 'transit'
-    ? (path.segments || []).flatMap((segment: any) =>
-        (segment.walking?.steps || segment.bus?.buslines?.[0]?.via_stops || []).map((step: any) => step.instruction || step.name || ''),
-      )
-    : (path.steps || []).map((step: any) => String(step.instruction || '').replace(/<[^>]+>/g, ''));
+
+  let steps: string[] = [];
+  if (type === 'transit') {
+    for (const segment of path.segments || []) {
+      for (const step of segment.walking?.steps || []) {
+        if (step.instruction) steps.push(String(step.instruction).replace(/<[^>]+>/g, ''));
+      }
+      const busline = segment.bus?.buslines?.[0];
+      if (busline) {
+        steps.push(
+          `乘坐 ${busline.name || busline.type || '公交'}：${busline.departure_stop?.name || '上车'} → ${busline.arrival_stop?.name || '下车'}` +
+            (busline.via_num ? `（${busline.via_num} 站）` : ''),
+        );
+      }
+      if (segment.railway?.name) {
+        steps.push(`乘坐 ${segment.railway.name}：${segment.railway.departure_stop?.name || ''} → ${segment.railway.arrival_stop?.name || ''}`);
+      }
+      if (segment.taxi?.origin_name) {
+        steps.push(`出租车：${segment.taxi.origin_name} → ${segment.taxi.destination_name}`);
+      }
+    }
+  } else {
+    steps = (path.steps || []).map((step: any) => String(step.instruction || '').replace(/<[^>]+>/g, ''));
+  }
+
   const distanceM = Number(path.distance) || 0;
   const durationS = Number(path.duration) || 0;
   return {
     mode: type,
     distance_m: distanceM,
     duration_s: durationS,
-    steps: steps.filter(Boolean).slice(0, 24),
+    steps: steps.filter(Boolean).slice(0, 30),
     origin: originText,
     destination: destinationText,
-    taxi_cost: path.tolls ? Number(path.tolls) : null,
+    taxi_cost: path.tolls ? Number(path.tolls) : (path.cost ? Number(path.cost) : null),
+    transfers: type === 'transit' ? Math.max(0, (path.segments?.length || 1) - 1) : 0,
   };
 }
 
@@ -508,7 +528,7 @@ workbenchRouter.get('/workbench/route', async (req: Request, res: Response) => {
     return fail(res, 400, 'INVALID_ROUTE', 'origin and destination must be longitude,latitude pairs.');
   }
   try {
-    const route = await routeAmap(origin, destination, String(req.query.mode || 'driving'));
+    const route = await routeAmap(origin, destination, String(req.query.mode || 'driving'), String(req.query.city || '').trim() || undefined);
     if (!route) return res.json({ success: true, route: null });
     return res.json({ success: true, route, source: '高德地图' });
   } catch (error: any) {

@@ -30,6 +30,7 @@ import {
   MessageCircle,
   Bot,
   ShoppingBag,
+  Bus,
   Train,
   Plane,
   CreditCard,
@@ -349,9 +350,15 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
       case 'QQ':
         return <Bot className="w-3.5 h-3.5 text-blue-400" />;
       case 'MEITUAN':
+      case 'TAOBAO':
+      case 'JD':
+      case 'PDD':
+      case 'DOUYIN':
         return <ShoppingBag className="w-3.5 h-3.5 text-amber-400" />;
       case 'RAIL12306':
         return <Train className="w-3.5 h-3.5 text-cyan-400" />;
+      case 'CITY_TRANSIT':
+        return <Bus className="w-3.5 h-3.5 text-emerald-400" />;
       case 'AIRLINE_FLIGHTS':
         return <Plane className="w-3.5 h-3.5 text-sky-400" />;
       case 'ALIPAY':
@@ -365,6 +372,13 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const defaultPluginIds = [
     'amap_integration',
+    'meituan_consumer',
+    'taobao_consumer',
+    'jd_consumer',
+    'pdd_consumer',
+    'douyin_consumer',
+    'rail12306_ticketing',
+    'city_transit_connector',
     'global_weather_service',
     'feishu_lark_integration',
     'dingtalk_integration',

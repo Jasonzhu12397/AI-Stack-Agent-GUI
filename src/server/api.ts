@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { globalStore } from './store';
 import { weatherForPlace } from './workbenchRoutes';
+import { travelRouter } from './travelRoutes';
 import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
 import { FakeModel, FakeToolExecutor, FakeMCPServer } from '../domain/fakeProviders';
@@ -121,6 +122,7 @@ apiRouter.use((req: Request, res: Response, next) => {
 apiRouter.use(chatRouter);
 apiRouter.use(externalAiRouter);
 apiRouter.use(workbenchRouter);
+apiRouter.use(travelRouter);
 
 // 1. Health check
 apiRouter.get('/health', (req: Request, res: Response) => {

@@ -20,7 +20,7 @@ export interface PluginItem {
   name: string;
   name_zh: string;
   category: PluginCategory;
-  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'ALIPAY' | 'WECHAT_PAY' | 'STRIPE' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM';
+  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'ALIPAY' | 'WECHAT_PAY' | 'STRIPE' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM' | 'MEITUAN' | 'TAOBAO' | 'JD' | 'PDD' | 'DOUYIN' | 'RAIL12306' | 'CITY_TRANSIT';
   version: string;
   description: string;
   description_zh: string;
@@ -78,6 +78,85 @@ export interface WeatherData {
     condition: string;
   }>;
   updated_at: string;
+}
+
+interface ConsumerPluginToolSpec {
+  id: string;
+  name: string;
+  description: string;
+  properties: Record<string, any>;
+  required: string[];
+  permissions: string[];
+  risk?: RiskLevel;
+}
+
+interface ConsumerPluginSpec {
+  id: string;
+  name: string;
+  name_zh: string;
+  category: PluginCategory;
+  provider: PluginItem['provider'];
+  endpoint: string;
+  auth_type: PluginItem['auth_type'];
+  description: string;
+  description_zh: string;
+  icon: string;
+  configured: boolean;
+  tools: ConsumerPluginToolSpec[];
+}
+
+function buildConsumerPlugin(spec: ConsumerPluginSpec): PluginItem {
+  return {
+    id: spec.id,
+    name: spec.name,
+    name_zh: spec.name_zh,
+    category: spec.category,
+    provider: spec.provider,
+    version: '1.0.0',
+    description: spec.description,
+    description_zh: spec.description_zh,
+    icon: spec.icon,
+    is_active: true,
+    is_configured: spec.configured,
+    auth_type: spec.auth_type,
+    config: {
+      endpoint: spec.endpoint,
+      timeout_ms: 8000,
+    },
+    metrics: {
+      total_calls: 0,
+      success_calls: 0,
+      error_calls: 0,
+      p95_latency_ms: 0,
+    },
+    tools: spec.tools.map((tool) => ({
+      id: tool.id,
+      name: tool.name,
+      version: '1.0.0',
+      description: tool.description,
+      category: 'CLOUD',
+      input_schema: {
+        type: 'object',
+        properties: tool.properties,
+        required: tool.required,
+      },
+      output_schema: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean' },
+          data: { type: 'object' },
+        },
+      },
+      permissions: tool.permissions,
+      risk: tool.risk || 'MEDIUM',
+      idempotency_mode: 'IDEMPOTENT',
+      timeout_ms: 8000,
+      retry_policy: { max_retries: 1, backoff_ms: 200 },
+      network_targets: [new URL(spec.endpoint).hostname],
+      is_active: true,
+      is_fake: false,
+    })),
+  };
 }
 
 export interface DomesticMessagePayload {
@@ -914,6 +993,307 @@ export class PluginRegistry {
         },
       ],
     };
+
+    // 7. Consumer commerce, railway and city transit connectors
+    const consumerPlugins: PluginItem[] = [
+      buildConsumerPlugin({
+        id: 'meituan_consumer',
+        name: 'Meituan Local Life & Delivery',
+        name_zh: '美团到店 / 外卖 / 酒旅',
+        category: 'DOMESTIC_APPS',
+        provider: 'MEITUAN',
+        endpoint: 'https://openapi.meituan.com',
+        auth_type: 'API_KEY',
+        description: 'Search local-life deals, food delivery catalogs, hotel rooms and purchase vouchers through Meituan Open Platform.',
+        description_zh: '通过美团开放平台检索到店团购、外卖商家、酒店房型，并在商户授权后下单购买。',
+        icon: 'ShoppingBag',
+        configured: false,
+        tools: [
+          {
+            id: 'meituan_search_services',
+            name: 'Meituan Local Life Search',
+            description: 'Search nearby group-buy deals, delivery merchants, or hotel inventory.',
+            properties: {
+              city: { type: 'string', description: 'City name' },
+              keyword: { type: 'string', description: 'Merchant, dish, hotel or category' },
+              longitude: { type: 'number' },
+              latitude: { type: 'number' },
+            },
+            required: ['city', 'keyword'],
+            permissions: ['MEITUAN_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'meituan_purchase_voucher',
+            name: 'Meituan Voucher Purchase',
+            description: 'Purchases a group-buy voucher or delivery order with merchant authorization and an approval gate.',
+            properties: {
+              deal_id: { type: 'string' },
+              quantity: { type: 'number' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['deal_id', 'quantity', 'idempotency_key'],
+            permissions: ['MEITUAN_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'taobao_consumer',
+        name: 'Taobao Shopping Connector',
+        name_zh: '淘宝商品搜索与下单',
+        category: 'DOMESTIC_APPS',
+        provider: 'TAOBAO',
+        endpoint: 'https://eco.taobao.com/router/rest',
+        auth_type: 'API_KEY',
+        description: 'Search Taobao/Tmall catalog items and create verified orders through the Taobao Open Platform.',
+        description_zh: '通过淘宝开放平台检索淘宝/天猫商品、SKU 与价格，并在卖家授权后创建订单。',
+        icon: 'ShoppingBag',
+        configured: false,
+        tools: [
+          {
+            id: 'taobao_search_items',
+            name: 'Taobao Item Search',
+            description: 'Searches Taobao/Tmall products by keyword, price range and category.',
+            properties: {
+              keyword: { type: 'string' },
+              min_price: { type: 'number' },
+              max_price: { type: 'number' },
+              page: { type: 'number' },
+            },
+            required: ['keyword'],
+            permissions: ['TAOBAO_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'taobao_create_order',
+            name: 'Taobao Order Creation',
+            description: 'Creates an order for a selected item/SKU after stock, price and address validation.',
+            properties: {
+              item_id: { type: 'string' },
+              sku_id: { type: 'string' },
+              quantity: { type: 'number' },
+              address_id: { type: 'string' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['item_id', 'sku_id', 'quantity', 'address_id', 'idempotency_key'],
+            permissions: ['TAOBAO_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'jd_consumer',
+        name: 'JD.com Shopping Connector',
+        name_zh: '京东商品搜索与下单',
+        category: 'DOMESTIC_APPS',
+        provider: 'JD',
+        endpoint: 'https://api.jd.com/routerjson',
+        auth_type: 'API_KEY',
+        description: 'Search JD self-operated and marketplace SKUs, check stock, and create orders through JD Open API.',
+        description_zh: '通过京东开放 API 检索自营/第三方商品与库存，并在授权后创建订单。',
+        icon: 'ShoppingBag',
+        configured: false,
+        tools: [
+          {
+            id: 'jd_search_items',
+            name: 'JD Product Search',
+            description: 'Searches JD products, prices and delivery availability.',
+            properties: {
+              keyword: { type: 'string' },
+              area: { type: 'string', description: 'Delivery area id or city' },
+              page: { type: 'number' },
+            },
+            required: ['keyword'],
+            permissions: ['JD_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'jd_create_order',
+            name: 'JD Order Creation',
+            description: 'Creates a JD order after stock, address and price validation.',
+            properties: {
+              sku_id: { type: 'string' },
+              quantity: { type: 'number' },
+              address_id: { type: 'string' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['sku_id', 'quantity', 'address_id', 'idempotency_key'],
+            permissions: ['JD_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'pdd_consumer',
+        name: 'Pinduoduo Shopping Connector',
+        name_zh: '拼多多商品搜索与下单',
+        category: 'DOMESTIC_APPS',
+        provider: 'PDD',
+        endpoint: 'https://gw-api.pinduoduo.com/api/router',
+        auth_type: 'API_KEY',
+        description: 'Search Pinduoduo goods and create group-buy orders through the PDD Open Platform.',
+        description_zh: '通过拼多多开放平台检索商品、拼团价格，并在授权后创建拼团订单。',
+        icon: 'ShoppingBag',
+        configured: false,
+        tools: [
+          {
+            id: 'pdd_search_goods',
+            name: 'Pinduoduo Goods Search',
+            description: 'Searches Pinduoduo goods, group-buy prices and sales volume.',
+            properties: {
+              keyword: { type: 'string' },
+              page: { type: 'number' },
+            },
+            required: ['keyword'],
+            permissions: ['PDD_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'pdd_create_order',
+            name: 'Pinduoduo Order Creation',
+            description: 'Creates a Pinduoduo group-buy order after address and stock validation.',
+            properties: {
+              goods_id: { type: 'string' },
+              sku_id: { type: 'string' },
+              quantity: { type: 'number' },
+              address_id: { type: 'string' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['goods_id', 'sku_id', 'quantity', 'address_id', 'idempotency_key'],
+            permissions: ['PDD_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'douyin_consumer',
+        name: 'Douyin E-commerce Connector',
+        name_zh: '抖音电商商品与订单',
+        category: 'DOMESTIC_APPS',
+        provider: 'DOUYIN',
+        endpoint: 'https://openapi-fxg.jinritemai.com',
+        auth_type: 'OAUTH2',
+        description: 'Search Douyin shop products, live-room SKUs and create orders through Douyin Open Platform.',
+        description_zh: '通过抖音开放平台检索店铺商品、直播间 SKU，并在店铺授权后创建订单。',
+        icon: 'ShoppingBag',
+        configured: false,
+        tools: [
+          {
+            id: 'douyin_search_products',
+            name: 'Douyin Product Search',
+            description: 'Searches Douyin shop and live-room products with price and stock.',
+            properties: {
+              keyword: { type: 'string' },
+              shop_id: { type: 'string' },
+            },
+            required: ['keyword'],
+            permissions: ['DOUYIN_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'douyin_create_order',
+            name: 'Douyin Order Creation',
+            description: 'Creates a Douyin shop order after authorization, address and stock checks.',
+            properties: {
+              product_id: { type: 'string' },
+              sku_id: { type: 'string' },
+              quantity: { type: 'number' },
+              address_id: { type: 'string' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['product_id', 'sku_id', 'quantity', 'address_id', 'idempotency_key'],
+            permissions: ['DOUYIN_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'rail12306_ticketing',
+        name: 'China Railway 12306 Ticketing',
+        name_zh: '中国铁路 12306 高铁票',
+        category: 'SYSTEM_TOOLS',
+        provider: 'RAIL12306',
+        endpoint: 'https://kyfw.12306.cn/otn',
+        auth_type: 'BEARER_TOKEN',
+        description: 'Live remaining-seat search and train schedules. Ticket purchase requires an authorized 12306 account session and human confirmation.',
+        description_zh: '实时余票与时刻表查询；购票必须在本人 12306 账号授权、实名乘车人确认并经过人工审批后执行。',
+        icon: 'Train',
+        configured: false,
+        tools: [
+          {
+            id: 'rail12306_search_tickets',
+            name: '12306 Remaining Ticket Search',
+            description: 'Queries live remaining tickets for a date, origin and destination station.',
+            properties: {
+              from_station: { type: 'string', description: 'Station name or telegraph code' },
+              to_station: { type: 'string', description: 'Station name or telegraph code' },
+              travel_date: { type: 'string', description: 'YYYY-MM-DD' },
+              train_type: { type: 'string', description: 'G / D / all' },
+            },
+            required: ['from_station', 'to_station', 'travel_date'],
+            permissions: ['RAIL_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'rail12306_book_ticket',
+            name: '12306 Ticket Purchase',
+            description: 'Places a ticket order with an authorized 12306 session after passenger identity and approval checks.',
+            properties: {
+              train_no: { type: 'string' },
+              travel_date: { type: 'string' },
+              seat_type: { type: 'string' },
+              passenger_ids: { type: 'array' },
+              idempotency_key: { type: 'string' },
+            },
+            required: ['train_no', 'travel_date', 'seat_type', 'passenger_ids', 'idempotency_key'],
+            permissions: ['RAIL_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'city_transit_connector',
+        name: 'City Metro & Bus Navigator',
+        name_zh: '城市地铁公交查询',
+        category: 'SYSTEM_TOOLS',
+        provider: 'CITY_TRANSIT',
+        endpoint: 'https://restapi.amap.com',
+        auth_type: 'API_KEY',
+        description: 'Metro/bus route planning, line lookup and station search powered by the live Amap transit service.',
+        description_zh: '基于高德实时公交地铁服务提供换乘路线、线路查询与站点检索。',
+        icon: 'Bus',
+        configured: true,
+        tools: [
+          {
+            id: 'city_transit_plan',
+            name: 'Metro & Bus Route Planner',
+            description: 'Plans a public-transit route with walking, metro and bus segments.',
+            properties: {
+              origin: { type: 'string', description: 'longitude,latitude' },
+              destination: { type: 'string', description: 'longitude,latitude' },
+              city: { type: 'string' },
+            },
+            required: ['origin', 'destination', 'city'],
+            permissions: ['TRANSIT_READ'],
+            risk: 'LOW',
+          },
+          {
+            id: 'city_transit_line_search',
+            name: 'Bus & Metro Line Search',
+            description: 'Looks up bus or metro lines and their stops in a city.',
+            properties: {
+              line_name: { type: 'string' },
+              city: { type: 'string' },
+            },
+            required: ['line_name', 'city'],
+            permissions: ['TRANSIT_READ'],
+            risk: 'LOW',
+          },
+        ],
+      }),
+    ];
+    for (const cp of consumerPlugins) this.plugins.set(cp.id, cp);
 
     this.plugins.set(amapPlugin.id, amapPlugin);
     this.plugins.set(weatherPlugin.id, weatherPlugin);
