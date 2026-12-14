@@ -384,15 +384,25 @@ func DiscoverIronicWithCandidates(extra []string) map[string]interface{} {
 	}
 	candidates = append(candidates, extra...)
 	seen := map[string]bool{}
-	results := make([]DiscoveryResult, 0, len(candidates))
+	unique := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		normalized := validateEndpoint(candidate)
 		if normalized == "" || seen[normalized] {
 			continue
 		}
 		seen[normalized] = true
-		results = append(results, discoverCandidate(normalized))
+		unique = append(unique, normalized)
 	}
+	results := make([]DiscoveryResult, len(unique))
+	var wg sync.WaitGroup
+	for index, candidate := range unique {
+		wg.Add(1)
+		go func(index int, endpoint string) {
+			defer wg.Done()
+			results[index] = discoverCandidate(endpoint)
+		}(index, candidate)
+	}
+	wg.Wait()
 	return map[string]interface{}{
 		"candidates": results,
 		"scanned_at": time.Now().UTC().Format(time.RFC3339),
