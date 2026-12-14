@@ -168,6 +168,26 @@ export class AiGatewayService {
     };
   }
 
+  public getRuntimeConfig(providerId: string): {
+    apiKey: string;
+    model: string;
+    baseUrl: string;
+    apiStyle: AiApiStyle;
+    name: string;
+    source: AiProviderInfo['source'];
+  } | null {
+    const eff = this.effective(String(providerId || '').trim().toLowerCase());
+    if (!eff) return null;
+    return {
+      apiKey: eff.apiKey,
+      model: eff.info.model,
+      baseUrl: eff.info.base_url,
+      apiStyle: eff.info.api_style,
+      name: eff.info.name,
+      source: eff.source,
+    };
+  }
+
   public getApiKey(providerId: string): string {
     return this.effective(String(providerId || '').trim().toLowerCase())?.apiKey || '';
   }

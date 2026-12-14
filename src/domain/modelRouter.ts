@@ -249,13 +249,17 @@ const MODEL_PROVIDER_TO_GATEWAY: Record<string, string> = {
   QWEN: 'qwen',
 };
 
-function vaultKeyForModel(model: ModelConfig, env: Record<string, string | undefined>): string {
+function gatewayRuntimeForModel(model: ModelConfig, env: Record<string, string | undefined>) {
   // Custom env objects are explicit caller/test credentials. The production
   // runtime uses process.env, where the server-side AI Gateway Vault is a valid
   // second credential source.
-  if (env !== process.env) return '';
+  if (env !== process.env) return null;
   const gatewayId = MODEL_PROVIDER_TO_GATEWAY[model.provider];
-  return gatewayId ? globalAiGateway.getApiKey(gatewayId) : '';
+  return gatewayId ? globalAiGateway.getRuntimeConfig(gatewayId) : null;
+}
+
+function vaultKeyForModel(model: ModelConfig, env: Record<string, string | undefined>): string {
+  return gatewayRuntimeForModel(model, env)?.apiKey || '';
 }
 
 export function enrichModelsWithEnv(
@@ -267,8 +271,14 @@ export function enrichModelsWithEnv(
       return { ...m, configured: true };
     }
     const envKey = m.api_key_env ? Boolean(env[m.api_key_env]?.trim()) : false;
-    const keyConfigured = envKey || Boolean(vaultKeyForModel(m, env));
-    return { ...m, configured: keyConfigured };
+    const runtime = gatewayRuntimeForModel(m, env);
+    const keyConfigured = envKey || Boolean(runtime?.apiKey);
+    return {
+      ...m,
+      configured: keyConfigured,
+      model_string: runtime?.model || m.model_string,
+      base_url: runtime?.baseUrl || m.base_url,
+    };
   });
 }
 
@@ -616,8 +626,8 @@ export async function callOpenAICompatibleChatCompletion(params: {
   }
 
   const envKey = env[model.api_key_env]?.trim();
-  const vaultKey = params.env ? '' : vaultKeyForModel(model, env);
-  const apiKey = envKey || vaultKey;
+  const gatewayRuntime = gatewayRuntimeForModel(model, env);
+  const apiKey = envKey || gatewayRuntime?.apiKey || '';
   if (!apiKey) {
     return {
       ok: false,
@@ -627,9 +637,10 @@ export async function callOpenAICompatibleChatCompletion(params: {
     };
   }
 
+  const effectiveBaseUrl = gatewayRuntime?.baseUrl || model.base_url;
   let parsedBase: URL;
   try {
-    parsedBase = new URL(model.base_url);
+    parsedBase = new URL(effectiveBaseUrl);
   } catch {
     return {
       ok: false,
@@ -638,7 +649,8 @@ export async function callOpenAICompatibleChatCompletion(params: {
       retryable: false,
     };
   }
-  if (parsedBase.protocol !== 'https:' || !ALLOWLISTED_PROVIDER_HOSTS.has(parsedBase.hostname)) {
+  const adminConfiguredHost = Boolean(gatewayRuntime?.baseUrl);
+  if (parsedBase.protocol !== 'https:' || (!ALLOWLISTED_PROVIDER_HOSTS.has(parsedBase.hostname) && !adminConfiguredHost)) {
     return {
       ok: false,
       code: 'UNALLOWLISTED_PROVIDER_HOST',
@@ -648,11 +660,12 @@ export async function callOpenAICompatibleChatCompletion(params: {
   }
 
   const endpointModel =
-    model.provider === 'DOUBAO' && env.DOUBAO_ENDPOINT_ID?.trim()
+    gatewayRuntime?.model ||
+    (model.provider === 'DOUBAO' && env.DOUBAO_ENDPOINT_ID?.trim()
       ? env.DOUBAO_ENDPOINT_ID.trim()
-      : model.model_string;
+      : model.model_string);
 
-  const url = `${model.base_url.replace(/\/$/, '')}/chat/completions`;
+  const url = `${effectiveBaseUrl.replace(/\/$/, '')}/chat/completions`;
   const doFetch = params.fetchImpl || fetch;
   const useStreaming = Boolean(params.onDelta);
   const messages = buildOpenAIMessages(params.prompt, params.systemPrompt, params.history);
@@ -825,8 +838,8 @@ export async function callGeminiChatCompletion(params: {
   const envKey = env.GEMINI_API_KEY?.trim();
   // Explicit env objects are used by tests and callers that supply their own credentials.
   // Only the production process falls back to the server-side AI Gateway vault.
-  const vaultKey = params.env ? '' : globalAiGateway.getApiKey('gemini');
-  const apiKey = envKey || vaultKey;
+  const gatewayRuntime = gatewayRuntimeForModel({ provider: 'GOOGLE_GEMINI' } as ModelConfig, env);
+  const apiKey = envKey || gatewayRuntime?.apiKey || '';
   if (!apiKey) {
     return {
       ok: false,
@@ -839,6 +852,7 @@ export async function callGeminiChatCompletion(params: {
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
+      ...(gatewayRuntime?.baseUrl ? { baseUrl: gatewayRuntime.baseUrl } : {}),
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -880,7 +894,7 @@ export async function callGeminiChatCompletion(params: {
     };
   });
 
-  const modelName = params.decision.selectedModelString || 'gemini-4-hydrogen';
+  const modelName = gatewayRuntime?.model || params.decision.selectedModelString || 'gemini-2.5-flash';
   const maxAttempts = params.decision.requestedModelId === 'auto' ? 2 : 3;
   const backoffMs = [450, 900];
   const firstChunkTimeoutMs = params.decision.requestedModelId === 'auto' ? 12_000 : 18_000;
