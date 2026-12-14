@@ -498,7 +498,25 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         setAirgapTopology(airgapRes.data);
       }
       if (imgRes?.data) {
-        setImagesOverview(imgRes.data);
+        const payload: any = imgRes.data;
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        const summary = payload?.summary && typeof payload.summary === 'object' ? payload.summary : {};
+        setImagesOverview({
+          ...payload,
+          items,
+          local_oci_registry: payload?.local_oci_registry || 'registry.metal3.local:5000',
+          ironic_http_root: payload?.ironic_http_root || 'http://10.240.10.20:6180/images',
+          cdi_storage_class: payload?.cdi_storage_class || 'rook-ceph-rbd-external',
+          simulation_baseline: payload?.simulation_baseline !== false,
+          summary: {
+            total_images: Number(summary.total_images ?? items.length),
+            k8s_node_os_count: Number(summary.k8s_node_os_count ?? items.filter((i: any) => i.category === 'K8S_NODE_OS').length),
+            pod_container_count: Number(summary.pod_container_count ?? items.filter((i: any) => i.category === 'POD_CONTAINER').length),
+            vm_disk_count: Number(summary.vm_disk_count ?? items.filter((i: any) => i.category === 'VM_DISK').length),
+            verified_count: Number(summary.verified_count ?? items.filter((i: any) => i.checksum_verified).length),
+            preheated_ratio_percent: Number(summary.preheated_ratio_percent ?? 0),
+          },
+        });
       }
     } catch (err) {
       console.error('Failed to fetch metal3 data:', err);

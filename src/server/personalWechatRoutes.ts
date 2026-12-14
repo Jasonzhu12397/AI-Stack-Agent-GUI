@@ -23,6 +23,18 @@ personalWechatRouter.post('/personal-wechat/config', (req, res) => {
   res.json({ success: true, data: result.data });
 });
 
+personalWechatRouter.post('/personal-wechat/login/qr', async (req, res) => {
+  const result = await globalPersonalWechat.startQrLogin();
+  if (!result.ok) return res.status(result.status).json({ success: false, error: { code: result.code, message: result.message } });
+  res.json({ success: true, message: result.message, data: result.data });
+});
+
+personalWechatRouter.get('/personal-wechat/login/status', async (req, res) => {
+  const result = await globalPersonalWechat.pollQrLogin();
+  if (!result.ok) return res.status(result.status).json({ success: false, error: { code: result.code, message: result.message }, data: result.data });
+  res.json({ success: true, message: result.message, data: result.data });
+});
+
 personalWechatRouter.post('/personal-wechat/bridge/test', async (req, res) => {
   const result = await globalPersonalWechat.testBridge();
   res.status(result.ok ? 200 : 502).json({ success: result.ok, data: result });

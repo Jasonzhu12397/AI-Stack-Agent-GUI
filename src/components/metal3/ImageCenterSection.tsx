@@ -298,7 +298,28 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const items = overview?.items ?? [];
+  const normalizedOverview = useMemo(() => {
+    if (!overview || typeof overview !== 'object') return null;
+    const items = Array.isArray(overview.items) ? overview.items : [];
+    const rawSummary: any = (overview as any).summary && typeof (overview as any).summary === 'object' ? (overview as any).summary : {};
+    return {
+      ...overview,
+      items,
+      local_oci_registry: overview.local_oci_registry || 'registry.metal3.local:5000',
+      ironic_http_root: overview.ironic_http_root || 'http://10.240.10.20:6180/images',
+      cdi_storage_class: overview.cdi_storage_class || 'rook-ceph-rbd-external',
+      simulation_baseline: true,
+      summary: {
+        total_images: Number(rawSummary.total_images ?? items.length),
+        k8s_node_os_count: Number(rawSummary.k8s_node_os_count ?? items.filter((i: any) => i.category === 'K8S_NODE_OS').length),
+        pod_container_count: Number(rawSummary.pod_container_count ?? items.filter((i: any) => i.category === 'POD_CONTAINER').length),
+        vm_disk_count: Number(rawSummary.vm_disk_count ?? items.filter((i: any) => i.category === 'VM_DISK').length),
+        verified_count: Number(rawSummary.verified_count ?? items.filter((i: any) => i.checksum_verified).length),
+        preheated_ratio_percent: Number(rawSummary.preheated_ratio_percent ?? 0),
+      },
+    };
+  }, [overview]);
+  const items = normalizedOverview?.items ?? [];
 
   const baremetalDeployOptions = useMemo(() => {
     const artOpts = (factoryOverview?.artifacts || [])
@@ -773,7 +794,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
     );
   };
 
-  if (!overview) {
+  if (!normalizedOverview) {
     return (
       <div className="p-6 rounded-xl bg-white border border-slate-200 text-xs text-slate-500 font-mono">
         {language === 'zh' ? '正在加载 K8s · Pod · VM 统一镜像管理中心...' : 'Loading unified K8s / Pod / VM Image Center...'}
@@ -792,9 +813,9 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                 <span className="px-2.5 py-0.5 rounded bg-white/15 border border-white/25 text-white font-semibold">
                   Zero-GitHub Offline Artifact Hub · Simulation Baseline
                 </span>
-                <span className="text-white/75">OCI: {overview.local_oci_registry}</span>
+                <span className="text-white/75">OCI: {normalizedOverview.local_oci_registry}</span>
                 <span className="text-white/40">|</span>
-                <span className="text-white/75">HTTP: {overview.ironic_http_root}</span>
+                <span className="text-white/75">HTTP: {normalizedOverview.ironic_http_root}</span>
               </div>
               <h2 className="text-xl font-bold tracking-tight">
                 {language === 'zh'
@@ -861,30 +882,30 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
         <div className="bg-[#14171C] text-white px-6 py-3.5 grid grid-cols-2 sm:grid-cols-5 gap-4 border-t border-white/10">
           <div>
             <div className="text-[11px] text-slate-400">{language === 'zh' ? '纳管镜像总数' : 'Total Images'}</div>
-            <div className="text-lg font-bold font-mono tabular-nums mt-0.5">{overview.summary.total_images}</div>
+            <div className="text-lg font-bold font-mono tabular-nums mt-0.5">{normalizedOverview.summary.total_images}</div>
           </div>
           <div>
             <div className="text-[11px] text-slate-400">{language === 'zh' ? 'K8s 节点 OS' : 'K8s Node OS'}</div>
             <div className="text-lg font-bold font-mono tabular-nums text-sky-300 mt-0.5">
-              {overview.summary.k8s_node_os_count}
+              {normalizedOverview.summary.k8s_node_os_count}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-slate-400">{language === 'zh' ? 'Pod 容器 OCI' : 'Pod OCI'}</div>
             <div className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
-              {overview.summary.pod_container_count}
+              {normalizedOverview.summary.pod_container_count}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-slate-400">{language === 'zh' ? 'VM 虚机 Disk (CDI)' : 'VM Disk (CDI)'}</div>
             <div className="text-lg font-bold font-mono tabular-nums text-amber-300 mt-0.5">
-              {overview.summary.vm_disk_count}
+              {normalizedOverview.summary.vm_disk_count}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-slate-400">{language === 'zh' ? '校验与节点预热率' : 'Verified & Preheated'}</div>
             <div className="text-lg font-bold font-mono tabular-nums text-[#00A971] mt-0.5">
-              {overview.summary.verified_count}/{overview.summary.total_images} · {overview.summary.preheated_ratio_percent}%
+              {normalizedOverview.summary.verified_count}/{normalizedOverview.summary.total_images} · {normalizedOverview.summary.preheated_ratio_percent}%
             </div>
           </div>
         </div>
@@ -901,7 +922,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           </span>
         </div>
         <span className="font-mono text-[11px] text-[#3B5F82] bg-white px-2 py-0.5 rounded border border-slate-200">
-          CDI SC: {overview.cdi_storage_class}
+          CDI SC: {normalizedOverview.cdi_storage_class}
         </span>
       </div>
 
@@ -1164,8 +1185,8 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           <Boxes className="w-3.5 h-3.5" />
           <span>
             {language === 'zh'
-              ? `1. 镜像目录与节点预热 (${overview.summary.total_images})`
-              : `1. Image Catalog & Preheat (${overview.summary.total_images})`}
+              ? `1. 镜像目录与节点预热 (${normalizedOverview.summary.total_images})`
+              : `1. Image Catalog & Preheat (${normalizedOverview.summary.total_images})`}
           </span>
         </button>
         <button
@@ -1210,7 +1231,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                 <span>{language === 'zh' ? 'Pod 容器 OCI 镜像库 (Pool 2 · CNF Pods)' : 'Pod Container OCI Registry (Pool 2 · CNF Pods)'}</span>
               </div>
               <div className="text-[11px] font-mono text-slate-600 truncate">
-                {overview.local_oci_registry} · imagePullPolicy: Never · {overview.summary.pod_container_count} Images
+                {normalizedOverview.local_oci_registry} · imagePullPolicy: Never · {normalizedOverview.summary.pod_container_count} Images
               </div>
             </div>
             <button
@@ -1229,7 +1250,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                 <span>{language === 'zh' ? 'VM 虚机黄金磁盘库 (Pool 1 · KubeVirt CDI)' : 'VM Golden Disk Registry (Pool 1 · KubeVirt CDI)'}</span>
               </div>
               <div className="text-[11px] font-mono text-slate-600 truncate">
-                CDI DataVolume · {overview.cdi_storage_class} · {overview.summary.vm_disk_count} Images
+                CDI DataVolume · {normalizedOverview.cdi_storage_class} · {normalizedOverview.summary.vm_disk_count} Images
               </div>
             </div>
             <button
@@ -1272,10 +1293,10 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/70">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={language === 'zh' ? '镜像分类筛选' : 'Image category filter'}>
             {[
-              { id: 'ALL' as const, label: language === 'zh' ? `全部镜像 (${overview.summary.total_images})` : `All (${overview.summary.total_images})` },
-              { id: 'K8S_NODE_OS' as const, label: language === 'zh' ? `K8s 节点 OS (${overview.summary.k8s_node_os_count})` : `K8s Node OS (${overview.summary.k8s_node_os_count})` },
-              { id: 'POD_CONTAINER' as const, label: language === 'zh' ? `Pod 容器 OCI (${overview.summary.pod_container_count})` : `Pod OCI (${overview.summary.pod_container_count})` },
-              { id: 'VM_DISK' as const, label: language === 'zh' ? `VM 虚机 Disk (${overview.summary.vm_disk_count})` : `VM Disk (${overview.summary.vm_disk_count})` },
+              { id: 'ALL' as const, label: language === 'zh' ? `全部镜像 (${normalizedOverview.summary.total_images})` : `All (${normalizedOverview.summary.total_images})` },
+              { id: 'K8S_NODE_OS' as const, label: language === 'zh' ? `K8s 节点 OS (${normalizedOverview.summary.k8s_node_os_count})` : `K8s Node OS (${normalizedOverview.summary.k8s_node_os_count})` },
+              { id: 'POD_CONTAINER' as const, label: language === 'zh' ? `Pod 容器 OCI (${normalizedOverview.summary.pod_container_count})` : `Pod OCI (${normalizedOverview.summary.pod_container_count})` },
+              { id: 'VM_DISK' as const, label: language === 'zh' ? `VM 虚机 Disk (${normalizedOverview.summary.vm_disk_count})` : `VM Disk (${normalizedOverview.summary.vm_disk_count})` },
             ].map((tab) => (
               <button
                 key={tab.id}

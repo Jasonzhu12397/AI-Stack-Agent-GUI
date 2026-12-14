@@ -2891,27 +2891,6 @@ func (s *Server) registerRoutes() {
 		})
 	})
 
-	s.Mux.HandleFunc("GET /api/v1/metal3/images", func(w http.ResponseWriter, r *http.Request) {
-		manifestPath := filepath.Join("deploy", "metal3-offline", "offline-images-manifest.json")
-		raw, err := os.ReadFile(manifestPath)
-		var parsed map[string]interface{}
-		if err == nil {
-			_ = json.Unmarshal(raw, &parsed)
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"success":             true,
-			"simulation_baseline": true,
-			"data": map[string]interface{}{
-				"simulation_baseline":   true,
-				"local_oci_registry":    "registry.metal3.local:5000",
-				"ironic_http_root":      "http://10.240.10.20:6180/images",
-				"cdi_storage_class":     "rook-ceph-rbd-external",
-				"github_access_allowed": false,
-				"manifest":              parsed,
-			},
-		})
-	})
-
 	// -------------------------------------------------------------
 	// 7. PLUGINS, WEATHER & DOMESTIC CONNECTORS
 	// -------------------------------------------------------------

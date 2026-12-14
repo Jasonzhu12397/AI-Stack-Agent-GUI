@@ -43,7 +43,19 @@ export interface PersonalWechatMessage {
 
 interface StoredState {
   policy: PersonalWechatPolicy;
-  account: { id: string; display_name: string; status: WechatHostingStatus; connected_at?: string; last_heartbeat_at?: string; bridge_message?: string };
+  account: {
+    id: string;
+    display_name: string;
+    status: WechatHostingStatus;
+    connected_at?: string;
+    last_heartbeat_at?: string;
+    bridge_message?: string;
+    login_status?: 'IDLE' | 'WAITING' | 'SCANNED' | 'CONFIRMED' | 'EXPIRED' | 'ERROR';
+    login_qr_id?: string;
+    login_qr_url?: string;
+    login_qr_expires_at?: string;
+    login_error?: string;
+  };
   bridge: { url: string; token: string };
   messages: PersonalWechatMessage[];
   counters: Record<string, { window_started_at: string; replies: number }>;
@@ -214,6 +226,137 @@ export class PersonalWechatService {
     const a = Buffer.from(String(token || ''));
     const b = Buffer.from(expected);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  public async startQrLogin(): Promise<{ ok: boolean; status: number; code?: string; message: string; data?: any }> {
+    if (!this.state.bridge.url) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'BRIDGE_NOT_CONFIGURED',
+        message: '扫码登录需要先配置本机微信桥接地址。个人微信没有官方网页扫码登录接口。',
+      };
+    }
+    const base = this.state.bridge.url.replace(/\/$/, '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.state.bridge.token) headers.Authorization = `Bearer ${this.state.bridge.token}`;
+    try {
+      const response = await fetch(`${base}/login/qrcode`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ account_id: this.state.account.id }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const body: any = await response.json().catch(() => ({}));
+      if (!response.ok || body?.ok === false) {
+        throw new Error(body?.message || `HTTP ${response.status}`);
+      }
+      const qrId = String(body.qrcode_id || body.qr_id || body.id || '').trim();
+      const rawImage = String(body.qrcode_url || body.qr_url || body.qrcode_image_url || body.qr_image || '').trim();
+      const base64Image = String(body.qrcode_base64 || '').trim();
+      const imageUrl = rawImage || (base64Image ? `data:image/png;base64,${base64Image.replace(/^data:image\/\w+;base64,/, '')}` : '');
+      if (!qrId || !imageUrl) {
+        throw new Error('Bridge did not return a QR id and QR image.');
+      }
+      this.state.account.login_status = 'WAITING';
+      this.state.account.login_qr_id = qrId;
+      this.state.account.login_qr_url = imageUrl;
+      this.state.account.login_error = undefined;
+      const expiresIn = Number(body.expires_in_seconds || body.expires_in || 180);
+      this.state.account.login_qr_expires_at = new Date(Date.now() + expiresIn * 1000).toISOString();
+      this.state.account.bridge_message = 'Waiting for WeChat QR scan.';
+      this.saveToDisk();
+      return {
+        ok: true,
+        status: 200,
+        message: '请使用微信扫码并在手机上确认登录。',
+        data: {
+          login_status: this.state.account.login_status,
+          qrcode_id: qrId,
+          qrcode_url: imageUrl,
+          expires_at: this.state.account.login_qr_expires_at,
+        },
+      };
+    } catch (error: any) {
+      const message = error?.message || 'Failed to create WeChat QR login session.';
+      this.state.account.login_status = 'ERROR';
+      this.state.account.login_error = message;
+      this.saveToDisk();
+      return { ok: false, status: 502, code: 'QR_LOGIN_START_FAILED', message };
+    }
+  }
+
+  public async pollQrLogin(): Promise<{ ok: boolean; status: number; code?: string; message: string; data?: any }> {
+    if (!this.state.bridge.url) {
+      return { ok: false, status: 409, code: 'BRIDGE_NOT_CONFIGURED', message: '扫码登录需要先配置本机微信桥接地址。' };
+    }
+    const qrId = String(this.state.account.login_qr_id || '').trim();
+    if (!qrId) {
+      return { ok: false, status: 409, code: 'NO_QR_SESSION', message: '当前没有待确认的微信扫码会话，请重新获取二维码。' };
+    }
+    const base = this.state.bridge.url.replace(/\/$/, '');
+    const headers: Record<string, string> = {};
+    if (this.state.bridge.token) headers.Authorization = `Bearer ${this.state.bridge.token}`;
+    try {
+      const url = new URL(`${base}/login/status`);
+      url.searchParams.set('qrcode_id', qrId);
+      url.searchParams.set('account_id', this.state.account.id);
+      const response = await fetch(url.toString(), {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(8_000),
+      });
+      const body: any = await response.json().catch(() => ({}));
+      if (!response.ok || body?.ok === false) {
+        throw new Error(body?.message || `HTTP ${response.status}`);
+      }
+      const rawStatus = String(body.status || body.state || '').toUpperCase();
+      const confirmed = Boolean(body.confirmed) || ['CONFIRMED', 'SUCCESS', 'ONLINE', 'LOGGED_IN'].includes(rawStatus);
+      const scanned = Boolean(body.scanned) || rawStatus === 'SCANNED';
+      const expired = Boolean(body.expired) || ['EXPIRED', 'TIMEOUT'].includes(rawStatus);
+
+      if (confirmed) {
+        const nickname = String(body.nickname || body.display_name || this.state.account.display_name || '').trim();
+        this.state.account.login_status = 'CONFIRMED';
+        this.state.account.display_name = nickname || this.state.account.display_name;
+        this.state.account.status = 'ONLINE';
+        this.state.account.connected_at = nowIso();
+        this.state.account.last_heartbeat_at = nowIso();
+        this.state.account.bridge_message = `WeChat account ${this.state.account.display_name} logged in via QR scan.`;
+        this.state.account.login_error = undefined;
+        this.state.policy.enabled = true;
+        this.saveToDisk();
+        return {
+          ok: true,
+          status: 200,
+          message: '微信扫码登录成功，托管已自动开启。',
+          data: { login_status: 'CONFIRMED', account_status: 'ONLINE', display_name: this.state.account.display_name },
+        };
+      }
+
+      if (expired) {
+        this.state.account.login_status = 'EXPIRED';
+        this.state.account.login_error = 'QR code expired. Please request a new one.';
+        this.saveToDisk();
+        return { ok: false, status: 410, code: 'QR_EXPIRED', message: '二维码已过期，请重新获取。' };
+      }
+
+      this.state.account.login_status = scanned ? 'SCANNED' : 'WAITING';
+      this.state.account.bridge_message = scanned ? 'QR scanned. Waiting for phone confirmation.' : 'Waiting for WeChat QR scan.';
+      this.saveToDisk();
+      return {
+        ok: true,
+        status: 200,
+        message: scanned ? '已扫码，请在手机上点击确认。' : '等待微信扫码…',
+        data: { login_status: this.state.account.login_status },
+      };
+    } catch (error: any) {
+      const message = error?.message || 'WeChat QR login polling failed.';
+      this.state.account.login_status = 'ERROR';
+      this.state.account.login_error = message;
+      this.saveToDisk();
+      return { ok: false, status: 502, code: 'QR_LOGIN_POLL_FAILED', message };
+    }
   }
 
   public async testBridge(): Promise<{ ok: boolean; status: WechatHostingStatus; message: string; latency_ms?: number }> {

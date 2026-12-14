@@ -11,6 +11,8 @@ import {
   Save,
   Send,
   ShieldCheck,
+  QrCode,
+  Smartphone,
 } from 'lucide-react';
 import { apiFetch } from '../utils/apiClient';
 import { useLanguage } from '../context/LanguageContext';
@@ -57,7 +59,17 @@ interface AiProvider {
 
 interface WechatState {
   policy: WechatPolicy;
-  account: { id: string; display_name: string; status: string; bridge_message?: string; last_heartbeat_at?: string };
+  account: {
+    id: string;
+    display_name: string;
+    status: string;
+    bridge_message?: string;
+    last_heartbeat_at?: string;
+    login_status?: string;
+    login_qr_url?: string;
+    login_qr_expires_at?: string;
+    login_error?: string;
+  };
   bridge: { configured: boolean; url_host: string; token_configured: boolean };
   ai_gateway: { ready: boolean; providers: AiProvider[]; active_provider: string | null };
   messages: WechatMessage[];
@@ -88,6 +100,8 @@ export const PersonalWechatPanel: React.FC = () => {
   const [customStyle, setCustomStyle] = useState('OPENAI');
   const [customKey, setCustomKey] = useState('');
   const [customNoAuth, setCustomNoAuth] = useState(false);
+  const [qrImage, setQrImage] = useState('');
+  const [qrBusy, setQrBusy] = useState(false);
 
   const fetchState = useCallback(async () => {
     setLoading(true);
@@ -95,6 +109,11 @@ export const PersonalWechatPanel: React.FC = () => {
       const res = await apiFetch<{ data: WechatState }>('/personal-wechat');
       setState(res.data);
       setPolicy(res.data.policy);
+      if (res.data.account?.login_qr_url && ['WAITING', 'SCANNED'].includes(String(res.data.account.login_status || ''))) {
+        setQrImage(res.data.account.login_qr_url);
+      } else if (res.data.account?.login_status === 'CONFIRMED') {
+        setQrImage('');
+      }
     } catch (err: any) {
       setNotice({ type: 'error', text: err?.message || (isZh ? '加载个人微信托管状态失败' : 'Failed to load personal WeChat state') });
     } finally {
@@ -129,6 +148,50 @@ export const PersonalWechatPanel: React.FC = () => {
       setBusy(false);
     }
   };
+
+  const startQrLogin = async () => {
+    setQrBusy(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ data: { qrcode_url: string; login_status: string } }>('/personal-wechat/login/qr', { method: 'POST' });
+      setQrImage(res.data.qrcode_url);
+      setNotice({ type: 'success', text: isZh ? '二维码已生成，请用微信扫码并在手机上确认。' : 'QR code generated. Scan it in WeChat and confirm on your phone.' });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({
+        type: 'error',
+        text: err?.code === 'BRIDGE_NOT_CONFIGURED'
+          ? (isZh ? '请先填写本机微信桥接地址，再获取扫码登录二维码。' : 'Configure the local WeChat bridge URL before requesting a QR code.')
+          : `${err?.code || 'QR_LOGIN_FAILED'}: ${err?.message || 'QR login failed'}`,
+      });
+    } finally {
+      setQrBusy(false);
+    }
+  };
+
+  const pollQrLogin = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ success: boolean; message?: string; data?: { login_status?: string } }>('/personal-wechat/login/status');
+      if (res.data?.login_status === 'CONFIRMED') {
+        setQrImage('');
+        setNotice({ type: 'success', text: isZh ? '微信扫码登录成功，托管已自动开启。' : 'WeChat QR login confirmed. Hosting enabled.' });
+        await fetchState();
+      } else if (res.data?.login_status === 'SCANNED') {
+        setNotice({ type: 'success', text: isZh ? '已扫码，请在手机上确认登录。' : 'QR scanned. Confirm the login on your phone.' });
+      }
+    } catch (err: any) {
+      if (err?.code === 'QR_EXPIRED') {
+        setQrImage('');
+        setNotice({ type: 'error', text: isZh ? '二维码已过期，请重新获取。' : 'QR code expired. Request a new one.' });
+      }
+    }
+  }, [isZh, fetchState]);
+
+  useEffect(() => {
+    if (!qrImage) return;
+    const timer = setInterval(() => void pollQrLogin(), 3000);
+    return () => clearInterval(timer);
+  }, [qrImage, pollQrLogin]);
 
   const testBridge = async () => {
     setBusy(true);
@@ -315,6 +378,44 @@ export const PersonalWechatPanel: React.FC = () => {
           ))}
         </div>
 
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <QrCode className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-xs font-semibold text-slate-900">{isZh ? '微信扫码登录授权' : 'WeChat QR Login'}</h3>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  {isZh
+                    ? '点击获取二维码，用微信扫码并在手机上确认。登录成功后托管自动开启；自动回复需再单独打开。'
+                    : 'Request a QR code, scan it in WeChat and confirm on your phone. Hosting turns on automatically; auto-reply stays a separate switch.'}
+                </p>
+                <div className="text-[10px] font-mono text-slate-500">
+                  {isZh ? '状态' : 'Status'}: {state?.account.login_status || 'IDLE'}
+                  {state?.account.display_name ? ` · ${state.account.display_name}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {qrImage && (
+                <div className="rounded-lg border border-emerald-300 bg-white p-1.5">
+                  <img src={qrImage} alt="WeChat login QR" className="w-24 h-24 object-contain" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void startQrLogin()}
+                disabled={qrBusy || busy}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                {qrBusy ? (isZh ? '获取中…' : 'Requesting…') : qrImage ? (isZh ? '重新获取二维码' : 'New QR code') : (isZh ? '获取登录二维码' : 'Get login QR')}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -328,6 +429,20 @@ export const PersonalWechatPanel: React.FC = () => {
                 </button>
               </div>
             </div>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-slate-500">{isZh ? '回复模型' : 'Reply model'}</span>
+              <select value={policy?.model_id || 'auto'} onChange={(e) => policy && setPolicy({ ...policy, model_id: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500">
+                <option value="auto">{isZh ? '自动选择已配置模型' : 'Auto (first configured provider)'}</option>
+                {(state?.ai_gateway.providers || []).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}{p.configured ? '' : (isZh ? ' (未配置密钥)' : ' (no key)')}</option>
+                ))}
+              </select>
+            </label>
+            <details className="rounded-lg border border-slate-200 bg-slate-50/60">
+              <summary className="px-3 py-2 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+                {isZh ? '高级策略：延迟 / 静默时段 / 黑白名单 / 语气' : 'Advanced: delay / quiet hours / allowlist / tone'}
+              </summary>
+              <div className="p-3 pt-0 space-y-3">
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <label className="space-y-1">
                 <span className="text-slate-500">{isZh ? '最小回复延迟（秒）' : 'Min delay (s)'}</span>
@@ -346,15 +461,6 @@ export const PersonalWechatPanel: React.FC = () => {
                 <input type="number" min={0} max={23} value={policy?.quiet_hours_end ?? 8} onChange={(e) => policy && setPolicy({ ...policy, quiet_hours_end: Number(e.target.value) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-500" />
               </label>
             </div>
-            <label className="block space-y-1 text-[11px]">
-              <span className="text-slate-500">{isZh ? '回复模型' : 'Reply model'}</span>
-              <select value={policy?.model_id || 'auto'} onChange={(e) => policy && setPolicy({ ...policy, model_id: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500">
-                <option value="auto">{isZh ? '自动选择已配置模型' : 'Auto (first configured provider)'}</option>
-                {(state?.ai_gateway.providers || []).map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}{p.configured ? '' : (isZh ? ' (未配置密钥)' : ' (no key)')}</option>
-                ))}
-              </select>
-            </label>
             <label className="block space-y-1 text-[11px]">
               <span className="text-slate-500">{isZh ? '回复语气' : 'Tone'}</span>
               <textarea rows={3} value={policy?.tone || ''} onChange={(e) => policy && setPolicy({ ...policy, tone: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500" />
@@ -380,6 +486,9 @@ export const PersonalWechatPanel: React.FC = () => {
               </label>
             </div>
 
+              </div>
+            </details>
+
             <div className="border-t border-slate-200 pt-3 space-y-2">
               <div className="text-[11px] font-medium text-slate-700 flex items-center gap-1.5"><KeyRound className="w-3.5 h-3.5 text-slate-500" />{isZh ? '本机微信桥接' : 'Local WeChat bridge'}</div>
               <input value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="http://127.0.0.1:8088" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
@@ -399,14 +508,19 @@ export const PersonalWechatPanel: React.FC = () => {
                 {gatewayReady ? (isZh ? '已就绪' : 'READY') : (isZh ? '未配置模型' : 'NO PROVIDER')}
               </span>
             </div>
-            <div className="space-y-2 text-[11px]">
-              {state?.ai_gateway.providers.map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5">
-                  <span className="font-mono">{p.name}</span>
-                  <span className={p.configured ? 'text-emerald-700' : 'text-slate-400'}>{p.configured ? `${p.source} · ${p.model}` : p.api_key_env}</span>
-                </div>
-              ))}
-            </div>
+            <details className="rounded-lg border border-slate-200 bg-slate-50/60">
+              <summary className="px-3 py-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                {isZh ? '查看已接入模型与密钥来源' : 'View providers and credential source'}
+              </summary>
+              <div className="p-3 pt-0 space-y-2 text-[11px]">
+                {state?.ai_gateway.providers.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                    <span className="font-mono">{p.name}</span>
+                    <span className={p.configured ? 'text-emerald-700' : 'text-slate-400'}>{p.configured ? `${p.source} · ${p.model}` : p.api_key_env}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <select value={providerId} onChange={(e) => setProviderId(e.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
                 {(state?.ai_gateway.providers || []).map((p) => (
@@ -421,28 +535,32 @@ export const PersonalWechatPanel: React.FC = () => {
               <button type="button" onClick={() => void testProvider()} disabled={busy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '测试模型' : 'Test model'}</button>
             </div>
 
-            <div className="border-t border-slate-200 pt-3 space-y-2">
-              <div className="text-[11px] font-medium text-slate-700">{isZh ? '接入任意模型网关' : 'Add any model gateway'}</div>
+            <details className="rounded-lg border border-slate-200 bg-slate-50/60">
+              <summary className="px-3 py-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                {isZh ? '接入其他模型网关（OpenRouter / vLLM / Ollama 等）' : 'Add another model gateway (OpenRouter / vLLM / Ollama)'}
+              </summary>
+              <div className="p-3 pt-0 space-y-2">
               <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <input value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder={isZh ? 'Provider ID（如 openrouter）' : 'Provider ID (e.g. openrouter)'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
-                <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={isZh ? '显示名称' : 'Display name'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+                <input value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder={isZh ? 'Provider ID（如 openrouter）' : 'Provider ID (e.g. openrouter)'} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono" />
+                <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={isZh ? '显示名称' : 'Display name'} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5" />
               </div>
-              <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-mono" />
               <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder={isZh ? '模型名，如 anthropic/claude-sonnet-4' : 'Model id'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
-                <select value={customStyle} onChange={(e) => setCustomStyle(e.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                <input value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder={isZh ? '模型名，如 anthropic/claude-sonnet-4' : 'Model id'} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono" />
+                <select value={customStyle} onChange={(e) => setCustomStyle(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
                   <option value="OPENAI">OpenAI-compatible</option>
                   <option value="ANTHROPIC">Anthropic Messages</option>
                   <option value="GEMINI">Gemini generateContent</option>
                 </select>
               </div>
-              <input type="password" value={customKey} onChange={(e) => setCustomKey(e.target.value)} placeholder={isZh ? 'API Key（可留空）' : 'API key (optional)'} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <input type="password" value={customKey} onChange={(e) => setCustomKey(e.target.value)} placeholder={isZh ? 'API Key（可留空）' : 'API key (optional)'} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-mono" />
               <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
                 <input type="checkbox" checked={customNoAuth} onChange={(e) => setCustomNoAuth(e.target.checked)} className="accent-slate-800" />
                 {isZh ? '该网关无需鉴权（如本机 vLLM / Ollama）' : 'Gateway requires no auth (e.g. local vLLM / Ollama)'}
               </label>
               <button type="button" onClick={() => void saveCustomProvider()} disabled={busy || !customId.trim() || !customBaseUrl.trim() || !customModel.trim()} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-[11px] cursor-pointer">{isZh ? '接入自定义网关' : 'Add custom gateway'}</button>
-            </div>
+              </div>
+            </details>
 
             <div className="border-t border-slate-200 pt-3 space-y-2">
               <div className="text-[11px] font-medium text-slate-700 flex items-center gap-1.5"><Clock3 className="w-3.5 h-3.5 text-slate-500" />{isZh ? '自动调度器' : 'Auto scheduler'} · {state?.scheduler.interval_seconds || 15}s</div>
