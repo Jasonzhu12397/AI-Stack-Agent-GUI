@@ -280,6 +280,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [metal3AutoNotice, setMetal3AutoNotice] = useState<string | null>(null);
   const [metal3AutoAdvanced, setMetal3AutoAdvanced] = useState<boolean>(false);
   const [metal3DiscoverBusy, setMetal3DiscoverBusy] = useState<boolean>(false);
+  const [metal3SyncBusy, setMetal3SyncBusy] = useState<boolean>(false);
   const [metal3DiscoverResults, setMetal3DiscoverResults] = useState<Array<{
     endpoint: string;
     reachable: boolean;
@@ -1784,6 +1785,27 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       setMetal3AutoError(err?.message || 'Ironic discovery failed');
     } finally {
       setMetal3DiscoverBusy(false);
+    }
+  };
+
+  const syncIronicInventory = async () => {
+    setMetal3SyncBusy(true);
+    setMetal3AutoError(null);
+    setMetal3AutoNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/ironic/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (!res?.ok && res?.error) throw new Error(res.error.message || 'Ironic inventory sync failed');
+      const result = res?.data || {};
+      setMetal3AutoNotice(
+        language === 'zh'
+          ? `Ironic 节点库存已同步：新增 ${result.created || 0} 台，更新 ${result.updated || 0} 台，共 ${result.total || 0} 台。`
+          : `Ironic inventory synced: ${result.created || 0} created, ${result.updated || 0} updated, ${result.total || 0} total.`,
+      );
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setMetal3AutoError(err?.message || 'Ironic inventory sync failed');
+    } finally {
+      setMetal3SyncBusy(false);
     }
   };
 
@@ -8407,15 +8429,26 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   <div className="font-semibold text-[#3B5F82]">{language === 'zh' ? 'Ironic 控制面（推荐，VBMC 自动受控）' : 'Ironic control plane (recommended for VBMC)'}</div>
                   <div className="text-[11px] text-slate-500">{language === 'zh' ? '通常为 http://10.240.10.20:6385/v1，Ironic 内部已保存 VBMC/BMC 驱动凭据。' : 'Usually http://10.240.10.20:6385/v1. Ironic already stores the VBMC/BMC driver credentials.'}</div>
                 </div>
-                <button
-                  type="button"
-                  disabled={metal3DiscoverBusy}
-                  onClick={() => void discoverIronicEndpoints()}
-                  className="px-3 py-1.5 rounded-lg border border-[#3B5F82]/30 bg-white hover:bg-[#E6EEF6] text-[#3B5F82] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  <Radio className={`w-3.5 h-3.5 ${metal3DiscoverBusy ? 'animate-pulse' : ''}`} />
-                  <span>{metal3DiscoverBusy ? (language === 'zh' ? '扫描中…' : 'Scanning…') : language === 'zh' ? '自动发现' : 'Auto discover'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={metal3DiscoverBusy}
+                    onClick={() => void discoverIronicEndpoints()}
+                    className="px-3 py-1.5 rounded-lg border border-[#3B5F82]/30 bg-white hover:bg-[#E6EEF6] text-[#3B5F82] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Radio className={`w-3.5 h-3.5 ${metal3DiscoverBusy ? 'animate-pulse' : ''}`} />
+                    <span>{metal3DiscoverBusy ? (language === 'zh' ? '扫描中…' : 'Scanning…') : language === 'zh' ? '自动发现' : 'Auto discover'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={metal3SyncBusy}
+                    onClick={() => void syncIronicInventory()}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#00875A] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${metal3SyncBusy ? 'animate-spin' : ''}`} />
+                    <span>{language === 'zh' ? '同步节点' : 'Sync nodes'}</span>
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Ironic Endpoint</label>

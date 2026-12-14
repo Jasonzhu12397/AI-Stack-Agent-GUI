@@ -1,9 +1,12 @@
 package metal3
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +34,8 @@ type Engine struct {
 	CNIManager      *cni.Manager
 	versionCtrl     *VersionController
 	controllerLogs  []map[string]interface{}
+	hostsPath       string
+	customHosts     map[string]bool
 }
 
 func NewEngine() *Engine {
@@ -98,9 +103,12 @@ func NewEngine() *Engine {
 		}),
 		CNIManager:     cni.NewManager("cluster-prod-gpu-k8s"),
 		controllerLogs: make([]map[string]interface{}, 0),
+		hostsPath:      hostsFilePath(),
+		customHosts:    map[string]bool{},
 	}
 	eng.versionCtrl = NewVersionController(eng)
 	eng.seed()
+	eng.loadCustomHosts()
 	return eng
 }
 
@@ -653,6 +661,119 @@ func (e *Engine) AutoConnectIronic() string {
 	return ""
 }
 
+// SyncFromIronic reconciles the authoritative Ironic node inventory into the
+// Metal3 BareMetalHost view. This keeps node names, power state, provisioning
+// state and basic hardware properties current without any manual import.
+func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
+	client, err := newIronicClient()
+	if err != nil {
+		return nil, err
+	}
+	_, payload, err := client.request(http.MethodGet, "/nodes?detail=true", nil)
+	if err != nil {
+		return nil, fmt.Errorf("Ironic node inventory query failed: %w", err)
+	}
+	nodes, _ := payload["nodes"].([]interface{})
+	created, updated := 0, 0
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, raw := range nodes {
+		node, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := node["name"].(string)
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			uuidValue, _ := node["uuid"].(string)
+			name = "ironic-" + strings.Split(uuidValue, "-")[0]
+		}
+		if len(name) < 3 {
+			continue
+		}
+		driverInfo, _ := node["driver_info"].(map[string]interface{})
+		address := ""
+		if driverInfo != nil {
+			address, _ = driverInfo["address"].(string)
+			if address == "" {
+				address, _ = driverInfo["ipmi_address"].(string)
+			}
+		}
+		properties, _ := node["properties"].(map[string]interface{})
+		cores, _ := properties["cpus"].(float64)
+		memoryMB, _ := properties["memory_mb"].(float64)
+		diskGB, _ := properties["local_gb"].(float64)
+		powerState, _ := node["power_state"].(string)
+		provisionState, _ := node["provision_state"].(string)
+		driver, _ := node["driver"].(string)
+		host, exists := e.hosts[name]
+		if !exists {
+			host = &models.BareMetalHost{
+				Name:               name,
+				BMCAddress:         address,
+				BMCProtocol:        driver,
+				PowerStatus:        "UNKNOWN",
+				ProvisioningStatus: "Available",
+				AssignedRole:       "worker-compute",
+				UpgradeStatus:      "IDLE",
+				Hardware:           map[string]interface{}{},
+				Sensors:            map[string]interface{}{"system_health": "UNKNOWN"},
+				IPAddresses:        map[string]string{},
+			}
+			e.hosts[name] = host
+			created++
+		} else {
+			updated++
+		}
+		if address != "" {
+			host.BMCAddress = address
+		}
+		if driver != "" {
+			host.BMCProtocol = driver
+		}
+		host.PowerStatus = mapIronicPowerState(powerState)
+		host.ProvisioningStatus = mapIronicProvisionState(provisionState)
+		if host.Hardware == nil {
+			host.Hardware = map[string]interface{}{}
+		}
+		if cores > 0 {
+			host.Hardware["cpu_cores"] = int(cores)
+			host.Hardware["cores"] = int(cores)
+		}
+		if memoryMB > 0 {
+			host.Hardware["memory_gb"] = int(memoryMB / 1024)
+			host.Hardware["ram_gb"] = int(memoryMB / 1024)
+		}
+		if diskGB > 0 {
+			host.Hardware["disk_gb"] = int(diskGB)
+		}
+		if host.BootImage == "" {
+			if imageSource, ok := node["instance_info"].(map[string]interface{}); ok {
+				if image, ok := imageSource["image_source"].(string); ok {
+					host.BootImage = image
+				}
+			}
+		}
+		if address != "" {
+			if origin, _, err := normalizeRedfishAddress(address); err == nil {
+				if parsed, err := url.Parse(origin); err == nil {
+					host.IPAddresses["bmc_ip"] = parsed.Hostname()
+				}
+			}
+		}
+		host.SerialConsoleRecent = append([]string{fmt.Sprintf("[Ironic] Synced node %s · power=%s · provision=%s", name, powerState, provisionState)}, host.SerialConsoleRecent...)
+		if len(host.SerialConsoleRecent) > 20 {
+			host.SerialConsoleRecent = host.SerialConsoleRecent[:20]
+		}
+		host.UpdatedAt = time.Now()
+		e.customHosts[name] = true
+	}
+	if err := e.persistCustomHostsLocked(); err != nil {
+		return nil, fmt.Errorf("persist synchronized BareMetalHosts: %w", err)
+	}
+	return map[string]interface{}{"created": created, "updated": updated, "total": len(nodes)}, nil
+}
+
 // ListHosts returns all registered BareMetalHost entities sorted deterministically by name.
 func (e *Engine) ListHosts() []*models.BareMetalHost {
 	e.mu.RLock()
@@ -1006,6 +1127,53 @@ func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
 	return h, nil
 }
 
+func hostsFilePath() string {
+	if custom := strings.TrimSpace(os.Getenv("METAL3_HOSTS_PATH")); custom != "" {
+		return custom
+	}
+	return filepath.Join(".data", "metal3-custom-hosts.json")
+}
+
+func (e *Engine) loadCustomHosts() {
+	raw, err := os.ReadFile(e.hostsPath)
+	if err != nil {
+		return
+	}
+	var persisted []*models.BareMetalHost
+	if json.Unmarshal(raw, &persisted) != nil {
+		return
+	}
+	for _, host := range persisted {
+		if host == nil || strings.TrimSpace(host.Name) == "" {
+			continue
+		}
+		e.hosts[host.Name] = host
+		e.customHosts[host.Name] = true
+	}
+}
+
+func (e *Engine) persistCustomHostsLocked() error {
+	persisted := make([]*models.BareMetalHost, 0, len(e.customHosts))
+	for name := range e.customHosts {
+		if host, ok := e.hosts[name]; ok {
+			persisted = append(persisted, host)
+		}
+	}
+	sort.Slice(persisted, func(i, j int) bool { return persisted[i].Name < persisted[j].Name })
+	raw, err := json.MarshalIndent(persisted, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(e.hostsPath), 0o700); err != nil {
+		return err
+	}
+	temp := e.hostsPath + ".tmp"
+	if err := os.WriteFile(temp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(temp, e.hostsPath)
+}
+
 // RegisterHostInput is the enrollment payload for a physical BareMetalHost.
 type RegisterHostInput struct {
 	Name           string `json:"name"`
@@ -1101,6 +1269,12 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 		UpdatedAt:           time.Now(),
 	}
 	e.hosts[name] = host
+	e.customHosts[name] = true
+	if err := e.persistCustomHostsLocked(); err != nil {
+		delete(e.hosts, name)
+		delete(e.customHosts, name)
+		return nil, fmt.Errorf("persist BareMetalHost inventory: %w", err)
+	}
 	return host, nil
 }
 
@@ -1116,6 +1290,10 @@ func (e *Engine) DeleteHost(name string) error {
 		return fmt.Errorf("BareMetalHost '%s' is still assigned to cluster %s", name, *host.TargetClusterID)
 	}
 	delete(e.hosts, name)
+	delete(e.customHosts, name)
+	if err := e.persistCustomHostsLocked(); err != nil {
+		return fmt.Errorf("persist BareMetalHost inventory: %w", err)
+	}
 	return nil
 }
 

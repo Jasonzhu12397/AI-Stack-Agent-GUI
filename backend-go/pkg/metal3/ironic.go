@@ -261,3 +261,29 @@ func ironicNodeSummary(hostName, bmcAddress string) (map[string]interface{}, err
 		"properties":      node["properties"],
 	}, nil
 }
+
+func mapIronicPowerState(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "power on", "on":
+		return "ON"
+	case "power off", "off":
+		return "OFF"
+	case "rebooting", "powering on", "powering off":
+		return "REBOOTING"
+	default:
+		return "UNKNOWN"
+	}
+}
+
+func mapIronicProvisionState(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "active":
+		return "ActiveInCluster"
+	case "deploying", "deploy wait", "deploying to disk":
+		return "Provisioning"
+	case "error", "deploy failed", "clean failed":
+		return "Error"
+	default:
+		return "Available"
+	}
+}

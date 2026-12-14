@@ -2214,7 +2214,14 @@ func (s *Server) registerRoutes() {
 			PayloadRedacted: map[string]interface{}{"execution_mode": input.ExecutionMode, "ironic_endpoint": input.IronicEndpoint},
 			Status:          "SUCCESS",
 		})
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": snapshot})
+		syncResult, syncErr := s.Metal3.SyncFromIronic()
+		response := map[string]interface{}{"success": true, "data": snapshot}
+		if syncErr != nil {
+			response["inventory_sync"] = map[string]interface{}{"status": "SKIPPED", "detail": syncErr.Error()}
+		} else {
+			response["inventory_sync"] = map[string]interface{}{"status": "SUCCESS", "detail": syncResult}
+		}
+		writeJSON(w, http.StatusOK, response)
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/runtime-config/discover", func(w http.ResponseWriter, r *http.Request) {
@@ -2222,6 +2229,31 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.DiscoverIronic()})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/ironic/sync", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "Metal3/IronicSync", "HOST_MANAGE")
+		if !ok {
+			return
+		}
+		result, err := s.Metal3.SyncFromIronic()
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:        actor.TenantID,
+			ProjectID:       actor.ActiveProjectID,
+			ActorID:         actor.ActorID,
+			ActorName:       actor.ActorName,
+			ActorRole:       actor.Role,
+			EventType:       "TOOL_CALL_EXECUTED",
+			TargetResource:  "Metal3/IronicInventory",
+			Summary:         "Reconciled Ironic node inventory into Metal3 BareMetalHosts",
+			PayloadRedacted: result,
+			Status:          "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/bmh", func(w http.ResponseWriter, r *http.Request) {
