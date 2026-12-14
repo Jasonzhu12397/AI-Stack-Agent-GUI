@@ -4,15 +4,15 @@ import { PluginRegistry, WeatherEngine, DomesticAppDispatcher } from './plugins'
 import { FakeToolExecutor } from './fakeProviders';
 import { ToolCall, ToolDefinition, Principal } from '../contracts/types';
 
-test('PluginRegistry initializes Google Maps, Weather, and Domestic Connectors', () => {
+test('PluginRegistry initializes Amap, Weather, and Domestic Connectors', () => {
   const plugins = PluginRegistry.getAllPlugins();
   assert.ok(plugins.length >= 6);
 
-  const maps = PluginRegistry.getPlugin('google_maps_platform');
+  const maps = PluginRegistry.getPlugin('amap_integration');
   assert.ok(maps);
   assert.equal(maps.category, 'MAPS');
-  assert.equal(maps.provider, 'GOOGLE');
-  assert.ok(maps.tools.some(t => t.id === 'maps_geocode'));
+  assert.equal(maps.provider, 'AMAP');
+  assert.ok(maps.tools.some(t => t.id === 'amap_geocode'));
 
   const weather = PluginRegistry.getPlugin('global_weather_service');
   assert.ok(weather);

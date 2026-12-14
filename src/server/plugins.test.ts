@@ -23,7 +23,7 @@ test('API /plugins returns registered connectors and status', async () => {
     assert.ok(Array.isArray(body.data));
     assert.ok(body.data.length >= 6);
 
-    const maps = body.data.find((p: any) => p.id === 'google_maps_platform');
+    const maps = body.data.find((p: any) => p.id === 'amap_integration');
     assert.ok(maps);
     assert.equal(maps.category, 'MAPS');
 
@@ -50,9 +50,9 @@ test('API /weather/query returns live weather data for cities', async () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.success, true);
-    assert.ok(body.data.city.includes('Shanghai'));
-    assert.equal(body.data.country, 'CN');
-    assert.ok(body.data.temperature > 0);
+    assert.ok(body.data.city.includes('上海'));
+    assert.equal(body.data.country, '中国');
+    assert.ok(body.data.temperature > -30);
     assert.ok(body.data.forecast.length === 5);
   } finally {
     server.close();

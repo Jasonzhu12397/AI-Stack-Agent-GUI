@@ -337,6 +337,23 @@ export async function weatherForPlace(placeName: string) {
     Singapore: '新加坡',
   };
   const requestedPlace = aliases[placeName.trim()] || placeName;
+  const globalAliases: Record<string, string> = {
+    Tokyo: 'Tokyo',
+    '东京': 'Tokyo',
+    'New York': 'New York',
+    '纽约': 'New York',
+    London: 'London',
+    '伦敦': 'London',
+    Paris: 'Paris',
+    '巴黎': 'Paris',
+    Singapore: 'Singapore',
+    '新加坡': 'Singapore',
+  };
+  // Amap's weather product only covers Chinese administrative adcodes. Foreign
+  // city names can be mis-geocoded to a Chinese district, so send them straight
+  // to the global Open-Meteo provider.
+  const globalName = globalAliases[placeName.trim()];
+  if (globalName) return openMeteoWeatherFor(globalName);
   const key = amapKey();
   if (!key) return openMeteoWeatherFor(placeName);
 
@@ -416,7 +433,8 @@ export async function weatherForPlace(placeName: string) {
         };
       }),
     };
-  } catch {
+  } catch (error: any) {
+    console.warn('[Amap weather] falling back to Open-Meteo:', error?.message || error);
     return openMeteoWeatherFor(requestedPlace);
   }
 }
