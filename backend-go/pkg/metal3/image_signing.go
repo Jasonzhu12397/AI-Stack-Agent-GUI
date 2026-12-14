@@ -231,7 +231,7 @@ func ImageTrustRoot() (map[string]interface{}, error) {
 		"algorithm":  "Ed25519",
 		"public_key": base64.StdEncoding.EncodeToString(publicKey),
 		"created_at": disk.CreatedAt,
-		"storage":    "AES-256-GCM server vault / 0600",
+		"storage":    "server-local 0600 vault file",
 	}, nil
 }
 
