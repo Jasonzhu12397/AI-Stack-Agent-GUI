@@ -55,6 +55,14 @@ func TestSyncFromIronicReconcilesInventoryAndPersists(t *testing.T) {
 		t.Fatalf("unexpected hardware mapping: %v", host.Hardware)
 	}
 
+	telemetry, err := engine.GetHostTelemetry("ironic-lab-node-01")
+	if err != nil {
+		t.Fatalf("ironic telemetry: %v", err)
+	}
+	if telemetry["mode"] != "ironic" || telemetry["provision_state"] != "active" {
+		t.Fatalf("unexpected ironic telemetry: %v", telemetry)
+	}
+
 	restarted := NewEngine()
 	if _, err := restarted.GetHost("ironic-lab-node-01"); err != nil {
 		t.Fatalf("synced host was not persisted: %v", err)

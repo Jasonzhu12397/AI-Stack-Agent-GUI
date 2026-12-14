@@ -7395,7 +7395,34 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 </div>
 
                 {hostTelemetry ? (
-                  hostTelemetry.mode === 'live' ? (
+                  hostTelemetry.mode === 'ironic' ? (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs font-mono pt-1">
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Ironic Power</span>
+                        <span className="text-[#3B5F82] font-bold">{hostTelemetry.power_state || 'unknown'}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Provision State</span>
+                        <span className="text-[#00875A] font-bold">{hostTelemetry.provision_state || 'unknown'}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Console</span>
+                        <span className="text-amber-700 font-bold">{hostTelemetry.console_enabled ? 'ENABLED' : 'DISABLED'}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Maintenance</span>
+                        <span className="text-slate-800 font-bold">{hostTelemetry.maintenance ? 'ON' : 'OFF'}</span>
+                      </div>
+                      <div className="md:col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Driver</span>
+                        <span className="text-slate-800 font-bold">{hostTelemetry.driver || 'ironic'}</span>
+                      </div>
+                      <div className="md:col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Node UUID</span>
+                        <span className="text-slate-800 font-bold text-[10px] truncate block">{hostTelemetry.uuid || '-'}</span>
+                      </div>
+                    </div>
+                  ) : hostTelemetry.mode === 'live' ? (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs font-mono pt-1">
                       <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                         <span className="text-[10px] text-slate-500 block">CPU Temp</span>

@@ -2895,6 +2895,19 @@ func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, erro
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
 	}
 
+	if ironicEnabled() {
+		telemetry, err := ironicNodeSummary(hostName, bmcAddress)
+		if err != nil {
+			return nil, fmt.Errorf("Ironic telemetry failed: %w", err)
+		}
+		telemetry["power_status"] = host.PowerStatus
+		telemetry["provisioning_status"] = host.ProvisioningStatus
+		telemetry["rack_location"] = host.RackLocation
+		telemetry["bmc_address"] = bmcAddress
+		telemetry["updated_at"] = time.Now().Format(time.RFC3339)
+		return telemetry, nil
+	}
+
 	if bmcLiveMode() {
 		telemetry, err := redfishTelemetry(bmcAddress)
 		if err != nil {
