@@ -206,8 +206,10 @@ function AppContent() {
     if (profile.preferred_project_id) {
       setActiveProjectId(profile.preferred_project_id);
     }
-    setSelectedSkillIds(profile.bound_skill_ids || []);
-    setSelectedToolIds(profile.bound_tool_ids || []);
+    // Personal-agent bindings are advisory only. Never pre-fill the Chat
+    // Composer with skills/tools the user did not explicitly select.
+    setSelectedSkillIds([]);
+    setSelectedToolIds([]);
   }, []);
 
   const fetchAllPlatformData = useCallback(async () => {
