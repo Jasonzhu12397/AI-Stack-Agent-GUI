@@ -36,6 +36,7 @@ type Engine struct {
 	controllerLogs  []map[string]interface{}
 	hostsPath       string
 	customHosts     map[string]bool
+	ironicManaged   map[string]bool
 }
 
 func NewEngine() *Engine {
@@ -105,6 +106,7 @@ func NewEngine() *Engine {
 		controllerLogs: make([]map[string]interface{}, 0),
 		hostsPath:      hostsFilePath(),
 		customHosts:    map[string]bool{},
+		ironicManaged:  map[string]bool{},
 	}
 	eng.versionCtrl = NewVersionController(eng)
 	eng.seed()
@@ -677,6 +679,7 @@ func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
 	created, updated := 0, 0
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	seen := map[string]bool{}
 	for _, raw := range nodes {
 		node, ok := raw.(map[string]interface{})
 		if !ok {
@@ -767,6 +770,17 @@ func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
 		}
 		host.UpdatedAt = time.Now()
 		e.customHosts[name] = true
+		e.ironicManaged[name] = true
+		seen[name] = true
+	}
+	for name := range e.ironicManaged {
+		if seen[name] {
+			continue
+		}
+		delete(e.hosts, name)
+		delete(e.customHosts, name)
+		delete(e.ironicManaged, name)
+		updated++
 	}
 	if err := e.persistCustomHostsLocked(); err != nil {
 		return nil, fmt.Errorf("persist synchronized BareMetalHosts: %w", err)
@@ -869,17 +883,52 @@ func (e *Engine) PowerAction(hostName, action string) (*models.BareMetalHost, er
 	return host, nil
 }
 
-// GetSOLStream returns Serial-over-LAN terminal diagnostics.
+// GetSOLStream returns Serial-over-LAN terminal diagnostics. When Ironic is
+// connected it reports the live console state from the Ironic node instead of
+// a synthetic kernel log.
 func (e *Engine) GetSOLStream(hostName string) string {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-
 	host, exists := e.hosts[hostName]
+	var bmcAddress, name, powerStatus, provisioningStatus, k8sVersion string
+	var recent []string
+	if exists {
+		bmcAddress = host.BMCAddress
+		name = host.Name
+		powerStatus = host.PowerStatus
+		provisioningStatus = host.ProvisioningStatus
+		k8sVersion = host.K8sVersion
+		recent = append(recent, host.SerialConsoleRecent...)
+	}
+	e.mu.RUnlock()
 	if !exists {
 		return fmt.Sprintf("Error: Host '%s' not found on BMC bus", hostName)
 	}
 
-	timestamp := time.Now().Format("2006-01-02 15:04:05")
+	if ironicEnabled() {
+		info, err := ironicConsole(hostName, bmcAddress, nil)
+		if err != nil {
+			return fmt.Sprintf("[Ironic Console] %s\nNode: %s\nBMC: %s\nState: UNAVAILABLE\n%s", time.Now().Format("2006-01-02 15:04:05"), name, bmcAddress, err.Error())
+		}
+		enabled, _ := info["console_enabled"].(bool)
+		state := "DISABLED"
+		if enabled {
+			state = "ENABLED (Ironic conductor WebSocket console)"
+		}
+		lines := []string{
+			fmt.Sprintf("[Ironic Console State] %s", time.Now().Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Host: %s · Node UUID: %v", name, info["uuid"]),
+			fmt.Sprintf("BMC: %s · Console: %s", bmcAddress, state),
+			fmt.Sprintf("Power: %s · Provisioning: %s · K8s: %s", powerStatus, provisioningStatus, k8sVersion),
+			"------------------------------------------------------",
+		}
+		if len(recent) == 0 {
+			lines = append(lines, "[Ironic] No cached serial output yet. Enable console and open the WebSocket session.")
+		} else {
+			lines = append(lines, recent...)
+		}
+		return strings.Join(lines, "\n")
+	}
+
 	return fmt.Sprintf(`[BMC SOL Redfish Stream] %s Host: %s
 BMC Firmware: AMI MegaRAC SP-X v4.11
 IPMI v2.0 Serial-over-LAN session established via %s
@@ -893,7 +942,42 @@ IPMI v2.0 Serial-over-LAN session established via %s
 [    7.490192] cloud-init[892]: Metal3 Ironic agent communication verified
 [    8.102931] kubelet[1240]: Syncing Pod status to Control Plane Master
 ======================================================
-[SOL Streaming Active - Baud 115200 - Buffer Synced]`, timestamp, host.Name, host.BMCAddress, host.BMCAddress, host.PowerStatus, host.ProvisioningStatus, host.K8sVersion)
+[SOL Streaming Active - Baud 115200 - Buffer Synced]`, time.Now().Format("2006-01-02 15:04:05"), name, bmcAddress, bmcAddress, powerStatus, provisioningStatus, k8sVersion)
+}
+
+// SetSOLConsole enables or disables the Ironic serial console for a host.
+func (e *Engine) SetSOLConsole(hostName string, enabled bool) (map[string]interface{}, error) {
+	e.mu.RLock()
+	host, exists := e.hosts[hostName]
+	bmcAddress := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+	}
+	e.mu.RUnlock()
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	if !ironicEnabled() {
+		return nil, fmt.Errorf("Ironic console requires a connected Ironic/VBMC control plane")
+	}
+	info, err := ironicConsole(hostName, bmcAddress, &enabled)
+	if err != nil {
+		return nil, err
+	}
+	action := "disabled"
+	if enabled {
+		action = "enabled"
+	}
+	e.mu.Lock()
+	if current, ok := e.hosts[hostName]; ok {
+		current.SerialConsoleRecent = append([]string{fmt.Sprintf("[Ironic Console] SOL console %s for %s", action, hostName)}, current.SerialConsoleRecent...)
+		if len(current.SerialConsoleRecent) > 20 {
+			current.SerialConsoleRecent = current.SerialConsoleRecent[:20]
+		}
+		current.UpdatedAt = time.Now()
+	}
+	e.mu.Unlock()
+	return map[string]interface{}{"host": hostName, "enabled": enabled, "console": info}, nil
 }
 
 // ListClusters returns all active target Kubernetes clusters sorted cleanly.

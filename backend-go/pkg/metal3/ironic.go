@@ -287,3 +287,31 @@ func mapIronicProvisionState(raw string) string {
 		return "Available"
 	}
 }
+
+func ironicConsole(hostName, bmcAddress string, enabled *bool) (map[string]interface{}, error) {
+	client, err := newIronicClient()
+	if err != nil {
+		return nil, err
+	}
+	node, err := client.findNode(hostName, bmcAddress)
+	if err != nil {
+		return nil, err
+	}
+	uuidValue, _ := node["uuid"].(string)
+	if uuidValue == "" {
+		return nil, fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	}
+	path := "/nodes/" + url.PathEscape(uuidValue) + "/console"
+	if enabled != nil {
+		if _, _, err := client.request(http.MethodPut, path, map[string]interface{}{"enabled": *enabled}); err != nil {
+			return nil, fmt.Errorf("Ironic console transition failed: %w", err)
+		}
+	}
+	_, payload, err := client.request(http.MethodGet, path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("Ironic console state query failed: %w", err)
+	}
+	payload["uuid"] = uuidValue
+	payload["node_name"] = hostName
+	return payload, nil
+}

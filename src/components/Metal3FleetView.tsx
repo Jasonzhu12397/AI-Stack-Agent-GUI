@@ -256,6 +256,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
 
   // Selected Host for Details / SOL Console Drawer
   const [selectedHost, setSelectedHost] = useState<BareMetalHost | null>(null);
+  const [solConsoleBusy, setSolConsoleBusy] = useState<boolean>(false);
+  const [solConsoleText, setSolConsoleText] = useState<{ host: string; text: string } | null>(null);
 
   // BareMetalHost Onboarding Modal State
   const [showBmhOnboardModal, setShowBmhOnboardModal] = useState<boolean>(false);
@@ -1219,6 +1221,26 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       console.error('Sync Omni manifests failed:', err);
     } finally {
       setSyncingOmni(false);
+    }
+  };
+
+  const handleIronicConsole = async (hostName: string, enabled: boolean) => {
+    try {
+      setSolConsoleBusy(true);
+      const res = await safeJsonFetch(`/api/v1/metal3/bmh/${hostName}/console`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!res?.ok && res?.error) throw new Error(res.error.message || 'Ironic console transition failed');
+      const sol = await safeJsonFetch(`/api/v1/metal3/bmh/${hostName}/sol`);
+      setSolConsoleText({ host: hostName, text: sol?.sol || (res?.data?.console?.console_enabled ? '[Ironic] console enabled' : '[Ironic] console disabled') });
+      await fetchMetal3Data();
+    } catch (err: any) {
+      console.error('Ironic console failed:', err);
+      setSolConsoleText({ host: hostName, text: `[Ironic Console] ERROR: ${err?.message || 'console transition failed'}` });
+    } finally {
+      setSolConsoleBusy(false);
     }
   };
 
@@ -7364,15 +7386,38 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                         : 'Redirected Serial Console (SOL /dev/ttyS0)'}
                     </span>
                   </h3>
-                  <span className="text-[10px] text-slate-500 font-mono">Baud: 115200 8N1</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-slate-500 font-mono">Baud: 115200 8N1</span>
+                    <button
+                      type="button"
+                      disabled={solConsoleBusy}
+                      onClick={() => void handleIronicConsole(selectedHost.name, true)}
+                      className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[#3B5F82] text-[10px] font-mono flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Radio className={`w-3 h-3 ${solConsoleBusy ? 'animate-pulse' : ''}`} />
+                      {language === 'zh' ? '连接 Ironic 控制台' : 'Attach Ironic console'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={solConsoleBusy}
+                      onClick={() => void handleIronicConsole(selectedHost.name, false)}
+                      className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 text-[10px] font-mono cursor-pointer disabled:opacity-50"
+                    >
+                      {language === 'zh' ? '关闭' : 'Detach'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="bg-[#14171C] border border-[#232830] rounded-lg p-3 font-mono text-xs text-emerald-400 space-y-1.5 max-h-56 overflow-y-auto">
-                  {selectedHost.serial_console_recent?.map((line, i) => (
-                    <div key={i} className="leading-relaxed">
-                      {line}
-                    </div>
-                  ))}
+                  {solConsoleText?.host === selectedHost.name
+                    ? solConsoleText.text.split('\n').map((line, i) => (
+                        <div key={i} className="leading-relaxed whitespace-pre-wrap">{line}</div>
+                      ))
+                    : selectedHost.serial_console_recent?.map((line, i) => (
+                        <div key={i} className="leading-relaxed">
+                          {line}
+                        </div>
+                      ))}
                 </div>
               </div>
               {/* Real-time Redfish Telemetry Panel (Pure Go Engine) */}

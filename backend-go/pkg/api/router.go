@@ -2374,6 +2374,23 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "host": name, "sol": solText})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/bmh/{name}/console", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if _, ok := s.authorize(w, r, "BareMetalHost/"+name+"/Console", "HOST_MANAGE"); !ok {
+			return
+		}
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result, err := s.Metal3.SetSOLConsole(name, req.Enabled)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/bmh/{name}/telemetry", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		telem, err := s.Metal3.GetHostTelemetry(name)
