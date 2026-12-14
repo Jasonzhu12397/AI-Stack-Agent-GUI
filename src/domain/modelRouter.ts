@@ -615,12 +615,14 @@ export async function callOpenAICompatibleChatCompletion(params: {
     };
   }
 
-  const apiKey = env[model.api_key_env]?.trim();
+  const envKey = env[model.api_key_env]?.trim();
+  const vaultKey = params.env ? '' : vaultKeyForModel(model, env);
+  const apiKey = envKey || vaultKey;
   if (!apiKey) {
     return {
       ok: false,
       code: 'MODEL_API_KEY_MISSING',
-      reason: `未配置服务端环境变量 ${model.api_key_env}。请在 Secrets 中添加 ${model.api_key_env}，或切换至 Auto / Gemini 模型。`,
+      reason: `未配置 ${model.api_key_env}。请在“个人 Agent → AI Gateway”中选择对应模型并保存 API Key，或切换至 Auto / 已配置模型。`,
       retryable: false,
     };
   }
