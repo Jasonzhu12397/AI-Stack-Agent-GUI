@@ -83,7 +83,7 @@ function parseUrlLocation(pathname: string): ParsedLocation {
   if (clean === '/knowledge') {
     return { section: 'knowledge', conversationId: null, workspaceSubtab: 'dashboard' };
   }
-  return { section: 'chat', conversationId: null, workspaceSubtab: 'dashboard' };
+  return { section: 'workspace', conversationId: null, workspaceSubtab: 'dashboard' };
 }
 
 function AppContent() {
