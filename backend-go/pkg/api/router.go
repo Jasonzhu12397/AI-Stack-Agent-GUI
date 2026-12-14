@@ -15,6 +15,7 @@ import (
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/cni"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/connectors"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/dag"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fleet"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/mcp"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
@@ -28,6 +29,7 @@ type Server struct {
 	Store       *store.Store
 	Policy      *policy.PolicyEngine
 	Metal3      *metal3.Engine
+	Fleet       *fleet.Service
 	Connectors  *connectors.Registry
 	Telemetry   *telemetry.Collector
 	MCP         *mcp.Registry
@@ -40,6 +42,7 @@ func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Se
 		Store:       s,
 		Policy:      policy.NewPolicyEngine(),
 		Metal3:      m3,
+		Fleet:       fleet.New(m3, ""),
 		Connectors:  conn,
 		Telemetry:   telemetry.NewCollector(m3),
 		MCP:         mcp.NewRegistry(),
@@ -47,6 +50,7 @@ func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Se
 		Mux:         http.NewServeMux(),
 	}
 	srv.registerRoutes()
+	srv.registerFleetRoutes()
 	return srv
 }
 
@@ -975,12 +979,12 @@ func (s *Server) registerRoutes() {
 			}
 		default:
 			out = map[string]interface{}{
-				"tool_id":          id,
-				"policy_decision":  dec.Decision,
+				"tool_id":           id,
+				"policy_decision":   dec.Decision,
 				"required_approval": dec.RequiresApproval,
-				"plan_hash":        dec.RequiredPlanHash,
-				"sanitized_args":   policy.SanitizePayload(req.Args),
-				"executed_in_go":   true,
+				"plan_hash":         dec.RequiredPlanHash,
+				"sanitized_args":    policy.SanitizePayload(req.Args),
+				"executed_in_go":    true,
 			}
 		}
 
@@ -2678,18 +2682,18 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"success": true,
 			"files": map[string]interface{}{
-				"eph_main_go":       map[string]string{"path": "backend-go/cmd/eph-agent/main.go", "title": "Agent 1 Pod 入口 (cmd/eph-agent/main.go)", "language": "go", "role": "Eph-Node Bootstrap Agent Daemon", "content": readFileOrFallback([]string{"backend-go/cmd/eph-agent/main.go", "cmd/eph-agent/main.go"}, "package main")},
-				"eph_pkg_go":        map[string]string{"path": "backend-go/pkg/agent/ephnode/agent.go", "title": "Agent 1 核心守护逻辑 (pkg/agent/ephnode/agent.go)", "language": "go", "role": "Ironic Watchdog & Hardware Discovery Reconciler", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/agent.go"}, "package ephnode")},
-				"eph_dhcp_go":       map[string]string{"path": "backend-go/pkg/agent/ephnode/dhcp_monitor.go", "title": "Agent 1 DHCP/PXE 租约监控器 (pkg/agent/ephnode/dhcp_monitor.go)", "language": "go", "role": "Dnsmasq TFTP/PXE Lease Watchdog", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/dhcp_monitor.go"}, "package ephnode")},
-				"eph_probe_go":      map[string]string{"path": "backend-go/pkg/agent/ephnode/probe_server.go", "title": "Agent 1 Pod 探针与指标服务 (pkg/agent/ephnode/probe_server.go)", "language": "go", "role": "K8s Healthz / Readyz / Prometheus Metrics (:8081)", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/probe_server.go"}, "package ephnode")},
-				"target_main_go":    map[string]string{"path": "backend-go/cmd/target-agent/main.go", "title": "Agent 2 Pod 入口 (cmd/target-agent/main.go)", "language": "go", "role": "Target Cluster Lifecycle Daemon", "content": readFileOrFallback([]string{"backend-go/cmd/target-agent/main.go"}, "package main")},
-				"target_pkg_go":     map[string]string{"path": "backend-go/pkg/agent/target/agent.go", "title": "Agent 2 核心生命周期逻辑 (pkg/agent/target/agent.go)", "language": "go", "role": "CAPI MachinePool Reconciler & Multi-CNI Mesh Custodian", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/agent.go"}, "package target")},
-				"target_cni_go":     map[string]string{"path": "backend-go/pkg/agent/target/cni_mesh.go", "title": "Agent 2 Multi-CNI 网状拓扑编排 (pkg/agent/target/cni_mesh.go)", "language": "go", "role": "Multus + Calico + OVS + SR-IOV 200Gbps RoCEv2 Mesh", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/cni_mesh.go"}, "package target")},
-				"target_etcd_go":    map[string]string{"path": "backend-go/pkg/agent/target/etcd_verifier.go", "title": "Agent 2 Etcd Raft 法定人数校验器 (pkg/agent/target/etcd_verifier.go)", "language": "go", "role": "In-Pod Etcd Consensus & Leader Election Auditor", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/etcd_verifier.go"}, "package target")},
-				"target_probe_go":   map[string]string{"path": "backend-go/pkg/agent/target/probe_server.go", "title": "Agent 2 Pod 探针与指标服务 (pkg/agent/target/probe_server.go)", "language": "go", "role": "K8s Healthz / Readyz / Prometheus Metrics (:8082)", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/probe_server.go"}, "package target")},
+				"eph_main_go":        map[string]string{"path": "backend-go/cmd/eph-agent/main.go", "title": "Agent 1 Pod 入口 (cmd/eph-agent/main.go)", "language": "go", "role": "Eph-Node Bootstrap Agent Daemon", "content": readFileOrFallback([]string{"backend-go/cmd/eph-agent/main.go", "cmd/eph-agent/main.go"}, "package main")},
+				"eph_pkg_go":         map[string]string{"path": "backend-go/pkg/agent/ephnode/agent.go", "title": "Agent 1 核心守护逻辑 (pkg/agent/ephnode/agent.go)", "language": "go", "role": "Ironic Watchdog & Hardware Discovery Reconciler", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/agent.go"}, "package ephnode")},
+				"eph_dhcp_go":        map[string]string{"path": "backend-go/pkg/agent/ephnode/dhcp_monitor.go", "title": "Agent 1 DHCP/PXE 租约监控器 (pkg/agent/ephnode/dhcp_monitor.go)", "language": "go", "role": "Dnsmasq TFTP/PXE Lease Watchdog", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/dhcp_monitor.go"}, "package ephnode")},
+				"eph_probe_go":       map[string]string{"path": "backend-go/pkg/agent/ephnode/probe_server.go", "title": "Agent 1 Pod 探针与指标服务 (pkg/agent/ephnode/probe_server.go)", "language": "go", "role": "K8s Healthz / Readyz / Prometheus Metrics (:8081)", "content": readFileOrFallback([]string{"backend-go/pkg/agent/ephnode/probe_server.go"}, "package ephnode")},
+				"target_main_go":     map[string]string{"path": "backend-go/cmd/target-agent/main.go", "title": "Agent 2 Pod 入口 (cmd/target-agent/main.go)", "language": "go", "role": "Target Cluster Lifecycle Daemon", "content": readFileOrFallback([]string{"backend-go/cmd/target-agent/main.go"}, "package main")},
+				"target_pkg_go":      map[string]string{"path": "backend-go/pkg/agent/target/agent.go", "title": "Agent 2 核心生命周期逻辑 (pkg/agent/target/agent.go)", "language": "go", "role": "CAPI MachinePool Reconciler & Multi-CNI Mesh Custodian", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/agent.go"}, "package target")},
+				"target_cni_go":      map[string]string{"path": "backend-go/pkg/agent/target/cni_mesh.go", "title": "Agent 2 Multi-CNI 网状拓扑编排 (pkg/agent/target/cni_mesh.go)", "language": "go", "role": "Multus + Calico + OVS + SR-IOV 200Gbps RoCEv2 Mesh", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/cni_mesh.go"}, "package target")},
+				"target_etcd_go":     map[string]string{"path": "backend-go/pkg/agent/target/etcd_verifier.go", "title": "Agent 2 Etcd Raft 法定人数校验器 (pkg/agent/target/etcd_verifier.go)", "language": "go", "role": "In-Pod Etcd Consensus & Leader Election Auditor", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/etcd_verifier.go"}, "package target")},
+				"target_probe_go":    map[string]string{"path": "backend-go/pkg/agent/target/probe_server.go", "title": "Agent 2 Pod 探针与指标服务 (pkg/agent/target/probe_server.go)", "language": "go", "role": "K8s Healthz / Readyz / Prometheus Metrics (:8082)", "content": readFileOrFallback([]string{"backend-go/pkg/agent/target/probe_server.go"}, "package target")},
 				"proto_handshake_go": map[string]string{"path": "backend-go/pkg/agent/protocol/handshake.go", "title": "双 Agent 安全握手与 CRD 验签协议 (pkg/agent/protocol/handshake.go)", "language": "go", "role": "Cryptographic SHA-256 Dual-Agent Handover Protocol", "content": readFileOrFallback([]string{"backend-go/pkg/agent/protocol/handshake.go"}, "package protocol")},
-				"eph_pod_yaml":      map[string]string{"path": "backend-go/deploy/eph-agent-pod.yaml", "title": "Agent 1 Kubernetes Pod 资源编排 (Pod YAML)", "language": "yaml", "role": "Ephemeral Node Pod Manifest", "content": readFileOrFallback([]string{"backend-go/deploy/eph-agent-pod.yaml"}, "apiVersion: v1")},
-				"target_ds_yaml":    map[string]string{"path": "backend-go/deploy/target-agent-daemonset.yaml", "title": "Agent 2 Kubernetes DaemonSet 资源编排 (DaemonSet YAML)", "language": "yaml", "role": "Target Cluster CAPI DaemonSet Manifest", "content": readFileOrFallback([]string{"backend-go/deploy/target-agent-daemonset.yaml"}, "apiVersion: apps/v1")},
+				"eph_pod_yaml":       map[string]string{"path": "backend-go/deploy/eph-agent-pod.yaml", "title": "Agent 1 Kubernetes Pod 资源编排 (Pod YAML)", "language": "yaml", "role": "Ephemeral Node Pod Manifest", "content": readFileOrFallback([]string{"backend-go/deploy/eph-agent-pod.yaml"}, "apiVersion: v1")},
+				"target_ds_yaml":     map[string]string{"path": "backend-go/deploy/target-agent-daemonset.yaml", "title": "Agent 2 Kubernetes DaemonSet 资源编排 (DaemonSet YAML)", "language": "yaml", "role": "Target Cluster CAPI DaemonSet Manifest", "content": readFileOrFallback([]string{"backend-go/deploy/target-agent-daemonset.yaml"}, "apiVersion: apps/v1")},
 			},
 		})
 	})
@@ -2813,13 +2817,13 @@ func (s *Server) registerRoutes() {
 		}
 		if parsed == nil {
 			parsed = map[string]interface{}{
-				"schema_version":         "metal3-offline-source-lock/v1",
-				"policy":                 "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
-				"local_oci_registry":     "registry.metal3.local:5000",
-				"local_clusterctl_repo":  "file:///opt/metal3/offline-repo/cluster-api",
-				"go_toolchain":           "1.22",
-				"go_build_flags":         "-mod=vendor",
-				"goproxy_offline":        "off",
+				"schema_version":        "metal3-offline-source-lock/v1",
+				"policy":                "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
+				"local_oci_registry":    "registry.metal3.local:5000",
+				"local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
+				"go_toolchain":          "1.22",
+				"go_build_flags":        "-mod=vendor",
+				"goproxy_offline":       "off",
 			}
 		}
 		parsed["simulation_baseline"] = true
@@ -2894,12 +2898,12 @@ func (s *Server) registerRoutes() {
 			"success":             true,
 			"simulation_baseline": true,
 			"data": map[string]interface{}{
-				"simulation_baseline":  true,
-				"local_oci_registry":   "registry.metal3.local:5000",
-				"ironic_http_root":     "http://10.240.10.20:6180/images",
-				"cdi_storage_class":    "rook-ceph-rbd-external",
+				"simulation_baseline":   true,
+				"local_oci_registry":    "registry.metal3.local:5000",
+				"ironic_http_root":      "http://10.240.10.20:6180/images",
+				"cdi_storage_class":     "rook-ceph-rbd-external",
 				"github_access_allowed": false,
-				"manifest":             parsed,
+				"manifest":              parsed,
 			},
 		})
 	})

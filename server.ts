@@ -131,7 +131,6 @@ async function startServer() {
         targetPath.startsWith('/api/v1/personal-agent') ||
         targetPath.startsWith('/api/v1/runs/run_chat_') ||
         targetPath.startsWith('/api/v1/runs/run_seed_chat_') ||
-        targetPath.startsWith('/api/v1/metal3') ||
         (hasBearerToken &&
           (targetPath.startsWith('/api/v1/principals/me') ||
             targetPath.startsWith('/api/v1/members') ||

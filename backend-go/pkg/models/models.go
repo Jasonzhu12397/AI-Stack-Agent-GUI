@@ -363,25 +363,27 @@ type AuditEvent struct {
 
 // BareMetalHost represents a physical server managed by Metal3 & Ironic.
 type BareMetalHost struct {
-	Name                       string                 `json:"name"`
-	RackLocation               string                 `json:"rack_location"`
-	BMCAddress                 string                 `json:"bmc_address"`
-	BMCProtocol                string                 `json:"bmc_protocol"`
-	BootMACAddress             string                 `json:"boot_mac_address"`
-	PowerStatus                string                 `json:"power_status"`        // "ON" | "OFF" | "REBOOTING"
-	ProvisioningStatus         string                 `json:"provisioning_status"` // "Available" | "Provisioning" | "ActiveInCluster" | "Degraded" | "Provisioning Failed"
-	AssignedRole               string                 `json:"assigned_role"`       // "control-plane" | "worker-gpu" | "worker-compute"
-	TargetClusterID            *string                `json:"target_cluster_id,omitempty"`
-	K8sVersion                 string                 `json:"k8s_version"`
-	TargetK8sVersion           string                 `json:"target_k8s_version,omitempty"`
-	UpgradeStatus              string                 `json:"upgrade_status"`
-	BootImage                  string                 `json:"boot_image,omitempty"`
-	ProvisioningProgressPercent int                   `json:"provisioning_progress_percent"`
-	Hardware                   map[string]interface{} `json:"hardware"`
-	Sensors                    map[string]interface{} `json:"sensors"`
-	IPAddresses                map[string]string      `json:"ip_addresses"`
-	SerialConsoleRecent        []string               `json:"serial_console_recent"`
-	UpdatedAt                  time.Time              `json:"updated_at"`
+	Name                        string                 `json:"name"`
+	RackLocation                string                 `json:"rack_location"`
+	BMCAddress                  string                 `json:"bmc_address"`
+	BMCProtocol                 string                 `json:"bmc_protocol"`
+	BootMACAddress              string                 `json:"boot_mac_address"`
+	PowerStatus                 string                 `json:"power_status"`        // "ON" | "OFF" | "REBOOTING"
+	ProvisioningStatus          string                 `json:"provisioning_status"` // "Available" | "Provisioning" | "ActiveInCluster" | "Degraded" | "Provisioning Failed"
+	AssignedRole                string                 `json:"assigned_role"`       // "control-plane" | "worker-gpu" | "worker-compute"
+	TargetClusterID             *string                `json:"target_cluster_id,omitempty"`
+	K8sVersion                  string                 `json:"k8s_version"`
+	TargetK8sVersion            string                 `json:"target_k8s_version,omitempty"`
+	UpgradeStatus               string                 `json:"upgrade_status"`
+	BootImage                   string                 `json:"boot_image,omitempty"`
+	ProvisioningProgressPercent int                    `json:"provisioning_progress_percent"`
+	LifecycleState              string                 `json:"lifecycle_state,omitempty"`
+	FirmwareVersion             string                 `json:"firmware_version,omitempty"`
+	Hardware                    map[string]interface{} `json:"hardware"`
+	Sensors                     map[string]interface{} `json:"sensors"`
+	IPAddresses                 map[string]string      `json:"ip_addresses"`
+	SerialConsoleRecent         []string               `json:"serial_console_recent"`
+	UpdatedAt                   time.Time              `json:"updated_at"`
 }
 
 // HostAlert represents proactive hardware/provisioning failures.
@@ -680,24 +682,24 @@ type NodeUpgradeState struct {
 
 // ClusterUpgradeJob tracks cluster-level Kubernetes version reconciliation state.
 type ClusterUpgradeJob struct {
-	ID                 string               `json:"id"`
-	ClusterID          string               `json:"cluster_id"`
-	IsUpgrading        bool                 `json:"is_upgrading"`
-	CurrentVersion     string               `json:"current_version"`
-	TargetVersion      string               `json:"target_version"`
-	Policy             string               `json:"policy"` // "rolling" | "canary" | "batch"
-	DrainTimeout       int                  `json:"drain_timeout"`
-	Status             string               `json:"status"` // "READY" | "UPGRADING_VERSION" | "FAILED"
-	CurrentStepIndex   int                  `json:"current_step_index"`
-	TotalNodes         int                  `json:"total_nodes"`
-	UpgradedNodesCount int                  `json:"upgraded_nodes_count"`
-	ReconcileCount     int                  `json:"reconcile_count"`
-	TargetNodes        []string             `json:"target_nodes"`
-	NodeStates         []NodeUpgradeState   `json:"node_states"`
-	Steps              []UpgradeStepStatus  `json:"steps"`
-	TriggeredBy        string               `json:"triggered_by"`
-	StartedAt          time.Time            `json:"started_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
-	CompletedAt        *time.Time           `json:"completed_at,omitempty"`
-	LastError          string               `json:"last_error,omitempty"`
+	ID                 string              `json:"id"`
+	ClusterID          string              `json:"cluster_id"`
+	IsUpgrading        bool                `json:"is_upgrading"`
+	CurrentVersion     string              `json:"current_version"`
+	TargetVersion      string              `json:"target_version"`
+	Policy             string              `json:"policy"` // "rolling" | "canary" | "batch"
+	DrainTimeout       int                 `json:"drain_timeout"`
+	Status             string              `json:"status"` // "READY" | "UPGRADING_VERSION" | "FAILED"
+	CurrentStepIndex   int                 `json:"current_step_index"`
+	TotalNodes         int                 `json:"total_nodes"`
+	UpgradedNodesCount int                 `json:"upgraded_nodes_count"`
+	ReconcileCount     int                 `json:"reconcile_count"`
+	TargetNodes        []string            `json:"target_nodes"`
+	NodeStates         []NodeUpgradeState  `json:"node_states"`
+	Steps              []UpgradeStepStatus `json:"steps"`
+	TriggeredBy        string              `json:"triggered_by"`
+	StartedAt          time.Time           `json:"started_at"`
+	UpdatedAt          time.Time           `json:"updated_at"`
+	CompletedAt        *time.Time          `json:"completed_at,omitempty"`
+	LastError          string              `json:"last_error,omitempty"`
 }

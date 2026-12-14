@@ -60,18 +60,18 @@ func NewEngine() *Engine {
 				"control_plane_uplink":  "10.200.0.0/24 (VLAN 200 - AI Studio Control Plane mTLS)",
 			},
 			"eph_live_os": map[string]interface{}{
-				"os_name":                "EPH-Live OS",
-				"version":                "v2.4.0-ramdisk",
-				"boot_mode":              "iPXE toram / VirtualMedia ISO (rd.live.ram=1)",
-				"root_fs":                "squashfs + overlayfs on tmpfs",
-				"ram_tmpfs_total_gb":     90,
-				"ram_tmpfs_used_mb":      1420,
-				"disk_write_bytes":       0,
-				"ai_agent_pod_mode":      "In-Memory Static Pod (metal3-eph-agent-inmem)",
-				"pod_volume_medium":      "Memory (emptyDir tmpfs · 512Mi)",
-				"image_pull_policy":      "Never (Preloaded Offline OCI Tar)",
-				"offline_repo_path":      "deploy/metal3-offline",
-				"git_clone_required":     false,
+				"os_name":            "EPH-Live OS",
+				"version":            "v2.4.0-ramdisk",
+				"boot_mode":          "iPXE toram / VirtualMedia ISO (rd.live.ram=1)",
+				"root_fs":            "squashfs + overlayfs on tmpfs",
+				"ram_tmpfs_total_gb": 90,
+				"ram_tmpfs_used_mb":  1420,
+				"disk_write_bytes":   0,
+				"ai_agent_pod_mode":  "In-Memory Static Pod (metal3-eph-agent-inmem)",
+				"pod_volume_medium":  "Memory (emptyDir tmpfs · 512Mi)",
+				"image_pull_policy":  "Never (Preloaded Offline OCI Tar)",
+				"offline_repo_path":  "deploy/metal3-offline",
+				"git_clone_required": false,
 			},
 			"components": []map[string]interface{}{
 				{"name": "eph-live-os (tmpfs + overlayfs)", "version": "v2.4.0", "status": "Running", "details": "Pure in-memory ephemeral OS loaded via iPXE toram / ISO with zero local disk writes"},
@@ -572,7 +572,7 @@ func (e *Engine) seed() {
 				Detail:      "Target cluster cluster-prod-gpu-k8s 100% operational in 98 seconds. Talos Omni-grade readiness.",
 			},
 		},
-		Manifests: e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.31.2"),
+		Manifests:       e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.31.2"),
 		ActiveDualAgent: e.dualAgentStatus,
 	}
 }
@@ -583,10 +583,10 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	defer e.mu.RUnlock()
 
 	return map[string]interface{}{
-		"eph_node":    e.ephNodeState,
-		"hosts_total": len(e.hosts),
+		"eph_node":     e.ephNodeState,
+		"hosts_total":  len(e.hosts),
 		"alerts_count": len(e.alerts),
-		"clusters":    e.clusters,
+		"clusters":     e.clusters,
 	}
 }
 
@@ -762,11 +762,11 @@ func (e *Engine) TriggerPivot(clusterID string) map[string]interface{} {
 	e.dualAgentStatus.SyncedAt = time.Now()
 
 	return map[string]interface{}{
-		"success":    true,
-		"cluster_id": clusterID,
+		"success":     true,
+		"cluster_id":  clusterID,
 		"pivot_phase": "PIVOT_TRANSFER",
-		"status":     "SELF_HOSTED",
-		"timestamp":  time.Now().Format(time.RFC3339),
+		"status":      "SELF_HOSTED",
+		"timestamp":   time.Now().Format(time.RFC3339),
 	}
 }
 
@@ -877,16 +877,16 @@ func (e *Engine) GetAgentStatus() map[string]interface{} {
 	defer e.mu.RUnlock()
 
 	return map[string]interface{}{
-		"agent_id":            "agent-bootstrap-eph-01",
-		"version":             "v2.4.0-metal3-bmo",
-		"status":              "ONLINE",
-		"heartbeat":           time.Now().Format(time.RFC3339),
-		"ironic_state":        "HEALTHY",
-		"bmo_reconciles_sec":  42,
-		"dhcp_leases_active":  15,
-		"cpu_usage_percent":   1.4,
-		"mem_rss_mb":          28,
-		"eph_node":            e.ephNodeState,
+		"agent_id":           "agent-bootstrap-eph-01",
+		"version":            "v2.4.0-metal3-bmo",
+		"status":             "ONLINE",
+		"heartbeat":          time.Now().Format(time.RFC3339),
+		"ironic_state":       "HEALTHY",
+		"bmo_reconciles_sec": 42,
+		"dhcp_leases_active": 15,
+		"cpu_usage_percent":  1.4,
+		"mem_rss_mb":         28,
+		"eph_node":           e.ephNodeState,
 		"active_tasks": []string{
 			"Ironic Conductor Watchdog",
 			"Dnsmasq TFTP Lease Monitor",
@@ -921,11 +921,11 @@ bmh-worker-k8s-02   ActiveInCluster   ON      worker-gpu      cluster-prod-gpu-k
 	}
 
 	return map[string]interface{}{
-		"command":    cmd,
-		"exit_code":  0,
-		"timestamp":  timestamp,
-		"stdout":     stdout,
-		"stderr":     "",
+		"command":   cmd,
+		"exit_code": 0,
+		"timestamp": timestamp,
+		"stdout":    stdout,
+		"stderr":    "",
 	}
 }
 
@@ -1472,12 +1472,12 @@ func (e *Engine) TestCNIConnectivity() map[string]interface{} {
 				"isolation":     "Isolated L2 DPDK vSwitch Broadcast Domain Verified",
 			},
 			"dpdk": map[string]interface{}{
-				"status":       "HEALTHY",
-				"pmd_driver":   "vfio-pci (DPDK 24.11 LTS)",
-				"hugepages":    "8x 1Gi HugePages Locked",
-				"active_vfs":   "net2 (PF0 VF-0) + ovs-dpdk vhost0",
-				"latency_ms":   0.0018,
-				"throughput":   "100.0 Gbps Zero-Copy PMD",
+				"status":     "HEALTHY",
+				"pmd_driver": "vfio-pci (DPDK 24.11 LTS)",
+				"hugepages":  "8x 1Gi HugePages Locked",
+				"active_vfs": "net2 (PF0 VF-0) + ovs-dpdk vhost0",
+				"latency_ms": 0.0018,
+				"throughput": "100.0 Gbps Zero-Copy PMD",
 			},
 			"sriov": map[string]interface{}{
 				"status":      "HEALTHY",
@@ -1591,7 +1591,7 @@ func (e *Engine) TriggerOmniDeploy(req *models.OmniDeployRequest) models.OmniDep
 				Detail:      fmt.Sprintf("Cluster %s is 100%% operational in 98 seconds. Talos Omni-grade instant deployment achieved.", cName),
 			},
 		},
-		Manifests: e.generateDeclarativeManifests(cName, k8sVer),
+		Manifests:       e.generateDeclarativeManifests(cName, k8sVer),
 		ActiveDualAgent: e.dualAgentStatus,
 	}
 
@@ -2495,3 +2495,50 @@ func (e *Engine) GetPodDaemonsTelemetry() map[string]interface{} {
 	}
 }
 
+// SetLifecycleState records the fleet lifecycle phase used by the advanced
+// fleet review endpoints. It deliberately keeps provisioning state separate.
+func (e *Engine) SetLifecycleState(hostName, state string) (*models.BareMetalHost, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists := e.hosts[hostName]
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	host.LifecycleState = state
+	host.UpdatedAt = time.Now()
+	return host, nil
+}
+
+// SetBootImage updates the iPXE/VirtualMedia boot target and moves the host
+// into the provisioning lifecycle, matching the first-generation fleet API.
+func (e *Engine) SetBootImage(hostName, image string) (*models.BareMetalHost, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists := e.hosts[hostName]
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	host.BootImage = image
+	host.ProvisioningStatus = "Provisioning"
+	host.PowerStatus = "REBOOTING"
+	host.ProvisioningProgressPercent = 15
+	host.LifecycleState = "PROVISIONING"
+	host.UpdatedAt = time.Now()
+	host.SerialConsoleRecent = append([]string{
+		fmt.Sprintf("[SOL %s] One-shot PXE boot target set to %s", hostName, image),
+	}, host.SerialConsoleRecent...)
+	return host, nil
+}
+
+// SetFirmwareVersion records a completed firmware upgrade result.
+func (e *Engine) SetFirmwareVersion(hostName, version string) (*models.BareMetalHost, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists := e.hosts[hostName]
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	host.FirmwareVersion = version
+	host.UpdatedAt = time.Now()
+	return host, nil
+}
