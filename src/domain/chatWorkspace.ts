@@ -1345,6 +1345,7 @@ export class ChatWorkspaceEngine {
       prompt: cleanContent,
       tools: requestedTools,
       models: SEEDED_MODELS,
+      tenantId: principal.tenant_id,
     });
     const modelId =
       routeDecision.requestedModelId === 'auto'
@@ -1608,6 +1609,7 @@ export class ChatWorkspaceEngine {
         attachments,
         knowledgeRefs,
         skillsUsed,
+        tenantId: principal.tenant_id,
         toolsUsed: requestedTools,
         personalAgentId: personalCtx.profile.id,
       });
@@ -1800,6 +1802,7 @@ export class ChatWorkspaceEngine {
     skillsUsed: string[];
     toolsUsed: string[];
     personalAgentId?: string;
+    tenantId?: string;
   }) {
     const { state, assistantMsg, conv, routeDecision } = params;
     const startMs = Date.now();
@@ -1896,6 +1899,7 @@ export class ChatWorkspaceEngine {
       prompt: params.prompt,
       systemPrompt: params.systemPrompt,
       history: params.history,
+      tenantId: params.tenantId,
       signal: state.abortController?.signal,
       onDelta: (delta) => {
         if (state.cancelled) return;
@@ -1950,6 +1954,7 @@ export class ChatWorkspaceEngine {
           prompt: params.prompt,
           systemPrompt: params.systemPrompt,
           history: params.history,
+          tenantId: params.tenantId,
           signal: state.abortController?.signal,
           onDelta: (delta) => {
             if (state.cancelled) return;

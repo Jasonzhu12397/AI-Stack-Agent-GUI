@@ -42,6 +42,7 @@ export interface PersonalWechatMessage {
 }
 
 interface StoredState {
+  tenant_id?: string;
   policy: PersonalWechatPolicy;
   account: {
     id: string;
@@ -150,7 +151,7 @@ export class PersonalWechatService {
         url_host: this.safeHost(this.state.bridge.url),
         token_configured: Boolean(this.state.bridge.token),
       },
-      ai_gateway: globalAiGateway.getStatus(),
+      ai_gateway: globalAiGateway.getStatus(principal.tenant_id),
       messages: this.state.messages.slice(-60).reverse(),
       stats: {
         inbound_today: todayMessages.filter((m) => m.direction === 'INBOUND').length,
@@ -182,6 +183,10 @@ export class PersonalWechatService {
     if (!['PLATFORM_ADMIN', 'CONNECTOR_ADMIN', 'APP_DEVELOPER'].includes(principal.role)) {
       return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Only administrators can configure personal WeChat hosting.' };
     }
+    if (this.state.tenant_id && this.state.tenant_id !== principal.tenant_id) {
+      return { ok: false, status: 403, code: 'TENANT_MISMATCH', message: 'Personal WeChat hosting is bound to a different tenant.' };
+    }
+    this.state.tenant_id = principal.tenant_id;
     if (typeof input.bridge_url === 'string') {
       const url = input.bridge_url.trim();
       if (url) {
@@ -564,6 +569,7 @@ export class PersonalWechatService {
         this.saveToDisk();
         processed += 1;
         const ai = await globalAiGateway.generate({
+          tenantId: this.state.tenant_id,
           provider: this.state.policy.model_id !== 'auto' ? this.state.policy.model_id : undefined,
           messages: this.buildReplyMessages(inbound),
           temperature: 0.5,

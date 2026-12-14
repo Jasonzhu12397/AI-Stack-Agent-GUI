@@ -1332,12 +1332,14 @@ export class QuantumAgentEngine {
         executionMode: 'auto',
         prompt,
         models: params.models,
+        tenantId: params.tenant_id,
       });
 
       if (decision.liveConfigured && decision.selectedProvider !== 'FAKE') {
         const llmRes = await streamUnifiedModelCompletion({
           decision,
           models: params.models,
+          tenantId: params.tenant_id,
           systemPrompt: [
             'You are Qubit, a Quantum Computing AI Architect.',
             `Output ONLY valid JSON matching: {"name": string, "num_qubits": 1..6, "analysis": string, "gates": [{"gate": "H|X|Y|Z|S|T|RX|RY|RZ|CNOT|CZ|SWAP", "targets": number[], "controls"?: number[], "theta"?: number}]}.`,

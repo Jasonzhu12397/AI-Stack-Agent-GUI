@@ -186,6 +186,7 @@ async function executeGovernedLlmStep(params: {
   requestedMode?: 'auto' | 'live' | 'sandbox';
   prompt: string;
   systemPrompt?: string;
+  tenantId?: string;
 }): Promise<
   | {
       ok: true;
@@ -219,6 +220,7 @@ async function executeGovernedLlmStep(params: {
     executionMode: 'auto',
     prompt: params.prompt,
     models,
+    tenantId: params.tenantId,
   });
 
   const forceLive = params.requestedMode === 'live';
@@ -243,6 +245,7 @@ async function executeGovernedLlmStep(params: {
       prompt: params.prompt,
       systemPrompt: params.systemPrompt,
       models,
+      tenantId: params.tenantId,
     });
     const durationMs = Math.max(1, Date.now() - startedAt);
     if (!liveRes.ok) {
@@ -1147,8 +1150,8 @@ apiRouter.post('/auth/oauth/exchange', (req: Request, res: Response) => {
 });
 
 // 4. Models & Providers (Auto Router + OpenAI / Qwen / Doubao / DeepSeek / Gemini / Sandbox)
-apiRouter.get('/models', (_req: Request, res: Response) => {
-  res.json({ data: enrichModelsWithEnv(Array.from(globalStore.models.values())) });
+apiRouter.get('/models', (req: Request, res: Response) => {
+  res.json({ data: enrichModelsWithEnv(Array.from(globalStore.models.values()), process.env, (req as any).principal?.tenant_id) });
 });
 
 apiRouter.post('/models/route-preview', (req: Request, res: Response) => {
@@ -1159,6 +1162,7 @@ apiRouter.post('/models/route-preview', (req: Request, res: Response) => {
     prompt: String(prompt || ''),
     tools: Array.isArray(tools) ? tools : [],
     models: Array.from(globalStore.models.values()),
+    tenantId: (req as any).principal?.tenant_id,
   });
   res.json({ data: decision });
 });
@@ -2411,6 +2415,7 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
     requestedMode,
     prompt: inputQuery,
     systemPrompt: version.system_prompt,
+    tenantId: (req as any).principal?.tenant_id,
   });
 
   if (llmRes.ok === false) {
@@ -2988,6 +2993,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           requestedMode,
           prompt: promptText,
           systemPrompt: `You are executing DAG node '${node.name}' inside workflow '${wf.name}'.`,
+          tenantId: (req as any).principal?.tenant_id,
         });
 
         if (llmRes.ok === false) {

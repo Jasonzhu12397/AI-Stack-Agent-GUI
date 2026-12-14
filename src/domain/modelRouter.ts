@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { ModelConfig } from '../contracts/types';
-import { globalAiGateway } from './aiGateway';
+import { globalAiGateway, isBootstrapTenant } from './aiGateway';
 
 export const SEEDED_MODELS: ModelConfig[] = [
   {
@@ -249,29 +249,37 @@ const MODEL_PROVIDER_TO_GATEWAY: Record<string, string> = {
   QWEN: 'qwen',
 };
 
-function gatewayRuntimeForModel(model: ModelConfig, env: Record<string, string | undefined>) {
+function gatewayRuntimeForModel(model: ModelConfig, env: Record<string, string | undefined>, tenantId?: string) {
   // Custom env objects are explicit caller/test credentials. The production
   // runtime uses process.env, where the server-side AI Gateway Vault is a valid
   // second credential source.
   if (env !== process.env) return null;
   const gatewayId = MODEL_PROVIDER_TO_GATEWAY[model.provider];
-  return gatewayId ? globalAiGateway.getRuntimeConfig(gatewayId) : null;
+  if (!tenantId) return null;
+  return gatewayId ? globalAiGateway.getRuntimeConfig(gatewayId, tenantId) : null;
 }
 
-function vaultKeyForModel(model: ModelConfig, env: Record<string, string | undefined>): string {
-  return gatewayRuntimeForModel(model, env)?.apiKey || '';
+function vaultKeyForModel(model: ModelConfig, env: Record<string, string | undefined>, tenantId?: string): string {
+  return gatewayRuntimeForModel(model, env, tenantId)?.apiKey || '';
+}
+
+function envCredentialAllowed(tenantId?: string): boolean {
+  // Production callers always supply a tenant. Environment keys are a
+  // bootstrap-only secret so one tenant can never spend another tenant's quota.
+  return tenantId === undefined || isBootstrapTenant(tenantId);
 }
 
 export function enrichModelsWithEnv(
   models: ModelConfig[],
   env: Record<string, string | undefined> = process.env,
+  tenantId?: string,
 ): ModelConfig[] {
   return models.map((m) => {
     if (m.provider === 'AUTO' || m.provider === 'FAKE' || m.is_fake) {
       return { ...m, configured: true };
     }
-    const envKey = m.api_key_env ? Boolean(env[m.api_key_env]?.trim()) : false;
-    const runtime = gatewayRuntimeForModel(m, env);
+    const envKey = m.api_key_env && envCredentialAllowed(tenantId) ? Boolean(env[m.api_key_env]?.trim()) : false;
+    const runtime = gatewayRuntimeForModel(m, env, tenantId);
     const keyConfigured = envKey || Boolean(runtime?.apiKey);
     return {
       ...m,
@@ -302,11 +310,13 @@ export function resolveModelRoute(params: {
   tools?: string[];
   models?: ModelConfig[];
   env?: Record<string, string | undefined>;
+  tenantId?: string;
 }): ModelRouteDecision {
   const env = params.env || process.env;
   const catalog = enrichModelsWithEnv(
     params.models && params.models.length > 0 ? params.models : SEEDED_MODELS,
     env,
+    params.tenantId,
   );
   const rawRequested = (params.requestedModelId || 'auto').trim() || 'auto';
   const requestedId =
@@ -608,6 +618,7 @@ export async function callOpenAICompatibleChatCompletion(params: {
   history?: UnifiedChatMessage[];
   models?: ModelConfig[];
   env?: Record<string, string | undefined>;
+  tenantId?: string;
   fetchImpl?: typeof fetch;
   onDelta?: (delta: string) => void;
   signal?: AbortSignal;
@@ -625,8 +636,8 @@ export async function callOpenAICompatibleChatCompletion(params: {
     };
   }
 
-  const envKey = env[model.api_key_env]?.trim();
-  const gatewayRuntime = gatewayRuntimeForModel(model, env);
+  const envKey = envCredentialAllowed(params.tenantId) ? env[model.api_key_env]?.trim() : '';
+  const gatewayRuntime = gatewayRuntimeForModel(model, env, params.tenantId);
   const apiKey = envKey || gatewayRuntime?.apiKey || '';
   if (!apiKey) {
     return {
@@ -831,14 +842,15 @@ export async function callGeminiChatCompletion(params: {
   systemPrompt?: string;
   history?: UnifiedChatMessage[];
   env?: Record<string, string | undefined>;
+  tenantId?: string;
   onDelta?: (delta: string) => void;
   signal?: AbortSignal;
 }): Promise<UnifiedModelResult> {
   const env = params.env || process.env;
-  const envKey = env.GEMINI_API_KEY?.trim();
+  const envKey = envCredentialAllowed(params.tenantId) ? env.GEMINI_API_KEY?.trim() : '';
   // Explicit env objects are used by tests and callers that supply their own credentials.
   // Only the production process falls back to the server-side AI Gateway vault.
-  const gatewayRuntime = gatewayRuntimeForModel({ provider: 'GOOGLE_GEMINI' } as ModelConfig, env);
+  const gatewayRuntime = gatewayRuntimeForModel({ provider: 'GOOGLE_GEMINI' } as ModelConfig, env, params.tenantId);
   const apiKey = envKey || gatewayRuntime?.apiKey || '';
   if (!apiKey) {
     return {
@@ -1079,6 +1091,7 @@ export async function streamUnifiedModelCompletion(params: {
   history?: UnifiedChatMessage[];
   models?: ModelConfig[];
   env?: Record<string, string | undefined>;
+  tenantId?: string;
   fetchImpl?: typeof fetch;
   onDelta?: (delta: string) => void;
   signal?: AbortSignal;
@@ -1090,6 +1103,7 @@ export async function streamUnifiedModelCompletion(params: {
       systemPrompt: params.systemPrompt,
       history: params.history,
       env: params.env,
+      tenantId: params.tenantId,
       onDelta: params.onDelta,
       signal: params.signal,
     });

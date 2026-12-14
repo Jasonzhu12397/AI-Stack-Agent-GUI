@@ -84,6 +84,20 @@ function normalizeBaseUrl(baseUrl: string): string {
   return String(baseUrl || '').trim().replace(/\/$/, '');
 }
 
+const DEFAULT_BOOTSTRAP_TENANT_ID = 'tenant_acme_corp';
+
+export function isBootstrapTenant(tenantId: string | undefined): boolean {
+  return Boolean(tenantId) && String(tenantId).trim() === bootstrapTenantId();
+}
+
+function bootstrapTenantId(): string {
+  return String(process.env.AI_GATEWAY_BOOTSTRAP_TENANT_ID || DEFAULT_BOOTSTRAP_TENANT_ID).trim() || DEFAULT_BOOTSTRAP_TENANT_ID;
+}
+
+function tenantConfigKey(tenantId: string, providerId: string): string {
+  return `${String(tenantId || '').trim()}\u0000${String(providerId || '').trim().toLowerCase()}`;
+}
+
 function openAiCompletionUrl(baseUrl: string): string {
   const base = normalizeBaseUrl(baseUrl);
   if (/\/chat\/completions$/i.test(base)) return base;
@@ -106,8 +120,19 @@ export class AiGatewayService {
     if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
     try {
       const parsed = JSON.parse(fs.readFileSync(this.persistFilePath, 'utf-8')) as Record<string, any>;
-      for (const [provider, value] of Object.entries(parsed.providers || {})) {
-        if (value && typeof value === 'object') this.configs.set(provider, value as StoredAiProviderConfig);
+      if (parsed.tenants && typeof parsed.tenants === 'object') {
+        for (const [tenantId, tenantValue] of Object.entries(parsed.tenants)) {
+          if (!tenantValue || typeof tenantValue !== 'object') continue;
+          for (const [provider, value] of Object.entries((tenantValue as any).providers || {})) {
+            if (value && typeof value === 'object') this.configs.set(tenantConfigKey(tenantId, provider), value as StoredAiProviderConfig);
+          }
+        }
+      } else {
+        // Legacy vaults were global. Keep them private to the bootstrap tenant
+        // instead of leaking every provider key to every tenant.
+        for (const [provider, value] of Object.entries(parsed.providers || {})) {
+          if (value && typeof value === 'object') this.configs.set(tenantConfigKey(bootstrapTenantId(), provider), value as StoredAiProviderConfig);
+        }
       }
       this.lastSavedAt = typeof parsed.saved_at === 'string' ? parsed.saved_at : null;
     } catch {
@@ -119,9 +144,16 @@ export class AiGatewayService {
     if (!this.persistFilePath) return;
     try {
       fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
-      const providers: Record<string, StoredAiProviderConfig> = {};
-      for (const [id, cfg] of this.configs.entries()) providers[id] = cfg;
-      const payload = { saved_at: new Date().toISOString(), providers };
+      const tenants: Record<string, { providers: Record<string, StoredAiProviderConfig> }> = {};
+      for (const [key, cfg] of this.configs.entries()) {
+        const separator = key.indexOf('\u0000');
+        if (separator <= 0) continue;
+        const tenantId = key.slice(0, separator);
+        const providerId = key.slice(separator + 1);
+        tenants[tenantId] ||= { providers: {} };
+        tenants[tenantId].providers[providerId] = cfg;
+      }
+      const payload = { saved_at: new Date().toISOString(), tenants };
       fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 });
       fs.chmodSync(this.persistFilePath, 0o600);
       this.lastSavedAt = payload.saved_at;
@@ -130,23 +162,30 @@ export class AiGatewayService {
     }
   }
 
+  private tenantProviderIds(tenantId: string): string[] {
+    const prefix = `${tenantId}\u0000`;
+    return Array.from(this.configs.keys())
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length));
+  }
+
   private envPrefixFor(provider: string): string {
     return `AI_GATEWAY_${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
   }
 
-  private effective(provider: string): {
+  private effective(provider: string, tenantId: string): {
     info: Omit<AiProviderInfo, 'configured' | 'source'>;
     apiKey: string;
     source: AiProviderInfo['source'];
     usable: boolean;
   } | null {
     const builtin = BUILTIN_PROVIDERS[provider];
-    const stored = this.configs.get(provider);
+    const stored = this.configs.get(tenantConfigKey(tenantId, provider));
     if (!builtin && !stored) return null;
     const apiStyle = (stored?.api_style || builtin?.api_style || 'OPENAI') as AiApiStyle;
     const apiKeyEnv = builtin?.api_key_env || `${this.envPrefixFor(provider)}_API_KEY`;
-    const envKey = String(process.env[apiKeyEnv] || '').trim();
-    const apiKey = envKey || stored?.api_key?.trim() || '';
+    const envKey = tenantId === bootstrapTenantId() ? String(process.env[apiKeyEnv] || '').trim() : '';
+    const apiKey = stored?.api_key?.trim() || envKey || '';
     const envPrefix = builtin?.api_key_env.replace(/_API_KEY$/, '') || this.envPrefixFor(provider);
     const baseUrl = stored?.base_url || String(process.env[`${envPrefix}_BASE_URL`] || '') || builtin?.base_url || '';
     const defaultModel = builtin?.default_model || 'default';
@@ -168,7 +207,7 @@ export class AiGatewayService {
     };
   }
 
-  public getRuntimeConfig(providerId: string): {
+  public getRuntimeConfig(providerId: string, tenantId: string): {
     apiKey: string;
     model: string;
     baseUrl: string;
@@ -176,7 +215,7 @@ export class AiGatewayService {
     name: string;
     source: AiProviderInfo['source'];
   } | null {
-    const eff = this.effective(String(providerId || '').trim().toLowerCase());
+    const eff = this.effective(String(providerId || '').trim().toLowerCase(), tenantId);
     if (!eff) return null;
     return {
       apiKey: eff.apiKey,
@@ -188,23 +227,28 @@ export class AiGatewayService {
     };
   }
 
-  public getApiKey(providerId: string): string {
-    return this.effective(String(providerId || '').trim().toLowerCase())?.apiKey || '';
+  public getApiKey(providerId: string, tenantId: string): string {
+    return this.effective(String(providerId || '').trim().toLowerCase(), tenantId)?.apiKey || '';
   }
 
-  public getStatus() {
-    const providerIds = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.configs.keys()]));
+  public getStatus(tenantId: string) {
+    const providerIds = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.tenantProviderIds(tenantId)]));
     const providers: AiProviderInfo[] = providerIds
-      .map((id) => this.effective(id))
+      .map((id) => this.effective(id, tenantId))
       .filter((value): value is NonNullable<typeof value> => Boolean(value))
       .map((eff) => ({ ...eff.info, configured: eff.usable, source: eff.source }));
+    const tenantUpdatedAt = this.tenantProviderIds(tenantId)
+      .map((id) => this.configs.get(tenantConfigKey(tenantId, id))?.updated_at || '')
+      .sort()
+      .pop() || null;
     return {
       ready: providers.some((p) => p.configured),
       active_provider: providers.find((p) => p.configured)?.id || null,
       providers,
       api_styles: ['OPENAI', 'ANTHROPIC', 'GEMINI'],
-      storage: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : 'IN_MEMORY',
-      last_saved_at: this.lastSavedAt,
+      tenant_id: tenantId,
+      storage: this.persistFilePath ? 'SERVER_VAULT' : 'IN_MEMORY',
+      last_saved_at: tenantUpdatedAt,
     };
   }
 
@@ -229,7 +273,11 @@ export class AiGatewayService {
       return { ok: false, status: 400, code: 'INVALID_PROVIDER_ID', message: 'Provider id must be 2-64 lowercase letters, numbers, underscore or hyphen.' };
     }
     const builtin = BUILTIN_PROVIDERS[id];
-    const existing = this.configs.get(id) || { updated_at: new Date().toISOString() };
+    const tenantId = String(principal.tenant_id || '').trim();
+    if (!tenantId) {
+      return { ok: false, status: 403, code: 'TENANT_REQUIRED', message: 'AI gateway configuration requires an active tenant.' };
+    }
+    const existing = this.configs.get(tenantConfigKey(tenantId, id)) || { updated_at: new Date().toISOString() };
     if (!builtin) existing.custom = true;
     if (!builtin && !existing.base_url && !input.base_url?.trim()) {
       return { ok: false, status: 400, code: 'CUSTOM_BASE_URL_REQUIRED', message: 'A custom provider requires base_url.' };
@@ -259,9 +307,9 @@ export class AiGatewayService {
     }
     existing.updated_at = new Date().toISOString();
     existing.updated_by = principal.actor_id;
-    this.configs.set(id, existing);
+    this.configs.set(tenantConfigKey(tenantId, id), existing);
     this.saveToDisk();
-    return { ok: true, data: this.getStatus() };
+    return { ok: true, data: this.getStatus(tenantId) };
   }
 
   public remove(principal: Principal, providerId: string): { ok: true; data: ReturnType<AiGatewayService['getStatus']> } | { ok: false; status: number; code: string; message: string } {
@@ -271,9 +319,13 @@ export class AiGatewayService {
     if (BUILTIN_PROVIDERS[providerId]) {
       return { ok: false, status: 409, code: 'BUILTIN_PROVIDER_IMMUTABLE', message: 'Built-in providers cannot be deleted; clear the vault key instead.' };
     }
-    this.configs.delete(providerId);
+    const tenantId = String(principal.tenant_id || '').trim();
+    if (!tenantId) {
+      return { ok: false, status: 403, code: 'TENANT_REQUIRED', message: 'AI gateway configuration requires an active tenant.' };
+    }
+    this.configs.delete(tenantConfigKey(tenantId, providerId));
     this.saveToDisk();
-    return { ok: true, data: this.getStatus() };
+    return { ok: true, data: this.getStatus(tenantId) };
   }
 
   private buildRequest(eff: NonNullable<ReturnType<AiGatewayService['effective']>>, model: string, input: {
@@ -336,6 +388,7 @@ export class AiGatewayService {
   }
 
   public async generate(input: {
+    tenantId?: string;
     provider?: string;
     model?: string;
     messages: AiChatMessage[];
@@ -345,10 +398,11 @@ export class AiGatewayService {
     | { ok: true; content: string; provider: string; model: string; api_style: AiApiStyle; latency_ms: number }
     | { ok: false; code: string; message: string }
   > {
-    const requested = input.provider && this.effective(String(input.provider)) ? String(input.provider) : undefined;
-    const allConfigured = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.configs.keys()]))
-      .filter((id) => Boolean(this.effective(id)?.usable));
-    const chosen = requested && this.effective(requested)?.usable ? requested : allConfigured[0];
+    const tenantId = String(input.tenantId || bootstrapTenantId()).trim();
+    const requested = input.provider && this.effective(String(input.provider), tenantId) ? String(input.provider) : undefined;
+    const allConfigured = Array.from(new Set([...Object.keys(BUILTIN_PROVIDERS), ...this.tenantProviderIds(tenantId)]))
+      .filter((id) => Boolean(this.effective(id, tenantId)?.usable));
+    const chosen = requested && this.effective(requested, tenantId)?.usable ? requested : allConfigured[0];
     if (!chosen) {
       return {
         ok: false,
@@ -356,7 +410,7 @@ export class AiGatewayService {
         message: 'No AI provider is configured. Add any OpenAI-compatible, Anthropic or Gemini gateway in the AI Gateway panel.',
       };
     }
-    const eff = this.effective(chosen)!;
+    const eff = this.effective(chosen, tenantId)!;
     const model = input.model?.trim() || eff.info.model;
     const started = Date.now();
     const controller = new AbortController();

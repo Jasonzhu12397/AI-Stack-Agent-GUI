@@ -69,8 +69,8 @@ personalWechatRouter.post('/personal-wechat/messages/:id/send', async (req, res)
   res.json({ success: true, message: result.message, data: result.data });
 });
 
-personalWechatRouter.get('/ai-gateway', (_req, res) => {
-  res.json({ success: true, data: globalAiGateway.getStatus() });
+personalWechatRouter.get('/ai-gateway', (req, res) => {
+  res.json({ success: true, data: globalAiGateway.getStatus(principalOf(req).tenant_id) });
 });
 
 personalWechatRouter.post('/ai-gateway/providers/:id', (req, res) => {
@@ -88,6 +88,7 @@ personalWechatRouter.delete('/ai-gateway/providers/:id', (req, res) => {
 personalWechatRouter.post('/ai-gateway/test', async (req, res) => {
   const provider = String(req.body?.provider || '').trim();
   const result = await globalAiGateway.generate({
+    tenantId: principalOf(req).tenant_id,
     provider: provider || undefined,
     messages: [
       { role: 'system', content: 'You are a connectivity probe. Reply with exactly: OK' },
