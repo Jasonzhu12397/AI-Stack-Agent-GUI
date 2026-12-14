@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Search, RefreshCw, FileText, ShieldAlert, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, Search, RefreshCw, FileText, ShieldAlert, Plus, Trash2, X, Upload, Eye, Pencil } from 'lucide-react';
 import { KnowledgeCollection } from '../contracts/chat';
 import { apiFetch } from '../utils/apiClient';
 import { useLanguage } from '../context/LanguageContext';
@@ -145,6 +145,43 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
     }
   };
 
+  const [importedFileName, setImportedFileName] = useState<string | null>(null);
+
+  const handleImportLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      if (file.size > 512 * 1024) {
+        setErrorMsg(isZh ? '文件大小超过 512KB 上限，请拆分后导入。' : 'File exceeds 512KB text limit.');
+        return;
+      }
+      const text = await file.text();
+      if (!text.trim()) {
+        setErrorMsg(isZh ? '所选文件为空，无法导入知识库。' : 'Selected file is empty.');
+        return;
+      }
+      const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() || '' : '';
+      const baseTitle = file.name.replace(/\.[^.]+$/, '');
+      if (!authorTitle.trim()) {
+        setAuthorTitle(baseTitle);
+      }
+      if (ext && !authorTags.includes(ext)) {
+        setAuthorTags((prev) => (prev.trim() ? `${prev.trim()},${ext},uploaded` : `${ext},uploaded`));
+      }
+      setAuthorContent(text);
+      setImportedFileName(file.name);
+      if (!authorColId && collections[0]?.id) {
+        setAuthorColId(collections[0].id);
+      }
+      setShowAuthorModal(true);
+    } catch (err: any) {
+      setErrorMsg(err?.message || (isZh ? '读取本地文件失败' : 'Failed to read local file'));
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleDeleteCollection = async (collectionId: string) => {
     setErrorMsg(null);
     try {
@@ -155,6 +192,72 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
       onCollectionsChanged?.();
     } catch (err: any) {
       setErrorMsg(err?.message || (isZh ? '删除集合失败' : 'Failed to delete collection'));
+    }
+  };
+
+  const [inspectDocModal, setInspectDocModal] = useState<{
+    collectionId: string;
+    docId: string;
+    title: string;
+    tags: string;
+    content: string;
+    sourceUri: string;
+    editable: boolean;
+    editing: boolean;
+  } | null>(null);
+  const [savingDocEdit, setSavingDocEdit] = useState(false);
+
+  const handleOpenDocInspector = async (collectionId: string, docId: string, startEditing = false) => {
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<{
+        data: {
+          collection: KnowledgeCollection;
+          document: KnowledgeCollection['documents'][number];
+          content: string;
+        };
+      }>(`/knowledge/documents/${encodeURIComponent(collectionId)}/${encodeURIComponent(docId)}`);
+      const d = res.data.document;
+      const editable = d.source_uri.startsWith('kb://authored/');
+      setInspectDocModal({
+        collectionId,
+        docId,
+        title: d.title,
+        tags: (d.tags || []).join(', '),
+        content: res.data.content,
+        sourceUri: d.source_uri,
+        editable,
+        editing: editable && startEditing,
+      });
+    } catch (err: any) {
+      setErrorMsg(err?.message || (isZh ? '读取文档正文失败' : 'Failed to load document content'));
+    }
+  };
+
+  const handleSaveDocEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inspectDocModal) return;
+    setSavingDocEdit(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch(
+        `/knowledge/documents/${encodeURIComponent(inspectDocModal.collectionId)}/${encodeURIComponent(inspectDocModal.docId)}`,
+        {
+          method: 'PATCH',
+          body: {
+            title: inspectDocModal.title.trim(),
+            tags: inspectDocModal.tags,
+            content: inspectDocModal.content.trim(),
+          },
+        },
+      );
+      setInspectDocModal(null);
+      await loadCollections();
+      onCollectionsChanged?.();
+    } catch (err: any) {
+      setErrorMsg(err?.message || (isZh ? '保存文档修改失败' : 'Failed to save document updates'));
+    } finally {
+      setSavingDocEdit(false);
     }
   };
 
@@ -182,10 +285,21 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
               <Plus className="w-3.5 h-3.5" />
               <span>{isZh ? '新建知识集合' : 'New Collection'}</span>
             </button>
+            <label className="px-3.5 py-2 rounded-lg border border-white/30 bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isZh ? '导入本地文档' : 'Import File'}</span>
+              <input
+                type="file"
+                accept=".md,.markdown,.txt,.json,.yaml,.yml,.csv,.log"
+                onChange={(e) => void handleImportLocalFile(e)}
+                className="hidden"
+              />
+            </label>
             <button
               type="button"
               onClick={() => {
                 setAuthorColId(collections[0]?.id || '');
+                setImportedFileName(null);
                 setShowAuthorModal(true);
               }}
               className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
@@ -330,15 +444,35 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[11px] text-slate-500">{doc.source_uri}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenDocInspector(col.id, doc.id, false)}
+                            className="p-1 rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 cursor-pointer"
+                            aria-label={isZh ? `查看文档 ${doc.title}` : `Inspect document ${doc.title}`}
+                            title={isZh ? '查看全文' : 'View full text'}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
                           {doc.source_uri.startsWith('kb://authored/') && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteDoc(col.id, doc.id)}
-                              className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
-                              aria-label={isZh ? '删除文档' : 'Delete document'}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenDocInspector(col.id, doc.id, true)}
+                                className="p-1 rounded hover:bg-blue-50 text-slate-500 hover:text-[#2563EB] cursor-pointer"
+                                aria-label={isZh ? `编辑文档 ${doc.title}` : `Edit document ${doc.title}`}
+                                title={isZh ? '编辑文档' : 'Edit document'}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteDoc(col.id, doc.id)}
+                                className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                aria-label={isZh ? '删除文档' : 'Delete document'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -402,7 +536,25 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
                 </div>
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">{isZh ? '正文内容 *' : 'Content *'}</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-medium text-slate-700">{isZh ? '正文内容 *' : 'Content *'}</label>
+                  <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer">
+                    <Upload className="w-3 h-3" />
+                    <span>
+                      {importedFileName
+                        ? `${isZh ? '已载入: ' : 'Loaded: '}${importedFileName}`
+                        : isZh
+                        ? '从 .md/.txt/.json/.yaml 文件载入'
+                        : 'Load from .md/.txt/.json/.yaml'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".md,.markdown,.txt,.json,.yaml,.yml,.csv,.log"
+                      onChange={(e) => void handleImportLocalFile(e)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
                 <textarea
                   rows={5}
                   required
@@ -512,6 +664,112 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({ acti
               >
                 {creatingCol ? (isZh ? '创建中…' : 'Creating…') : (isZh ? '创建集合' : 'Create Collection')}
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {inspectDocModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveDocEdit}
+            className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 bg-[#0F172A] text-white flex items-center justify-between gap-2">
+              <div className="truncate">
+                <span className="font-semibold">
+                  {inspectDocModal.editing
+                    ? isZh ? '编辑知识库文档' : 'Edit Knowledge Document'
+                    : inspectDocModal.title}
+                </span>
+                <span className="ml-2 font-mono text-[11px] text-slate-300">{inspectDocModal.sourceUri}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectDocModal(null)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              {inspectDocModal.editing ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">{isZh ? '文档标题' : 'Title'}</label>
+                      <input
+                        type="text"
+                        required
+                        value={inspectDocModal.title}
+                        onChange={(e) =>
+                          setInspectDocModal((prev) => (prev ? { ...prev, title: e.target.value } : null))
+                        }
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">{isZh ? '标签' : 'Tags'}</label>
+                      <input
+                        type="text"
+                        value={inspectDocModal.tags}
+                        onChange={(e) =>
+                          setInspectDocModal((prev) => (prev ? { ...prev, tags: e.target.value } : null))
+                        }
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">{isZh ? '正文内容' : 'Full Content'}</label>
+                    <textarea
+                      rows={10}
+                      required
+                      value={inspectDocModal.content}
+                      onChange={(e) =>
+                        setInspectDocModal((prev) => (prev ? { ...prev, content: e.target.value } : null))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {isZh ? '标签: ' : 'Tags: '}{inspectDocModal.tags || 'none'}
+                  </div>
+                  <pre className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto leading-relaxed">
+                    {inspectDocModal.content}
+                  </pre>
+                </>
+              )}
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              {inspectDocModal.editable && !inspectDocModal.editing && (
+                <button
+                  type="button"
+                  onClick={() => setInspectDocModal((prev) => (prev ? { ...prev, editing: true } : null))}
+                  className="px-3.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#2563EB] font-semibold cursor-pointer"
+                >
+                  {isZh ? '切换编辑模式' : 'Edit Document'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setInspectDocModal(null)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium cursor-pointer"
+              >
+                {inspectDocModal.editing ? (isZh ? '取消' : 'Cancel') : (isZh ? '关闭' : 'Close')}
+              </button>
+              {inspectDocModal.editing && (
+                <button
+                  type="submit"
+                  disabled={savingDocEdit}
+                  className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {savingDocEdit ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存并重建索引' : 'Save & Re-Index')}
+                </button>
+              )}
             </div>
           </form>
         </div>

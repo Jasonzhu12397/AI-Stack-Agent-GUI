@@ -42,7 +42,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={isZh ? '搜索历史会话...' : 'Search conversations...'}
             aria-label={isZh ? '搜索历史会话' : 'Search conversations'}
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#00A971]"
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#2563EB]"
           />
         </div>
       </div>
@@ -75,7 +75,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
               <div
                 key={conv.id}
                 className={`group rounded-lg transition-colors ${
-                  isActive ? 'bg-emerald-50 text-[#00875A] font-medium' : 'text-slate-700 hover:bg-slate-100'
+                  isActive ? 'bg-blue-50 text-[#1D4ED8] font-medium' : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 {isEditing ? (
@@ -92,7 +92,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
                         if (e.key === 'Escape') setEditingId(null);
                       }}
                       autoFocus
-                      className="flex-1 min-w-0 px-2 py-1 rounded bg-white border border-[#00A971] text-xs text-slate-900 focus:outline-none"
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-white border border-[#2563EB] text-xs text-slate-900 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -101,7 +101,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
                         setEditingId(null);
                       }}
                       aria-label={isZh ? '确认重命名' : 'Confirm rename'}
-                      className="p-1 rounded bg-[#00A971] text-white"
+                      className="p-1 rounded bg-[#2563EB] text-white"
                     >
                       <Check className="w-3 h-3" />
                     </button>
@@ -134,12 +134,12 @@ export const ConversationList: React.FC<ConversationListProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectConversation(conv.id)}
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                     >
                       {conv.mode === 'task' ? (
-                        <Cpu className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#00A971]' : 'text-[#3B5F82]'}`} />
+                        <Cpu className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#2563EB]' : 'text-[#3B5F82]'}`} />
                       ) : (
-                        <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#00A971]' : 'text-slate-400'}`} />
+                        <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#2563EB]' : 'text-slate-400'}`} />
                       )}
                       <span className="text-xs truncate">{conv.title}</span>
                     </button>

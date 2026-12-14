@@ -15,6 +15,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 export const DomesticConnectorsView: React.FC = () => {
   const { t, language } = useLanguage();
@@ -44,6 +45,7 @@ export const DomesticConnectorsView: React.FC = () => {
   const [isSending, setIsSending] = useState<boolean>(false);
   const [dispatchResult, setDispatchResult] = useState<any>(null);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Sync default texts when language switches if user hasn't typed custom text
   useEffect(() => {
@@ -70,10 +72,9 @@ export const DomesticConnectorsView: React.FC = () => {
     }
 
     try {
-      const res = await fetch('/api/v1/domestic/dispatch', {
+      const data = await apiFetch('/domestic/dispatch', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           platform,
           target_url: targetUrl,
           secret,
@@ -82,12 +83,11 @@ export const DomesticConnectorsView: React.FC = () => {
           content: msgContent,
           is_at_all: isAtAll,
           at_users: atUsers.split(',').map((u) => u.trim()).filter(Boolean),
-        }),
+        },
       });
-      const data = await res.json();
       setDispatchResult(data.data || data);
     } catch (err: any) {
-      setDispatchResult({ error: err.message });
+      setDispatchResult({ error: err?.message || 'Dispatch failed' });
     } finally {
       setIsSending(false);
     }
@@ -103,6 +103,7 @@ export const DomesticConnectorsView: React.FC = () => {
         ? 'wecom_integration'
         : 'amap_integration';
 
+    setSaveError(null);
     try {
       let configPayload: any = {};
       if (selectedPlatform === 'feishu') {
@@ -115,20 +116,24 @@ export const DomesticConnectorsView: React.FC = () => {
         configPayload = { api_key_ref: amapKey };
       }
 
-      await fetch(`/api/v1/plugins/${pluginId}/configure`, {
+      await apiFetch(`/plugins/${pluginId}/configure`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: configPayload }),
+        body: { config: configPayload },
       });
       setSavedSuccess(selectedPlatform);
       setTimeout(() => setSavedSuccess(null), 3000);
-    } catch (e) {
-      console.error(e);
+    } catch (err: any) {
+      setSaveError(err?.message || (language === 'zh' ? '保存连接器配置失败' : 'Failed to save connector configuration'));
     }
   };
 
   return (
     <div className="space-y-6">
+      {saveError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+          {saveError}
+        </div>
+      )}
       {/* Top Banner */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
         <div>

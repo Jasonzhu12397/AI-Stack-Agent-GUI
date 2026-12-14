@@ -20,21 +20,27 @@ export const DocsAndMatrixView: React.FC = () => {
     language === 'zh'
       ? [
           {
-            module: 'Chat Workspace、智能体编排、定时调度与在线资料创作',
+            module: 'Chat Workspace、智能体编排、自主巡检、本地文件导入与 WAL 持久化',
             status: 'VERIFIED',
-            details: 'External AI / Cloud Sandbox / EPH-Agent / Target-Agent / Local Runner 并列管理；支持 Agent Studio 创建与发布、定时任务立即执行 (`POST /schedules/:id/run`) 联动会话追踪、SSE 流式对话与 Chat/资料库在线创作发布 (`POST/DELETE /knowledge/documents`) + RAG 实时检索。',
-            gap: '会话与知识索引持久化待从内存 WAL 迁移至 PostgreSQL + Redis。',
+            details: '支持 Personal Agent（含 Nova / Atlas / Lyra / Qubit）及 External/Cloud/EPH/Target/Local 多环境并行；定时巡检后台自动触发；Control Plane、用户认证会话、支付账本、External AI、插件配置、OAuth、Metal3 舰队、会话记录与量子实验全部写入本地磁盘 WAL（`.data/*.json`），资料库支持导入本地 `.md/.txt/.json/.yaml` 文档。',
+            gap: '单机磁盘 WAL 可平稳升级迁入 PostgreSQL + Redis 分布式存储。',
+          },
+          {
+            module: '量子计算 AI Agent & 复数态矢量仿真器 (Qubit)',
+            status: 'UNIT_TESTED',
+            details: '1–6 比特复数态矢量 + 退极化噪声通道模拟器（H/X/Y/Z/S/T/RX/RY/RZ/CNOT/CZ/SWAP），提供二分纠缠熵、Bloch 向量、H₂ STO-3G VQE 参数扫描、OpenQASM 2.0 / Qiskit 转译与自然语言 AI 线路综合（`POST /quantum/*`）。',
+            gap: '明确标为经典精确态矢量模拟基线（simulation_baseline: true），未连接真实物理 QPU 硬件。',
           },
           {
             module: 'External AI Gateway & Vault',
-            status: 'TESTED',
+            status: 'UNIT_TESTED',
             details: '独立于 Model Provider：支持 A2A / MCP / OpenAPI / REST / Webhook / OpenAI Compatible 注册、密钥 Vault 脱敏、SSRF 防护、工具白名单、原子预算与 HMAC 回调。',
             gap: '生产级需迁入 Rust `apps/external-ai-gateway` 并接入企业 KMS。',
           },
           {
             module: 'Model Gateway & Auto Router',
-            status: 'VERIFIED',
-            details: '支持 Gemini 直连与自动容错降级、OpenAI / Qwen / DeepSeek / Doubao 接口定义与重试逻辑。',
+            status: 'VERIFIED_HYBRID',
+            details: '支持 Gemini / OpenAI / 通义千问 / 豆包 / DeepSeek 真实路由与自动降级；未配密钥时回退确定性沙箱，强制 live 模式缺密钥直接失败上报。',
             gap: '待接入分布式 Redis 速率限制与月度计费对账。',
           },
           {
@@ -44,26 +50,26 @@ export const DocsAndMatrixView: React.FC = () => {
             gap: '待对接真实企业级 SSO / OIDC Identity Provider。',
           },
           {
-            module: 'Metal3 / Ironic / CAPI / Omni 与裸机接入 / Site LLD / Hybrid Pools / Zero-GitHub',
-            status: 'IMPLEMENTED',
-            details: '支持 BareMetalHost (`POST/DELETE /metal3/bmh`) Redfish/IPMI 物理服务器台账接入、行内快速巡检/上下电与下架；EPH-Agent 与 Target-Agent 均以 K8s Pod 运行；CAPI/Metal3 严禁 github.com 仅走本地离线源，现场 6 平面网络 LLD 自动同步注入 Cloud-Init (`chronyd`/`node-bootstrap.env`) 与 Omni (`TalosControlPlane`/`Metal3DataTemplate`) 清单并支持在线预览；Pool1 专跑 KubeVirt VNF 虚机，Pool2 专跑云原生 CNF Pod。',
-            gap: 'BLOCKED：受限于无物理服务器与 /dev/kvm / OVN / Ceph 实验室，真实硬件与 Rook-Ceph OSD 验证明确标为模拟基线 (simulation_baseline: true)。',
+            module: 'Metal3 / Ironic / CAPI / Day-2 运维 / SQLite 经验记忆 / 离线 Addons 与多 CNI 回滚',
+            status: 'SIMULATED',
+            details: 'BareMetalHost (`POST/DELETE /metal3/bmh`)、SQLite 经验记忆 (`eph.sqlite3`/`target.sqlite3`)、Etcd 快照与 K8s 回滚、5 套离线 Addon Bundle、Multi-CNI 升级与 `calico-multus-cni` 回滚及 6 项验收闸门均已实现并经本地/CI 校验。',
+            gap: 'BLOCKED：受限于无物理服务器与 /dev/kvm / OVN / Ceph 实验室，真实硬件、Etcd 恢复与 Rook-Ceph OSD 验证明确标为模拟基线 (simulation_baseline: true)。',
           },
           {
             module: '统一 Offline OS Image Factory 与独立镜像中心 (全自动构建 · 3目标一键部署)',
-            status: 'IMPLEMENTED',
-            details: '单份 release-lock.json 锁定 8 大预装二进制与 /node_files SHA-256；支持在独立镜像中心 UI 一键全自动构建 Debian 12 EPH ISO、Target 裸金属 OS、KubeVirt Guest qcow2 与 Air-Gap Pod OCI 镜像，支持按需导入/填写现场 6 平面网络 LLD（未配置时自动回退系统默认 VLAN 100/101/200/300/301）并一键部署裸机集群（联动 BMH ActiveInCluster 与 CAPI Pivot）、KubeVirt VM 与 Pool 2 Pod。',
-            gap: '完整 SquashFS/ISO/qcow2 编译导出及真实 /dev/kvm 启动验证需在具备 Docker + qemu-utils + KVM 的 CI/实验室 Runner 执行（当前控制台标注 simulation_baseline: true）。',
+            status: 'SIMULATED',
+            details: '单份 release-lock.json 锁定 8 大预装二进制与 /node_files SHA-256；支持 Debian 12 EPH ISO、Target Bare-Metal、KubeVirt qcow2 与 Air-Gap Pod OCI 编排，支持 6 平面网络 LLD 导入与一键回退默认 VLAN。',
+            gap: '完整 SquashFS/ISO/qcow2 编译导出及真实 /dev/kvm 启动验证需在具备 Docker + qemu-utils + KVM 的 CI/实验室 Runner 执行（simulation_baseline: true）。',
           },
           {
             module: 'KubeVirt 持久化 VM (CDI DataVolume + PVC + Postflight)',
-            status: 'IMPLEMENTED',
-            details: '彻底替代易失 containerDisk，采用 CDI DataVolume + Rook-Ceph RBD PVC + cloudInitNoCloud 独立节点注入，提供 guest-agent / PVC / NIC / chrony / kubelet Postflight 验收。',
+            status: 'SIMULATED',
+            details: '采用 CDI DataVolume + Rook-Ceph RBD PVC + cloudInitNoCloud 独立节点注入，提供 guest-agent / PVC / NIC / chrony / kubelet Postflight 验收契约。',
             gap: 'BLOCKED：真实 /dev/kvm、IOMMU 与 SR-IOV VF 直通吞吐待接入物理 KubeVirt 宿主机验证。',
           },
           {
             module: '支付网关（支付宝 / 微信支付 v3 / Stripe）与对账台',
-            status: 'TESTED',
+            status: 'SANDBOX_TESTED',
             details: 'Vault 密钥脱敏、幂等下单、Plan-Hash 二次确认退款、HMAC-SHA256 回调防重放验签与实时对账单测及 API 闭环通过。',
             gap: '当前为沙箱验签与模拟账本，生产需接入企业加密 KMS 与真实支付商户证书。',
           },
@@ -71,26 +77,32 @@ export const DocsAndMatrixView: React.FC = () => {
             module: 'Rust 统一后端与 Django 彻底移除',
             status: 'NOT_STARTED',
             details: '完整 V2.0 规范已固化至 docs/architecture-v2.md（目标 Rust workspace apps/* + crates/*、SQLx PostgreSQL 迁移，零 Django 兼容层）。',
-            gap: '当前运行态为 Express/TypeScript 联调控制面，待按 P0 优先级实施 Rust 生产服务迁移。',
+            gap: '当前运行态为 Express/TypeScript 联调控制面（含 Go 配套服务 backend-go/），待按 P0 优先级实施 Rust 生产服务迁移。',
           },
         ]
       : [
           {
-            module: 'Chat Workspace, Agent Studio, Workflow DAG, Schedules & Knowledge Library',
+            module: 'Chat Workspace, Agent Studio, Auto Schedules, File Upload & Disk WAL Persistence',
             status: 'VERIFIED',
-            details: 'Manages External AI, Cloud Sandbox, EPH-Agent, Target-Agent, and Local Runner with Agent Studio create/auto-select/delete (`POST/DELETE /agents`), custom Workflow DAG step composer + Kahn validation (`POST/DELETE /workflows`), immediate Schedule Run Now (`POST /schedules/:id/run`), streaming SSE responses, and Knowledge Collection CRUD (`POST/DELETE /knowledge/collections`) + document authoring synced to RAG search.',
-            gap: 'Session & RAG document store still need migration from in-memory WAL to PostgreSQL + Redis.',
+            details: 'Manages Personal Agents (Nova, Atlas, Lyra, Qubit) alongside External/Cloud/EPH/Target/Local runners; autonomous schedules execute on background timer; Control Plane, User Auth sessions, Payment ledger, External AI, Plugins, OAuth, Metal3 fleet, Chat, and Quantum state flush to disk WAL (`.data/*.json`), with local document import into Knowledge Collections.',
+            gap: 'Single-node disk WAL can be migrated to distributed PostgreSQL + Redis for multi-replica HA.',
+          },
+          {
+            module: 'Quantum Computing AI Agent & Statevector Simulator (Qubit)',
+            status: 'UNIT_TESTED',
+            details: '1–6 qubit complex statevector + depolarizing noise simulator (H/X/Y/Z/S/T/RX/RY/RZ/CNOT/CZ/SWAP) with entanglement entropy, Bloch readouts, H₂ STO-3G VQE sweep, OpenQASM 2.0 / Qiskit transpilation, and natural-language AI circuit synthesis (`/api/v1/quantum/*`).',
+            gap: 'Explicitly runs on classical exact statevector simulation baseline (simulation_baseline: true) without physical QPU hardware.',
           },
           {
             module: 'External AI Gateway & Vault',
-            status: 'TESTED',
+            status: 'UNIT_TESTED',
             details: 'Supports A2A, MCP, OpenAPI, REST, Webhook, and OpenAI-Compatible agents with Vault redaction, SSRF guards, allowlists, atomic budgets, and HMAC callbacks.',
             gap: 'Production hardening requires migrating to Rust services backed by enterprise KMS.',
           },
           {
             module: 'Model Gateway & Auto Router',
-            status: 'VERIFIED',
-            details: 'Live Gemini streaming with failover, provider registry, retry logic, and token metering.',
+            status: 'VERIFIED_HYBRID',
+            details: 'Routes Gemini, OpenAI, Qwen, Doubao, and DeepSeek with live key detection, retry/failover, and explicit sandbox fallback.',
             gap: 'Distributed Redis rate limiting and monthly billing reconciliation remain planned.',
           },
           {
@@ -100,26 +112,26 @@ export const DocsAndMatrixView: React.FC = () => {
             gap: 'Real enterprise SSO / OIDC IdP integration remains to be connected.',
           },
           {
-            module: 'Metal3 / Ironic / BMH Onboarding / Dual-OS CAPI / Site LLD Sync & Hybrid Pools',
-            status: 'IMPLEMENTED',
-            details: 'Enrolls and decommissions BareMetalHost servers (`POST/DELETE /metal3/bmh`) with inline Redfish power & Ironic inspect actions, propagates active 6-Plane Site Network LLD live into Cloud-Init (`chronyd`/`node-bootstrap.env`) & Omni (`TalosControlPlane`/`Metal3DataTemplate`) manifests with inline YAML preview, separates Pool1 (VNF VMs) and Pool2 (CNF Pods), and isolates 6 network planes.',
-            gap: 'BLOCKED: Hardware bare-metal servers, /dev/kvm, OVN, and Rook-Ceph OSD validation run under simulation_baseline: true.',
+            module: 'Metal3 / Ironic / CAPI / Day-2 Resilience, SQLite Agent Memory, Offline Addons & Multi-CNI Rollback',
+            status: 'SIMULATED',
+            details: 'Provides BareMetalHost onboarding & OOB self-healing, durable SQLite experience memory, Etcd backups, CAPI worker repair, 5 Offline Addon Bundles, Multi-CNI upgrade & `calico-multus-cni` rollback, and the 6-gate Acceptance Audit.',
+            gap: 'BLOCKED: Hardware bare-metal servers, /dev/kvm, live Etcd restore, OVN, and Rook-Ceph OSD validation run under simulation_baseline: true.',
           },
           {
             module: 'Unified Offline OS Image Factory & Standalone Image Center (Full-Auto UI Build & 3-Target Deploy)',
-            status: 'IMPLEMENTED',
-            details: 'Single release-lock.json & deploy/offline/images.json pin all 8 binaries & /node_files SHA-256; standalone Image Center UI runs one-click full-auto builds for EPH ISO, Target Bare-Metal OS, KubeVirt qcow2 & Air-Gap Pod OCI, supports 6-plane Site Network LLD import/edit (auto-falling back to System Default VLANs 100/101/200/300/301), and one-click deploys BareMetal Cluster (syncing BMH ActiveInCluster & CAPI Pivot), KubeVirt VM, and Pool 2 Pod.',
+            status: 'SIMULATED',
+            details: 'Single release-lock.json & deploy/offline/images.json pin all 8 binaries & /node_files SHA-256; standalone Image Center orchestrates EPH ISO, Target Bare-Metal OS, KubeVirt qcow2 & Air-Gap Pod OCI builds with 6-plane LLD and default VLAN fallback.',
             gap: 'Full SquashFS/ISO/qcow2 disk emission & /dev/kvm boot runs require CI runners with Docker/QEMU/KVM under simulation_baseline: true.',
           },
           {
             module: 'KubeVirt Persistent VM (CDI DataVolume + PVC + Postflight)',
-            status: 'IMPLEMENTED',
-            details: 'Replaces ephemeral containerDisk with CDI DataVolume + Rook-Ceph RBD PVC + cloudInitNoCloud Secret, plus live Postflight health checks (guest-agent, PVC, NIC, chrony, kubelet) and image upgrade/rollback.',
+            status: 'SIMULATED',
+            details: 'Replaces ephemeral containerDisk with CDI DataVolume + Rook-Ceph RBD PVC + cloudInitNoCloud Secret, plus live Postflight health checks and image upgrade/rollback contracts.',
             gap: 'BLOCKED: Real /dev/kvm, IOMMU, and SR-IOV VF datapath require physical KubeVirt hosts.',
           },
           {
             module: 'Payment Gateways (Alipay / WeChat Pay v3 / Stripe) & Ledger',
-            status: 'TESTED',
+            status: 'SANDBOX_TESTED',
             details: 'Vault redaction, idempotent orders, plan-hash refund confirmation, HMAC-SHA256 webhook verification, and reconciliation verified in tests.',
             gap: 'Currently runs sandbox ledger/signing; production requires KMS & real merchant certs.',
           },
@@ -127,7 +139,7 @@ export const DocsAndMatrixView: React.FC = () => {
             module: 'Rust Backend & Legacy Removal',
             status: 'NOT_STARTED',
             details: 'V2.0 specification documented for Rust workspace services + SQLx PostgreSQL migrations with zero legacy compatibility layer.',
-            gap: 'Active runtime uses Express/TypeScript control plane pending Rust migration.',
+            gap: 'Active runtime uses Express/TypeScript control plane (with Go companion service in backend-go/) pending Rust migration.',
           },
         ];
 
@@ -206,21 +218,21 @@ export const DocsAndMatrixView: React.FC = () => {
       id: 'P5-1',
       title_zh: 'MCP 协议栈与沙箱隔离 (MCP Client/Server)',
       title_en: 'MCP Protocol Stack & Process Isolation (P5-1)',
-      scope_zh: 'FakeMCPServer 工具发现与只读调用、路径穿透攻击防御 (Path Traversal)',
-      scope_en: 'FakeMCPServer tool discovery, read-only safe calls, strict path traversal defense (/../ blocked)',
-      status: 'VERIFIED',
-      evidence_zh: 'FakeMCPServer 工具列表发现及沙箱安全测试通过',
-      evidence_en: 'Tool listing endpoint and path containment verified in sandbox security tests',
+      scope_zh: 'MCP 注册表 + FakeMCPServer 工具发现与路径穿透攻击防御 (Path Traversal)',
+      scope_en: 'MCP server/skill registry + FakeMCPServer tool discovery & strict path traversal defense (/../ blocked)',
+      status: 'UNIT_TESTED',
+      evidence_zh: 'MCP 注册表、工具列表发现及沙箱路径穿越拦截单测通过',
+      evidence_en: 'MCP registry, tool discovery, and path containment verified in sandbox unit tests',
     },
     {
       id: 'P6-P8',
       title_zh: 'Metal3 + Target OS Image Factory + KubeVirt CDI 持久化 VM (Simulation Baseline)',
       title_en: 'Metal3 + Target OS Image Factory + KubeVirt CDI Persistent VM (Simulation Baseline)',
-      scope_zh: 'eph-node 引导、Ubuntu 24.04/openSUSE 15.6 双 Profile OS 工厂、CDI PVC + NoCloud 独立注入、Postflight 验收与镜像升级回滚',
-      scope_en: 'eph-node bootstrap, Ubuntu 24.04/openSUSE 15.6 dual-profile OS factory, CDI PVC + NoCloud injection, Postflight verification & rollback',
-      status: 'IMPLEMENTED',
-      evidence_zh: 'OS 工厂构建/SBOM/回滚、NoCloud 隔离校验与 KubeVirt CDI Postflight 单测及浏览器交互闭环通过；物理/KVM 实验室待联调 (BLOCKED)',
-      evidence_en: 'OS factory build/SBOM/rollback, NoCloud isolation, and KubeVirt CDI Postflight unit & E2E tests pass; physical/KVM lab remains BLOCKED',
+      scope_zh: 'eph-node 引导、Dual-Profile OS 工厂、CDI PVC + NoCloud 注入、Multi-CNI 回滚与 Postflight 验收',
+      scope_en: 'eph-node bootstrap, dual-profile OS factory, CDI PVC + NoCloud injection, Multi-CNI rollback & Postflight verification',
+      status: 'SIMULATED',
+      evidence_zh: 'OS 工厂、Day-2 Multi-CNI 回滚与 Postflight 单测通过；物理/KVM 实验室待联调 (BLOCKED)',
+      evidence_en: 'OS factory, Day-2 Multi-CNI rollback, and Postflight unit tests pass; physical/KVM lab remains BLOCKED',
     },
   ];
 
@@ -309,9 +321,9 @@ export const DocsAndMatrixView: React.FC = () => {
                   <span className="font-bold text-slate-900">{item.module}</span>
                   <span
                     className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold border ${
-                      item.status === 'VERIFIED' || item.status === 'TESTED'
+                      item.status === 'VERIFIED' || item.status === 'VERIFIED_HYBRID'
                         ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
-                        : item.status === 'IMPLEMENTED'
+                        : item.status === 'UNIT_TESTED' || item.status === 'SANDBOX_TESTED'
                         ? 'bg-sky-50 text-sky-700 border-sky-200'
                         : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}

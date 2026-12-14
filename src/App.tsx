@@ -12,6 +12,8 @@ import { WorkspaceControlPlaneView } from './components/WorkspaceControlPlaneVie
 import { SchedulesView } from './components/SchedulesView';
 import { KnowledgeLibraryView } from './components/KnowledgeLibraryView';
 import { IntegrationHubView } from './components/IntegrationHubView';
+import { PersonalAgentHubView } from './components/PersonalAgentHubView';
+import { QuantumAgentView } from './components/QuantumAgentView';
 import { OAuthProviderDetail } from './components/PluginOAuthPanel';
 import { AuthModal, AuthenticatedUserProfile } from './components/AuthModal';
 import {
@@ -36,6 +38,8 @@ import {
   ExecutionTargetInfo,
   KnowledgeCollection,
   KnowledgeReference,
+  PersonalAgentProfile,
+  PersonalAgentWorkspaceState,
   SSEEventEnvelope,
 } from './contracts/chat';
 import {
@@ -63,6 +67,12 @@ function parseUrlLocation(pathname: string): ParsedLocation {
   if (clean.startsWith('/workspace/')) {
     const sub = decodeURIComponent(clean.slice('/workspace/'.length)) || 'dashboard';
     return { section: 'workspace', conversationId: null, workspaceSubtab: sub };
+  }
+  if (clean === '/personal-agent') {
+    return { section: 'personal', conversationId: null, workspaceSubtab: 'dashboard' };
+  }
+  if (clean === '/quantum') {
+    return { section: 'quantum', conversationId: null, workspaceSubtab: 'dashboard' };
   }
   if (clean === '/schedules') {
     return { section: 'schedules', conversationId: null, workspaceSubtab: 'dashboard' };
@@ -117,6 +127,8 @@ function AppContent() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [executionTargets, setExecutionTargets] = useState<ExecutionTargetInfo[]>([]);
   const [knowledgeCollections, setKnowledgeCollections] = useState<KnowledgeCollection[]>([]);
+  const [personalState, setPersonalState] = useState<PersonalAgentWorkspaceState | null>(null);
+  const initialPersonalSyncDoneRef = useRef(false);
 
   // Composer & Per-Conversation Context State
   const [draftsByConv, setDraftsByConv] = useState<Record<string, string>>({});
@@ -153,6 +165,10 @@ function AppContent() {
     let nextPath = '/';
     if (section === 'chat' && opts?.conversationId) {
       nextPath = `/chat/${encodeURIComponent(opts.conversationId)}`;
+    } else if (section === 'personal') {
+      nextPath = '/personal-agent';
+    } else if (section === 'quantum') {
+      nextPath = '/quantum';
     } else if (section === 'workspace') {
       const sub = opts?.subtab || 'dashboard';
       nextPath = sub === 'dashboard' ? '/workspace' : `/workspace/${encodeURIComponent(sub)}`;
@@ -181,6 +197,17 @@ function AppContent() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const syncDefaultsFromPersonalAgent = useCallback((profile?: PersonalAgentProfile | null) => {
+    if (!profile) return;
+    setActiveTargetId(profile.default_target_id || 'external-ai');
+    setSelectedModelId(profile.default_model_id || 'auto');
+    if (profile.preferred_project_id) {
+      setActiveProjectId(profile.preferred_project_id);
+    }
+    setSelectedSkillIds(profile.bound_skill_ids || []);
+    setSelectedToolIds(profile.bound_tool_ids || []);
+  }, []);
+
   const fetchAllPlatformData = useCallback(async () => {
     try {
       setGlobalError(null);
@@ -203,6 +230,7 @@ function AppContent() {
         targetsRes,
         kbRes,
         oauthRes,
+        personalRes,
       ] = await Promise.all([
         apiFetch('/health').catch(() => null),
         apiFetch('/principals/me').catch(() => null),
@@ -222,6 +250,7 @@ function AppContent() {
         apiFetch('/execution-targets').catch(() => null),
         apiFetch('/knowledge/collections').catch(() => null),
         apiFetch('/plugins/oauth/providers').catch(() => null),
+        apiFetch<{ data: PersonalAgentWorkspaceState }>('/personal-agent').catch(() => null),
       ]);
 
       if (healthRes) setHealth(healthRes);
@@ -262,6 +291,13 @@ function AppContent() {
       if (targetsRes?.data) setExecutionTargets(targetsRes.data);
       if (kbRes?.data) setKnowledgeCollections(kbRes.data);
       if (oauthRes?.data) setOauthProviders(oauthRes.data);
+      if (personalRes?.data) {
+        setPersonalState(personalRes.data);
+        if (!initialPersonalSyncDoneRef.current && !initialRoute.conversationId) {
+          initialPersonalSyncDoneRef.current = true;
+          syncDefaultsFromPersonalAgent(personalRes.data.active_agent);
+        }
+      }
     } catch (err: any) {
       setGlobalError({
         code: err?.code || 'BOOTSTRAP_ERROR',
@@ -271,7 +307,21 @@ function AppContent() {
     } finally {
       setLoadingBootstrap(false);
     }
-  }, [activeProjectId, language]);
+  }, [activeProjectId, initialRoute.conversationId, language, syncDefaultsFromPersonalAgent]);
+
+  const refreshPersonalState = useCallback(async (syncDefaults = true) => {
+    try {
+      const res = await apiFetch<{ data: PersonalAgentWorkspaceState }>('/personal-agent');
+      if (res?.data) {
+        setPersonalState(res.data);
+        if (syncDefaults) {
+          syncDefaultsFromPersonalAgent(res.data.active_agent);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+  }, [syncDefaultsFromPersonalAgent]);
 
   const refreshOAuthProviders = useCallback(async () => {
     try {
@@ -665,15 +715,31 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [conversationSearch, fetchConversations]);
 
-  // Create new conversation ('task' | 'chat')
-  const handleCreateConversation = async (mode: ConversationMode) => {
+  // Create new Personal Agent session (automatically activates override if specified)
+  const handleCreateAgentSession = async (profileOverride?: PersonalAgentProfile) => {
+    const targetProfile = profileOverride || personalState?.active_agent || null;
     try {
+      if (profileOverride && personalState?.active_agent_id !== profileOverride.id) {
+        await apiFetch(`/personal-agent/profiles/${encodeURIComponent(profileOverride.id)}/activate`, {
+          method: 'POST',
+        });
+        await refreshPersonalState(true);
+      } else if (targetProfile) {
+        syncDefaultsFromPersonalAgent(targetProfile);
+      }
+
+      const targetId = targetProfile?.default_target_id || activeTargetId || 'external-ai';
+      const inferredMode: ConversationMode =
+        targetId === 'target-control-plane' || targetId === 'eph-bootstrap' ? 'task' : 'chat';
+
       const res = await apiFetch<{ conversation_id: string; data: ConversationRecord }>('/conversations', {
         method: 'POST',
         body: {
-          mode,
-          project_id: activeProjectId,
-          execution_target: mode === 'task' ? 'target-control-plane' : 'external-ai',
+          mode: inferredMode,
+          project_id: targetProfile?.preferred_project_id || activeProjectId,
+          execution_target: targetId,
+          model_id: targetProfile?.default_model_id || selectedModelId,
+          personal_agent_id: targetProfile?.id,
         },
       });
       await fetchConversations(conversationSearch);
@@ -684,7 +750,7 @@ function AppContent() {
     } catch (err: any) {
       setGlobalError({
         code: err?.code || 'CREATE_CONVERSATION_FAILED',
-        message: err?.message || (language === 'zh' ? '新建会话失败' : 'Failed to create conversation'),
+        message: err?.message || (language === 'zh' ? '新建智能体会话失败' : 'Failed to create agent session'),
         request_id: err?.request_id,
       });
     }
@@ -754,14 +820,22 @@ function AppContent() {
     setGlobalError(null);
 
     try {
+      const resolvedTargetId = opts.targetOverride || activeTargetId;
+      const resolvedPersonalAgentId =
+        activeConversation?.personal_agent_id || personalState?.active_agent_id;
       let targetConvId = activeConversationId;
       if (!targetConvId) {
         const created = await apiFetch<{ conversation_id: string }>('/conversations', {
           method: 'POST',
           body: {
-            mode: 'chat',
+            mode:
+              resolvedTargetId === 'target-control-plane' || resolvedTargetId === 'eph-bootstrap'
+                ? 'task'
+                : 'chat',
             project_id: activeProjectId,
-            execution_target: opts.targetOverride || activeTargetId,
+            execution_target: resolvedTargetId,
+            model_id: selectedModelId,
+            personal_agent_id: resolvedPersonalAgentId,
           },
         });
         targetConvId = created.conversation_id;
@@ -788,7 +862,8 @@ function AppContent() {
           project_id: activeProjectId,
           skills: selectedSkillIds,
           tools: selectedToolIds,
-          execution_target: opts.targetOverride || activeTargetId,
+          execution_target: resolvedTargetId,
+          personal_agent_id: resolvedPersonalAgentId,
           confirmed_plan_hash: opts.confirmedPlanHash,
         },
       });
@@ -942,13 +1017,28 @@ function AppContent() {
     await fetchAllPlatformData();
   };
 
-  const handleUpdateAgent = async (id: string, current_draft: any) => {
-    await apiFetch(`/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: { current_draft } });
+  const handleUpdateAgent = async (
+    id: string,
+    payload: { name?: string; description?: string; current_draft?: any } | any,
+  ) => {
+    const body =
+      payload && typeof payload === 'object' && ('current_draft' in payload || 'name' in payload || 'description' in payload)
+        ? payload
+        : { current_draft: payload };
+    await apiFetch(`/agents/${encodeURIComponent(id)}`, { method: 'PUT', body });
     await fetchAllPlatformData();
   };
 
   const handlePublishAgent = async (id: string) => {
     await apiFetch(`/agents/${encodeURIComponent(id)}/publish`, { method: 'POST' });
+    await fetchAllPlatformData();
+  };
+
+  const handleRollbackAgent = async (id: string, version: string) => {
+    await apiFetch(`/agents/${encodeURIComponent(id)}/rollback`, {
+      method: 'POST',
+      body: { version, restore_draft: true },
+    });
     await fetchAllPlatformData();
   };
 
@@ -999,6 +1089,18 @@ function AppContent() {
     return res;
   };
 
+  const handleUpdateWorkflow = async (
+    id: string,
+    payload: { name?: string; description?: string; nodes: any[]; edges: any[] },
+  ) => {
+    const res = await apiFetch<{ data: WorkflowDefinition; validation: any }>(`/workflows/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
+    await fetchAllPlatformData();
+    return res;
+  };
+
   const handleDeleteWorkflow = async (id: string) => {
     await apiFetch(`/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await fetchAllPlatformData();
@@ -1014,6 +1116,14 @@ function AppContent() {
 
   const handlePublishWorkflow = async (wfId: string) => {
     await apiFetch(`/workflows/${encodeURIComponent(wfId)}/publish`, { method: 'POST' });
+    await fetchAllPlatformData();
+  };
+
+  const handleRollbackWorkflow = async (wfId: string, version: string) => {
+    await apiFetch(`/workflows/${encodeURIComponent(wfId)}/rollback`, {
+      method: 'POST',
+      body: { version, restore_draft: true },
+    });
     await fetchAllPlatformData();
   };
 
@@ -1077,19 +1187,46 @@ function AppContent() {
     null;
 
   const activeProjectName = projects.find((p) => p.id === activeProjectId)?.name;
+  const activePersonalAgent = personalState?.active_agent || null;
+  const sectionLabel =
+    activeSection === 'personal'
+      ? language === 'zh'
+        ? '个人代理与记忆中心'
+        : 'Personal Agent & Memory Hub'
+      : activeSection === 'quantum'
+        ? language === 'zh'
+          ? '量子计算 AI Agent 工作台'
+          : 'Quantum Computing AI Agent Console'
+        : activeSection === 'schedules'
+        ? language === 'zh'
+          ? '自主定时巡检'
+          : 'Autonomous Schedules'
+        : activeSection === 'capabilities'
+          ? language === 'zh'
+            ? '技能、工具与连接器'
+            : 'Skills & Connectors'
+          : activeSection === 'knowledge'
+            ? language === 'zh'
+              ? '个人与团队知识库'
+              : 'Knowledge Library'
+            : activeSection === 'workspace'
+              ? language === 'zh'
+                ? '控制面与裸金属工程'
+                : 'Control Plane & Fleet Engineering'
+              : undefined;
 
   if (loadingBootstrap) {
     return (
-      <div className="h-screen w-full bg-[#F5F7FA] text-slate-600 flex items-center justify-center text-sm font-mono">
+      <div className="h-screen w-full bg-[#F8FAFC] text-slate-600 flex items-center justify-center text-sm font-mono">
         {language === 'zh'
-          ? '正在初始化 AI-Agent-Stack Chat Workspace…'
-          : 'Initializing AI-Agent-Stack Chat Workspace…'}
+          ? '正在初始化 Personal Agent Studio…'
+          : 'Initializing Personal Agent Studio…'}
       </div>
     );
   }
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-[#F5F7FA] text-slate-900 font-sans">
+    <div className="h-screen w-full flex overflow-hidden bg-[#F8FAFC] text-slate-900 font-sans">
       {/* Left Navigation + Conversations Sidebar */}
       <NavigationSidebar
         activeSection={activeSection}
@@ -1099,8 +1236,8 @@ function AppContent() {
           if (subtab) setActiveWorkspaceSubtab(subtab);
           navigateBrowser(sec, { conversationId: activeConversationId, subtab });
         }}
-        onNewWorkTask={() => void handleCreateConversation('task')}
-        onNewChat={() => void handleCreateConversation('chat')}
+        activePersonalAgent={activePersonalAgent}
+        onNewAgentSession={() => void handleCreateAgentSession()}
         conversations={conversations}
         activeConversationId={activeConversationId}
         loadingConversations={loadingConversations}
@@ -1125,9 +1262,11 @@ function AppContent() {
       />
 
       {/* Right Main Workspace Viewport (No Permanent 3rd Column) */}
-      <main className="flex-1 min-w-0 h-full flex flex-col bg-[#F5F7FA]">
+      <main className="flex-1 min-w-0 h-full flex flex-col bg-[#F8FAFC]">
         <ChatHeader
           conversation={activeSection === 'chat' ? activeConversation : null}
+          activePersonalAgent={activePersonalAgent}
+          sectionLabel={sectionLabel}
           activeRun={activeSection === 'chat' && shouldShowExecutionCard(activeRunObj) ? activeRunObj : null}
           projectName={activeProjectName}
           onToggleMobileNav={() => setMobileNavOpen(true)}
@@ -1145,6 +1284,21 @@ function AppContent() {
             navigateBrowser('chat', { conversationId: activeConversationId });
           }}
         >
+          {activeSection === 'personal' && (
+            <PersonalAgentHubView
+              personalState={personalState}
+              executionTargets={executionTargets}
+              projects={projects}
+              models={models}
+              skills={skills}
+              tools={tools}
+              onRefreshPersonalState={() => refreshPersonalState(true)}
+              onStartAgentSession={(profile) => handleCreateAgentSession(profile)}
+            />
+          )}
+
+          {activeSection === 'quantum' && <QuantumAgentView />}
+
           {activeSection === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col">
               <MessageTimeline
@@ -1152,6 +1306,12 @@ function AppContent() {
                 messages={messages}
                 loading={loadingMessages}
                 disconnectedRunId={disconnectedRunId}
+                activePersonalAgent={activePersonalAgent}
+                pinnedMemories={personalState?.memories || []}
+                onOpenPersonalHub={() => {
+                  setActiveSection('personal');
+                  navigateBrowser('personal');
+                }}
                 onQuickPrompt={(prompt, targetOverride) =>
                   void submitMessage({ contentOverride: prompt, targetOverride })
                 }
@@ -1250,13 +1410,16 @@ function AppContent() {
               onTriggerQuickRun={handleTriggerQuickRun}
               onUpdateAgent={handleUpdateAgent}
               onPublishAgent={handlePublishAgent}
+              onRollbackAgent={handleRollbackAgent}
               onRunAgent={handleRunAgent}
               onCreateAgent={handleCreateAgent}
               onDeleteAgent={handleDeleteAgent}
               onCreateWorkflow={handleCreateWorkflow}
+              onUpdateWorkflow={handleUpdateWorkflow}
               onDeleteWorkflow={handleDeleteWorkflow}
               onValidateDAG={handleValidateDAG}
               onPublishWorkflow={handlePublishWorkflow}
+              onRollbackWorkflow={handleRollbackWorkflow}
               onRunWorkflow={handleRunWorkflow}
               onDecideApproval={handleDecideApproval}
               onInviteMember={handleInviteMember}

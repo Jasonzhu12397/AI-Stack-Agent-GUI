@@ -1,0 +1,2084 @@
+[
+  {
+    "id": "qexp_7fc17186b8",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "构建 3 比特量子隐形传态协议",
+    "synthesis_mode": "deterministic_compiler",
+    "model_used": "quantum_symbolic_compiler_v1",
+    "analysis": "已构造 3 比特相干量子隐形传态线路：先制备负载态 |ψ⟩=RY(π/3)|0⟩，再通过 Bell 纠缠信道与受控修正门将其精确转移至 q[2]。",
+    "circuit": {
+      "name": "Quantum State Teleportation (3q)",
+      "description": "Coherently teleports RY(π/3)|0⟩ state from q[0] to q[2] across a shared Bell channel (q[1], q[2]).",
+      "description_zh": "利用 q[1]-q[2] 纠缠信道，将 q[0] 上的叠加态 RY(π/3)|0⟩ 相干传态至远端量子比特 q[2]。",
+      "num_qubits": 3,
+      "gates": [
+        {
+          "id": "tp_prep",
+          "gate": "RY",
+          "targets": [
+            0
+          ],
+          "theta": 1.0472,
+          "label": "Payload |ψ⟩"
+        },
+        {
+          "id": "tp_bell_h",
+          "gate": "H",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "tp_bell_cx",
+          "gate": "CNOT",
+          "controls": [
+            1
+          ],
+          "targets": [
+            2
+          ]
+        },
+        {
+          "id": "tp_dec_cx",
+          "gate": "CNOT",
+          "controls": [
+            0
+          ],
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "tp_dec_h",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "tp_corr_cx",
+          "gate": "CNOT",
+          "controls": [
+            1
+          ],
+          "targets": [
+            2
+          ]
+        },
+        {
+          "id": "tp_corr_cz",
+          "gate": "CZ",
+          "controls": [
+            0
+          ],
+          "targets": [
+            2
+          ]
+        }
+      ],
+      "preset_id": "teleportation"
+    },
+    "simulation": {
+      "run_id": "qrun_ef8ec6b0e2",
+      "circuit": {
+        "name": "Quantum State Teleportation (3q)",
+        "description": "Coherently teleports RY(π/3)|0⟩ state from q[0] to q[2] across a shared Bell channel (q[1], q[2]).",
+        "description_zh": "利用 q[1]-q[2] 纠缠信道，将 q[0] 上的叠加态 RY(π/3)|0⟩ 相干传态至远端量子比特 q[2]。",
+        "num_qubits": 3,
+        "gates": [
+          {
+            "id": "tp_prep",
+            "gate": "RY",
+            "targets": [
+              0
+            ],
+            "theta": 1.0472,
+            "label": "Payload |ψ⟩"
+          },
+          {
+            "id": "tp_bell_h",
+            "gate": "H",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "tp_bell_cx",
+            "gate": "CNOT",
+            "controls": [
+              1
+            ],
+            "targets": [
+              2
+            ]
+          },
+          {
+            "id": "tp_dec_cx",
+            "gate": "CNOT",
+            "controls": [
+              0
+            ],
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "tp_dec_h",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "tp_corr_cx",
+            "gate": "CNOT",
+            "controls": [
+              1
+            ],
+            "targets": [
+              2
+            ]
+          },
+          {
+            "id": "tp_corr_cz",
+            "gate": "CZ",
+            "controls": [
+              0
+            ],
+            "targets": [
+              2
+            ]
+          }
+        ],
+        "preset_id": "teleportation"
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0.15,
+      "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE",
+      "simulation_baseline": true,
+      "statevector_dim": 8,
+      "entanglement_entropy_bits": 0.6882,
+      "circuit_depth": 5,
+      "two_qubit_gate_count": 4,
+      "overall_purity": 0.475,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0.6325,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.7
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0.6325,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.7
+        },
+        {
+          "qubit": 2,
+          "expectation_x": 0.5478,
+          "expectation_y": 0,
+          "expectation_z": 0.3162,
+          "prob_one": 0.3419,
+          "purity": 0.7
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "000",
+          "re": 0.433012,
+          "im": 0,
+          "probability": 0.164531,
+          "phase_rad": 0,
+          "sampled_count": 165,
+          "sampled_probability": 0.1611
+        },
+        {
+          "index": 1,
+          "bitstring": "001",
+          "re": 0.250001,
+          "im": 0,
+          "probability": 0.085469,
+          "phase_rad": 0,
+          "sampled_count": 93,
+          "sampled_probability": 0.0908
+        },
+        {
+          "index": 2,
+          "bitstring": "010",
+          "re": 0.433012,
+          "im": 0,
+          "probability": 0.164531,
+          "phase_rad": 0,
+          "sampled_count": 177,
+          "sampled_probability": 0.1729
+        },
+        {
+          "index": 3,
+          "bitstring": "011",
+          "re": 0.250001,
+          "im": 0,
+          "probability": 0.085469,
+          "phase_rad": 0,
+          "sampled_count": 81,
+          "sampled_probability": 0.0791
+        },
+        {
+          "index": 4,
+          "bitstring": "100",
+          "re": 0.433012,
+          "im": 0,
+          "probability": 0.164531,
+          "phase_rad": 0,
+          "sampled_count": 161,
+          "sampled_probability": 0.1572
+        },
+        {
+          "index": 5,
+          "bitstring": "101",
+          "re": 0.250001,
+          "im": 0,
+          "probability": 0.085469,
+          "phase_rad": 0,
+          "sampled_count": 73,
+          "sampled_probability": 0.0713
+        },
+        {
+          "index": 6,
+          "bitstring": "110",
+          "re": 0.433012,
+          "im": 0,
+          "probability": 0.164531,
+          "phase_rad": 0,
+          "sampled_count": 192,
+          "sampled_probability": 0.1875
+        },
+        {
+          "index": 7,
+          "bitstring": "111",
+          "re": 0.250001,
+          "im": 0,
+          "probability": 0.085469,
+          "phase_rad": 0,
+          "sampled_count": 82,
+          "sampled_probability": 0.0801
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|000⟩",
+          "theoretical_prob": 0.1645,
+          "counts": 165,
+          "sampled_prob": 0.1611
+        },
+        {
+          "bitstring": "|001⟩",
+          "theoretical_prob": 0.0855,
+          "counts": 93,
+          "sampled_prob": 0.0908
+        },
+        {
+          "bitstring": "|010⟩",
+          "theoretical_prob": 0.1645,
+          "counts": 177,
+          "sampled_prob": 0.1729
+        },
+        {
+          "bitstring": "|011⟩",
+          "theoretical_prob": 0.0855,
+          "counts": 81,
+          "sampled_prob": 0.0791
+        },
+        {
+          "bitstring": "|100⟩",
+          "theoretical_prob": 0.1645,
+          "counts": 161,
+          "sampled_prob": 0.1572
+        },
+        {
+          "bitstring": "|101⟩",
+          "theoretical_prob": 0.0855,
+          "counts": 73,
+          "sampled_prob": 0.0713
+        },
+        {
+          "bitstring": "|110⟩",
+          "theoretical_prob": 0.1645,
+          "counts": 192,
+          "sampled_prob": 0.1875
+        },
+        {
+          "bitstring": "|111⟩",
+          "theoretical_prob": 0.0855,
+          "counts": 82,
+          "sampled_prob": 0.0801
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: Quantum State Teleportation (3q)\nqreg q[3];\ncreg c[3];\nry(1.047200) q[0];\nh q[1];\ncx q[1],q[2];\ncx q[0],q[1];\nh q[0];\ncx q[1],q[2];\ncz q[0],q[2];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];\nmeasure q[2] -> c[2];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(3, 3, name=\"Quantum State Teleportation (3q)\")\nqc.ry(1.047200, 0)\nqc.h(1)\nqc.cx(1, 2)\nqc.cx(0, 1)\nqc.h(0)\nqc.cx(1, 2)\nqc.cz(0, 2)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-14T02:11:16.004Z",
+      "duration_ms": 1
+    },
+    "created_at": "2026-12-14T02:11:16.004Z"
+  },
+  {
+    "id": "qexp_56decee485",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "生成 4 比特 GHZ 最大纠缠态",
+    "synthesis_mode": "deterministic_compiler",
+    "model_used": "quantum_symbolic_compiler_v1",
+    "analysis": "Quantum AI Agent 已根据目标生成 4 比特 GHZ 线性纠缠深度结构（深度 4），理论全零与全一态概率各 50%，可用于多方量子校验与纠缠分布基准测试。",
+    "circuit": {
+      "name": "4-Qubit GHZ Synthesized Circuit",
+      "description": "Synthesized 4-qubit GHZ state (|0000⟩ + |1111⟩)/√2.",
+      "description_zh": "AI Agent 自动综合 4 比特 GHZ 最大纠缠电路 (|0000⟩ + |1111⟩)/√2。",
+      "num_qubits": 4,
+      "gates": [
+        {
+          "id": "ghz_h0",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ghz_cx_0",
+          "gate": "CNOT",
+          "controls": [
+            0
+          ],
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ghz_cx_1",
+          "gate": "CNOT",
+          "controls": [
+            1
+          ],
+          "targets": [
+            2
+          ]
+        },
+        {
+          "id": "ghz_cx_2",
+          "gate": "CNOT",
+          "controls": [
+            2
+          ],
+          "targets": [
+            3
+          ]
+        }
+      ]
+    },
+    "simulation": {
+      "run_id": "qrun_b53edb4c78",
+      "circuit": {
+        "name": "4-Qubit GHZ Synthesized Circuit",
+        "description": "Synthesized 4-qubit GHZ state (|0000⟩ + |1111⟩)/√2.",
+        "description_zh": "AI Agent 自动综合 4 比特 GHZ 最大纠缠电路 (|0000⟩ + |1111⟩)/√2。",
+        "num_qubits": 4,
+        "gates": [
+          {
+            "id": "ghz_h0",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ghz_cx_0",
+            "gate": "CNOT",
+            "controls": [
+              0
+            ],
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ghz_cx_1",
+            "gate": "CNOT",
+            "controls": [
+              1
+            ],
+            "targets": [
+              2
+            ]
+          },
+          {
+            "id": "ghz_cx_2",
+            "gate": "CNOT",
+            "controls": [
+              2
+            ],
+            "targets": [
+              3
+            ]
+          }
+        ]
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0.15,
+      "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE",
+      "simulation_baseline": true,
+      "statevector_dim": 16,
+      "entanglement_entropy_bits": 1,
+      "circuit_depth": 4,
+      "two_qubit_gate_count": 3,
+      "overall_purity": 0.6476,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        },
+        {
+          "qubit": 2,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        },
+        {
+          "qubit": 3,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "0000",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.408125,
+          "phase_rad": 0,
+          "sampled_count": 403,
+          "sampled_probability": 0.3936
+        },
+        {
+          "index": 1,
+          "bitstring": "0001",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 11,
+          "sampled_probability": 0.0107
+        },
+        {
+          "index": 2,
+          "bitstring": "0010",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 10,
+          "sampled_probability": 0.0098
+        },
+        {
+          "index": 3,
+          "bitstring": "0011",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 17,
+          "sampled_probability": 0.0166
+        },
+        {
+          "index": 4,
+          "bitstring": "0100",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 9,
+          "sampled_probability": 0.0088
+        },
+        {
+          "index": 5,
+          "bitstring": "0101",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 18,
+          "sampled_probability": 0.0176
+        },
+        {
+          "index": 6,
+          "bitstring": "0110",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 14,
+          "sampled_probability": 0.0137
+        },
+        {
+          "index": 7,
+          "bitstring": "0111",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 10,
+          "sampled_probability": 0.0098
+        },
+        {
+          "index": 8,
+          "bitstring": "1000",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 13,
+          "sampled_probability": 0.0127
+        },
+        {
+          "index": 9,
+          "bitstring": "1001",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 20,
+          "sampled_probability": 0.0195
+        },
+        {
+          "index": 10,
+          "bitstring": "1010",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 10,
+          "sampled_probability": 0.0098
+        },
+        {
+          "index": 11,
+          "bitstring": "1011",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 9,
+          "sampled_probability": 0.0088
+        },
+        {
+          "index": 12,
+          "bitstring": "1100",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 11,
+          "sampled_probability": 0.0107
+        },
+        {
+          "index": 13,
+          "bitstring": "1101",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 10,
+          "sampled_probability": 0.0098
+        },
+        {
+          "index": 14,
+          "bitstring": "1110",
+          "re": 0,
+          "im": 0,
+          "probability": 0.013125,
+          "phase_rad": 0,
+          "sampled_count": 19,
+          "sampled_probability": 0.0186
+        },
+        {
+          "index": 15,
+          "bitstring": "1111",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.408125,
+          "phase_rad": 0,
+          "sampled_count": 440,
+          "sampled_probability": 0.4297
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|0000⟩",
+          "theoretical_prob": 0.4081,
+          "counts": 403,
+          "sampled_prob": 0.3936
+        },
+        {
+          "bitstring": "|0001⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 11,
+          "sampled_prob": 0.0107
+        },
+        {
+          "bitstring": "|0010⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 10,
+          "sampled_prob": 0.0098
+        },
+        {
+          "bitstring": "|0011⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 17,
+          "sampled_prob": 0.0166
+        },
+        {
+          "bitstring": "|0100⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 9,
+          "sampled_prob": 0.0088
+        },
+        {
+          "bitstring": "|0101⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 18,
+          "sampled_prob": 0.0176
+        },
+        {
+          "bitstring": "|0110⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 14,
+          "sampled_prob": 0.0137
+        },
+        {
+          "bitstring": "|0111⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 10,
+          "sampled_prob": 0.0098
+        },
+        {
+          "bitstring": "|1000⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 13,
+          "sampled_prob": 0.0127
+        },
+        {
+          "bitstring": "|1001⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 20,
+          "sampled_prob": 0.0195
+        },
+        {
+          "bitstring": "|1010⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 10,
+          "sampled_prob": 0.0098
+        },
+        {
+          "bitstring": "|1011⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 9,
+          "sampled_prob": 0.0088
+        },
+        {
+          "bitstring": "|1100⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 11,
+          "sampled_prob": 0.0107
+        },
+        {
+          "bitstring": "|1101⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 10,
+          "sampled_prob": 0.0098
+        },
+        {
+          "bitstring": "|1110⟩",
+          "theoretical_prob": 0.0131,
+          "counts": 19,
+          "sampled_prob": 0.0186
+        },
+        {
+          "bitstring": "|1111⟩",
+          "theoretical_prob": 0.4081,
+          "counts": 440,
+          "sampled_prob": 0.4297
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: 4-Qubit GHZ Synthesized Circuit\nqreg q[4];\ncreg c[4];\nh q[0];\ncx q[0],q[1];\ncx q[1],q[2];\ncx q[2],q[3];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];\nmeasure q[2] -> c[2];\nmeasure q[3] -> c[3];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(4, 4, name=\"4-Qubit GHZ Synthesized Circuit\")\nqc.h(0)\nqc.cx(0, 1)\nqc.cx(1, 2)\nqc.cx(2, 3)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-14T02:11:13.459Z",
+      "duration_ms": 1
+    },
+    "created_at": "2026-12-14T02:11:13.459Z"
+  },
+  {
+    "id": "qexp_4b4753a464",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "构建两比特 Bell 纠缠态电路",
+    "synthesis_mode": "deterministic_compiler",
+    "model_used": "quantum_symbolic_compiler_v1",
+    "analysis": "已为你生成两量子比特 Bell 态 |Φ⁺⟩ 纠缠线路（H 门构造叠加，CNOT 建立纠缠），二分纠缠熵 S(ρ)=1.0000 bit。",
+    "circuit": {
+      "name": "Bell State |Φ⁺⟩ EPR Pair",
+      "description": "Creates the canonical two-qubit maximally entangled state (|00⟩ + |11⟩)/√2.",
+      "description_zh": "通过 Hadamard + CNOT 构造两量子比特最大纠缠态 (|00⟩ + |11⟩)/√2，二分纠缠熵为 1.0 bit。",
+      "num_qubits": 2,
+      "gates": [
+        {
+          "id": "g1",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "g2",
+          "gate": "CNOT",
+          "controls": [
+            0
+          ],
+          "targets": [
+            1
+          ]
+        }
+      ],
+      "preset_id": "bell"
+    },
+    "simulation": {
+      "run_id": "qrun_a40c6fadb7",
+      "circuit": {
+        "name": "Bell State |Φ⁺⟩ EPR Pair",
+        "description": "Creates the canonical two-qubit maximally entangled state (|00⟩ + |11⟩)/√2.",
+        "description_zh": "通过 Hadamard + CNOT 构造两量子比特最大纠缠态 (|00⟩ + |11⟩)/√2，二分纠缠熵为 1.0 bit。",
+        "num_qubits": 2,
+        "gates": [
+          {
+            "id": "g1",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "g2",
+            "gate": "CNOT",
+            "controls": [
+              0
+            ],
+            "targets": [
+              1
+            ]
+          }
+        ],
+        "preset_id": "bell"
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0.15,
+      "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE",
+      "simulation_baseline": true,
+      "statevector_dim": 4,
+      "entanglement_entropy_bits": 1,
+      "circuit_depth": 2,
+      "two_qubit_gate_count": 1,
+      "overall_purity": 0.7919,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "00",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.4625,
+          "phase_rad": 0,
+          "sampled_count": 456,
+          "sampled_probability": 0.4453
+        },
+        {
+          "index": 1,
+          "bitstring": "01",
+          "re": 0,
+          "im": 0,
+          "probability": 0.0375,
+          "phase_rad": 0,
+          "sampled_count": 44,
+          "sampled_probability": 0.043
+        },
+        {
+          "index": 2,
+          "bitstring": "10",
+          "re": 0,
+          "im": 0,
+          "probability": 0.0375,
+          "phase_rad": 0,
+          "sampled_count": 35,
+          "sampled_probability": 0.0342
+        },
+        {
+          "index": 3,
+          "bitstring": "11",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.4625,
+          "phase_rad": 0,
+          "sampled_count": 489,
+          "sampled_probability": 0.4775
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|00⟩",
+          "theoretical_prob": 0.4625,
+          "counts": 456,
+          "sampled_prob": 0.4453
+        },
+        {
+          "bitstring": "|01⟩",
+          "theoretical_prob": 0.0375,
+          "counts": 44,
+          "sampled_prob": 0.043
+        },
+        {
+          "bitstring": "|10⟩",
+          "theoretical_prob": 0.0375,
+          "counts": 35,
+          "sampled_prob": 0.0342
+        },
+        {
+          "bitstring": "|11⟩",
+          "theoretical_prob": 0.4625,
+          "counts": 489,
+          "sampled_prob": 0.4775
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: Bell State |Φ⁺⟩ EPR Pair\nqreg q[2];\ncreg c[2];\nh q[0];\ncx q[0],q[1];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(2, 2, name=\"Bell State |Φ⁺⟩ EPR Pair\")\nqc.h(0)\nqc.cx(0, 1)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-14T02:11:11.530Z",
+      "duration_ms": 1
+    },
+    "created_at": "2026-12-14T02:11:11.531Z"
+  },
+  {
+    "id": "qexp_d7211a1582",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "Saved circuit: Bell State |Φ⁺⟩ EPR Pair (2q, 2 gates)",
+    "synthesis_mode": "deterministic_compiler",
+    "model_used": "manual_circuit_composer",
+    "analysis": "手动编排 / 导入保存：2 比特 2 门，纠缠熵 S(ρ)=1.0000 bit，纯度 1.0000。",
+    "circuit": {
+      "name": "Bell State |Φ⁺⟩ EPR Pair",
+      "description": "Creates the canonical two-qubit maximally entangled state (|00⟩ + |11⟩)/√2.",
+      "description_zh": "通过 Hadamard + CNOT 构造两量子比特最大纠缠态 (|00⟩ + |11⟩)/√2，二分纠缠熵为 1.0 bit。",
+      "num_qubits": 2,
+      "gates": [
+        {
+          "id": "g1",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "g2",
+          "gate": "CNOT",
+          "controls": [
+            0
+          ],
+          "targets": [
+            1
+          ]
+        }
+      ],
+      "preset_id": "bell"
+    },
+    "simulation": {
+      "run_id": "qrun_bbcca1c6ad",
+      "circuit": {
+        "name": "Bell State |Φ⁺⟩ EPR Pair",
+        "description": "Creates the canonical two-qubit maximally entangled state (|00⟩ + |11⟩)/√2.",
+        "description_zh": "通过 Hadamard + CNOT 构造两量子比特最大纠缠态 (|00⟩ + |11⟩)/√2，二分纠缠熵为 1.0 bit。",
+        "num_qubits": 2,
+        "gates": [
+          {
+            "id": "g1",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "g2",
+            "gate": "CNOT",
+            "controls": [
+              0
+            ],
+            "targets": [
+              1
+            ]
+          }
+        ],
+        "preset_id": "bell"
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0,
+      "execution_backend": "STATEVECTOR_EXACT",
+      "simulation_baseline": true,
+      "statevector_dim": 4,
+      "entanglement_entropy_bits": 1,
+      "circuit_depth": 2,
+      "two_qubit_gate_count": 1,
+      "overall_purity": 1,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.5
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "00",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.5,
+          "phase_rad": 0,
+          "sampled_count": 516,
+          "sampled_probability": 0.5039
+        },
+        {
+          "index": 1,
+          "bitstring": "01",
+          "re": 0,
+          "im": 0,
+          "probability": 0,
+          "phase_rad": 0,
+          "sampled_count": 0,
+          "sampled_probability": 0
+        },
+        {
+          "index": 2,
+          "bitstring": "10",
+          "re": 0,
+          "im": 0,
+          "probability": 0,
+          "phase_rad": 0,
+          "sampled_count": 0,
+          "sampled_probability": 0
+        },
+        {
+          "index": 3,
+          "bitstring": "11",
+          "re": 0.707107,
+          "im": 0,
+          "probability": 0.5,
+          "phase_rad": 0,
+          "sampled_count": 508,
+          "sampled_probability": 0.4961
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|00⟩",
+          "theoretical_prob": 0.5,
+          "counts": 516,
+          "sampled_prob": 0.5039
+        },
+        {
+          "bitstring": "|01⟩",
+          "theoretical_prob": 0,
+          "counts": 0,
+          "sampled_prob": 0
+        },
+        {
+          "bitstring": "|10⟩",
+          "theoretical_prob": 0,
+          "counts": 0,
+          "sampled_prob": 0
+        },
+        {
+          "bitstring": "|11⟩",
+          "theoretical_prob": 0.5,
+          "counts": 508,
+          "sampled_prob": 0.4961
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: Bell State |Φ⁺⟩ EPR Pair\nqreg q[2];\ncreg c[2];\nh q[0];\ncx q[0],q[1];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(2, 2, name=\"Bell State |Φ⁺⟩ EPR Pair\")\nqc.h(0)\nqc.cx(0, 1)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-13T09:31:06.568Z",
+      "duration_ms": 1
+    },
+    "created_at": "2026-12-13T09:31:06.568Z"
+  },
+  {
+    "id": "qexp_76825bdd6e",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "生成 QAOA Max-Cut 组合优化线路",
+    "synthesis_mode": "live_llm",
+    "model_used": "GOOGLE_GEMINI/gemini-4-hydrogen",
+    "analysis": "针对4节点环形图（边集为 (0,1), (1,2), (2,3), (3,0)）构建的 p=1 层 QAOA 最大割（Max-Cut）量子近似优化线路。线路首先对所有量子比特施加 H 门制备均匀叠加态；随后通过 CNOT-RZ-CNOT 结构实现问题哈密顿量演化算符 U_C(γ)（取 γ=π/4≈0.7854，对应每条边的 ZZ 耦合相互作用）；最后在所有量子比特上施加 RX(2β) 门实现混合哈密顿量演化算符 U_M(β)（取 β=π/8≈0.3927，即旋转角 2β=0.7854），使量子态向最大割最优解空间演化。",
+    "circuit": {
+      "name": "4量子比特环形图 QAOA Max-Cut 线路 (p=1)",
+      "description": "Synthesized by gemini-4-hydrogen",
+      "description_zh": "由实时模型 gemini-4-hydrogen 综合的量子线路",
+      "num_qubits": 4,
+      "gates": [
+        {
+          "id": "ai_g_1",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_2",
+          "gate": "H",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_3",
+          "gate": "H",
+          "targets": [
+            2
+          ]
+        },
+        {
+          "id": "ai_g_4",
+          "gate": "H",
+          "targets": [
+            3
+          ]
+        },
+        {
+          "id": "ai_g_5",
+          "gate": "CNOT",
+          "targets": [
+            1
+          ],
+          "controls": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_6",
+          "gate": "RZ",
+          "targets": [
+            1
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_7",
+          "gate": "CNOT",
+          "targets": [
+            1
+          ],
+          "controls": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_8",
+          "gate": "CNOT",
+          "targets": [
+            2
+          ],
+          "controls": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_9",
+          "gate": "RZ",
+          "targets": [
+            2
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_10",
+          "gate": "CNOT",
+          "targets": [
+            2
+          ],
+          "controls": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_11",
+          "gate": "CNOT",
+          "targets": [
+            3
+          ],
+          "controls": [
+            2
+          ]
+        },
+        {
+          "id": "ai_g_12",
+          "gate": "RZ",
+          "targets": [
+            3
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_13",
+          "gate": "CNOT",
+          "targets": [
+            3
+          ],
+          "controls": [
+            2
+          ]
+        },
+        {
+          "id": "ai_g_14",
+          "gate": "CNOT",
+          "targets": [
+            0
+          ],
+          "controls": [
+            3
+          ]
+        },
+        {
+          "id": "ai_g_15",
+          "gate": "RZ",
+          "targets": [
+            0
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_16",
+          "gate": "CNOT",
+          "targets": [
+            0
+          ],
+          "controls": [
+            3
+          ]
+        },
+        {
+          "id": "ai_g_17",
+          "gate": "RX",
+          "targets": [
+            0
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_18",
+          "gate": "RX",
+          "targets": [
+            1
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_19",
+          "gate": "RX",
+          "targets": [
+            2
+          ],
+          "theta": 0.7854
+        },
+        {
+          "id": "ai_g_20",
+          "gate": "RX",
+          "targets": [
+            3
+          ],
+          "theta": 0.7854
+        }
+      ]
+    },
+    "simulation": {
+      "run_id": "qrun_b48f459d70",
+      "circuit": {
+        "name": "4量子比特环形图 QAOA Max-Cut 线路 (p=1)",
+        "description": "Synthesized by gemini-4-hydrogen",
+        "description_zh": "由实时模型 gemini-4-hydrogen 综合的量子线路",
+        "num_qubits": 4,
+        "gates": [
+          {
+            "id": "ai_g_1",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_2",
+            "gate": "H",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_3",
+            "gate": "H",
+            "targets": [
+              2
+            ]
+          },
+          {
+            "id": "ai_g_4",
+            "gate": "H",
+            "targets": [
+              3
+            ]
+          },
+          {
+            "id": "ai_g_5",
+            "gate": "CNOT",
+            "targets": [
+              1
+            ],
+            "controls": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_6",
+            "gate": "RZ",
+            "targets": [
+              1
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_7",
+            "gate": "CNOT",
+            "targets": [
+              1
+            ],
+            "controls": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_8",
+            "gate": "CNOT",
+            "targets": [
+              2
+            ],
+            "controls": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_9",
+            "gate": "RZ",
+            "targets": [
+              2
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_10",
+            "gate": "CNOT",
+            "targets": [
+              2
+            ],
+            "controls": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_11",
+            "gate": "CNOT",
+            "targets": [
+              3
+            ],
+            "controls": [
+              2
+            ]
+          },
+          {
+            "id": "ai_g_12",
+            "gate": "RZ",
+            "targets": [
+              3
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_13",
+            "gate": "CNOT",
+            "targets": [
+              3
+            ],
+            "controls": [
+              2
+            ]
+          },
+          {
+            "id": "ai_g_14",
+            "gate": "CNOT",
+            "targets": [
+              0
+            ],
+            "controls": [
+              3
+            ]
+          },
+          {
+            "id": "ai_g_15",
+            "gate": "RZ",
+            "targets": [
+              0
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_16",
+            "gate": "CNOT",
+            "targets": [
+              0
+            ],
+            "controls": [
+              3
+            ]
+          },
+          {
+            "id": "ai_g_17",
+            "gate": "RX",
+            "targets": [
+              0
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_18",
+            "gate": "RX",
+            "targets": [
+              1
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_19",
+            "gate": "RX",
+            "targets": [
+              2
+            ],
+            "theta": 0.7854
+          },
+          {
+            "id": "ai_g_20",
+            "gate": "RX",
+            "targets": [
+              3
+            ],
+            "theta": 0.7854
+          }
+        ]
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0,
+      "execution_backend": "STATEVECTOR_EXACT",
+      "simulation_baseline": true,
+      "statevector_dim": 16,
+      "entanglement_entropy_bits": 0.8113,
+      "circuit_depth": 14,
+      "two_qubit_gate_count": 8,
+      "overall_purity": 1,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0.5,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.625
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0.5,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.625
+        },
+        {
+          "qubit": 2,
+          "expectation_x": 0.5,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.625
+        },
+        {
+          "qubit": 3,
+          "expectation_x": 0.5,
+          "expectation_y": 0,
+          "expectation_z": 0,
+          "prob_one": 0.5,
+          "purity": 0.625
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "0000",
+          "re": -0.125001,
+          "im": -0.5,
+          "probability": 0.265625,
+          "phase_rad": -1.8158,
+          "sampled_count": 265,
+          "sampled_probability": 0.2588
+        },
+        {
+          "index": 1,
+          "bitstring": "0001",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 21,
+          "sampled_probability": 0.0205
+        },
+        {
+          "index": 2,
+          "bitstring": "0010",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 10,
+          "sampled_probability": 0.0098
+        },
+        {
+          "index": 3,
+          "bitstring": "0011",
+          "re": 0.125,
+          "im": -0.25,
+          "probability": 0.078125,
+          "phase_rad": -1.1071,
+          "sampled_count": 77,
+          "sampled_probability": 0.0752
+        },
+        {
+          "index": 4,
+          "bitstring": "0100",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 12,
+          "sampled_probability": 0.0117
+        },
+        {
+          "index": 5,
+          "bitstring": "0101",
+          "re": -0.125001,
+          "im": 0,
+          "probability": 0.015625,
+          "phase_rad": -3.1416,
+          "sampled_count": 9,
+          "sampled_probability": 0.0088
+        },
+        {
+          "index": 6,
+          "bitstring": "0110",
+          "re": 0.125,
+          "im": -0.25,
+          "probability": 0.078125,
+          "phase_rad": -1.1071,
+          "sampled_count": 70,
+          "sampled_probability": 0.0684
+        },
+        {
+          "index": 7,
+          "bitstring": "0111",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 14,
+          "sampled_probability": 0.0137
+        },
+        {
+          "index": 8,
+          "bitstring": "1000",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 22,
+          "sampled_probability": 0.0215
+        },
+        {
+          "index": 9,
+          "bitstring": "1001",
+          "re": 0.125,
+          "im": -0.25,
+          "probability": 0.078125,
+          "phase_rad": -1.1071,
+          "sampled_count": 92,
+          "sampled_probability": 0.0898
+        },
+        {
+          "index": 10,
+          "bitstring": "1010",
+          "re": -0.125001,
+          "im": 0,
+          "probability": 0.015625,
+          "phase_rad": -3.1416,
+          "sampled_count": 12,
+          "sampled_probability": 0.0117
+        },
+        {
+          "index": 11,
+          "bitstring": "1011",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 14,
+          "sampled_probability": 0.0137
+        },
+        {
+          "index": 12,
+          "bitstring": "1100",
+          "re": 0.125,
+          "im": -0.25,
+          "probability": 0.078125,
+          "phase_rad": -1.1071,
+          "sampled_count": 109,
+          "sampled_probability": 0.1064
+        },
+        {
+          "index": 13,
+          "bitstring": "1101",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 20,
+          "sampled_probability": 0.0195
+        },
+        {
+          "index": 14,
+          "bitstring": "1110",
+          "re": -0.000001,
+          "im": -0.125,
+          "probability": 0.015625,
+          "phase_rad": -1.5708,
+          "sampled_count": 13,
+          "sampled_probability": 0.0127
+        },
+        {
+          "index": 15,
+          "bitstring": "1111",
+          "re": -0.125001,
+          "im": -0.5,
+          "probability": 0.265625,
+          "phase_rad": -1.8158,
+          "sampled_count": 264,
+          "sampled_probability": 0.2578
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|0000⟩",
+          "theoretical_prob": 0.2656,
+          "counts": 265,
+          "sampled_prob": 0.2588
+        },
+        {
+          "bitstring": "|0001⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 21,
+          "sampled_prob": 0.0205
+        },
+        {
+          "bitstring": "|0010⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 10,
+          "sampled_prob": 0.0098
+        },
+        {
+          "bitstring": "|0011⟩",
+          "theoretical_prob": 0.0781,
+          "counts": 77,
+          "sampled_prob": 0.0752
+        },
+        {
+          "bitstring": "|0100⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 12,
+          "sampled_prob": 0.0117
+        },
+        {
+          "bitstring": "|0101⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 9,
+          "sampled_prob": 0.0088
+        },
+        {
+          "bitstring": "|0110⟩",
+          "theoretical_prob": 0.0781,
+          "counts": 70,
+          "sampled_prob": 0.0684
+        },
+        {
+          "bitstring": "|0111⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 14,
+          "sampled_prob": 0.0137
+        },
+        {
+          "bitstring": "|1000⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 22,
+          "sampled_prob": 0.0215
+        },
+        {
+          "bitstring": "|1001⟩",
+          "theoretical_prob": 0.0781,
+          "counts": 92,
+          "sampled_prob": 0.0898
+        },
+        {
+          "bitstring": "|1010⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 12,
+          "sampled_prob": 0.0117
+        },
+        {
+          "bitstring": "|1011⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 14,
+          "sampled_prob": 0.0137
+        },
+        {
+          "bitstring": "|1100⟩",
+          "theoretical_prob": 0.0781,
+          "counts": 109,
+          "sampled_prob": 0.1064
+        },
+        {
+          "bitstring": "|1101⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 20,
+          "sampled_prob": 0.0195
+        },
+        {
+          "bitstring": "|1110⟩",
+          "theoretical_prob": 0.0156,
+          "counts": 13,
+          "sampled_prob": 0.0127
+        },
+        {
+          "bitstring": "|1111⟩",
+          "theoretical_prob": 0.2656,
+          "counts": 264,
+          "sampled_prob": 0.2578
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: 4量子比特环形图 QAOA Max-Cut 线路 (p=1)\nqreg q[4];\ncreg c[4];\nh q[0];\nh q[1];\nh q[2];\nh q[3];\ncx q[0],q[1];\nrz(0.785400) q[1];\ncx q[0],q[1];\ncx q[1],q[2];\nrz(0.785400) q[2];\ncx q[1],q[2];\ncx q[2],q[3];\nrz(0.785400) q[3];\ncx q[2],q[3];\ncx q[3],q[0];\nrz(0.785400) q[0];\ncx q[3],q[0];\nrx(0.785400) q[0];\nrx(0.785400) q[1];\nrx(0.785400) q[2];\nrx(0.785400) q[3];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];\nmeasure q[2] -> c[2];\nmeasure q[3] -> c[3];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(4, 4, name=\"4量子比特环形图 QAOA Max-Cut 线路 (p=1)\")\nqc.h(0)\nqc.h(1)\nqc.h(2)\nqc.h(3)\nqc.cx(0, 1)\nqc.rz(0.785400, 1)\nqc.cx(0, 1)\nqc.cx(1, 2)\nqc.rz(0.785400, 2)\nqc.cx(1, 2)\nqc.cx(2, 3)\nqc.rz(0.785400, 3)\nqc.cx(2, 3)\nqc.cx(3, 0)\nqc.rz(0.785400, 0)\nqc.cx(3, 0)\nqc.rx(0.785400, 0)\nqc.rx(0.785400, 1)\nqc.rx(0.785400, 2)\nqc.rx(0.785400, 3)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-13T09:12:10.160Z",
+      "duration_ms": 16
+    },
+    "created_at": "2026-12-13T09:12:10.160Z"
+  },
+  {
+    "id": "qexp_5e7b9372f7",
+    "tenant_id": "tenant_acme_corp",
+    "actor_id": "usr_platform_admin",
+    "goal_prompt": "构造 Grover 算法搜索 |10⟩ 标记态",
+    "synthesis_mode": "live_llm",
+    "model_used": "GOOGLE_GEMINI/gemini-4-hydrogen",
+    "analysis": "2-qubit Grover algorithm searching for the marked state |10> (with qubit 0 as MSB=1 and qubit 1 as LSB=0). Initialization applies H to both qubits to create an equal superposition. The oracle flips the phase of |10> using X on qubit 1, CZ(0,1), and X on qubit 1. The diffuser (H -> X -> CZ -> X -> H) reflects amplitudes about the mean, resulting in -|10> with 100% probability in a single iteration.",
+    "circuit": {
+      "name": "Grover Search for |10>",
+      "description": "Synthesized by gemini-4-hydrogen",
+      "description_zh": "由实时模型 gemini-4-hydrogen 综合的量子线路",
+      "num_qubits": 2,
+      "gates": [
+        {
+          "id": "ai_g_1",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_2",
+          "gate": "H",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_3",
+          "gate": "X",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_4",
+          "gate": "CZ",
+          "targets": [
+            1
+          ],
+          "controls": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_5",
+          "gate": "X",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_6",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_7",
+          "gate": "H",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_8",
+          "gate": "X",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_9",
+          "gate": "X",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_10",
+          "gate": "CZ",
+          "targets": [
+            1
+          ],
+          "controls": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_11",
+          "gate": "X",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_12",
+          "gate": "X",
+          "targets": [
+            1
+          ]
+        },
+        {
+          "id": "ai_g_13",
+          "gate": "H",
+          "targets": [
+            0
+          ]
+        },
+        {
+          "id": "ai_g_14",
+          "gate": "H",
+          "targets": [
+            1
+          ]
+        }
+      ]
+    },
+    "simulation": {
+      "run_id": "qrun_da94bcbac9",
+      "circuit": {
+        "name": "Grover Search for |10>",
+        "description": "Synthesized by gemini-4-hydrogen",
+        "description_zh": "由实时模型 gemini-4-hydrogen 综合的量子线路",
+        "num_qubits": 2,
+        "gates": [
+          {
+            "id": "ai_g_1",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_2",
+            "gate": "H",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_3",
+            "gate": "X",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_4",
+            "gate": "CZ",
+            "targets": [
+              1
+            ],
+            "controls": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_5",
+            "gate": "X",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_6",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_7",
+            "gate": "H",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_8",
+            "gate": "X",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_9",
+            "gate": "X",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_10",
+            "gate": "CZ",
+            "targets": [
+              1
+            ],
+            "controls": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_11",
+            "gate": "X",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_12",
+            "gate": "X",
+            "targets": [
+              1
+            ]
+          },
+          {
+            "id": "ai_g_13",
+            "gate": "H",
+            "targets": [
+              0
+            ]
+          },
+          {
+            "id": "ai_g_14",
+            "gate": "H",
+            "targets": [
+              1
+            ]
+          }
+        ]
+      },
+      "shots": 1024,
+      "noise_depolarizing": 0,
+      "execution_backend": "STATEVECTOR_EXACT",
+      "simulation_baseline": true,
+      "statevector_dim": 4,
+      "entanglement_entropy_bits": 0,
+      "circuit_depth": 9,
+      "two_qubit_gate_count": 2,
+      "overall_purity": 1,
+      "bloch_vectors": [
+        {
+          "qubit": 0,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": -1,
+          "prob_one": 1,
+          "purity": 1
+        },
+        {
+          "qubit": 1,
+          "expectation_x": 0,
+          "expectation_y": 0,
+          "expectation_z": 1,
+          "prob_one": 0,
+          "purity": 1
+        }
+      ],
+      "amplitudes": [
+        {
+          "index": 0,
+          "bitstring": "00",
+          "re": 0,
+          "im": 0,
+          "probability": 0,
+          "phase_rad": 0,
+          "sampled_count": 0,
+          "sampled_probability": 0
+        },
+        {
+          "index": 1,
+          "bitstring": "01",
+          "re": 0,
+          "im": 0,
+          "probability": 0,
+          "phase_rad": 0,
+          "sampled_count": 0,
+          "sampled_probability": 0
+        },
+        {
+          "index": 2,
+          "bitstring": "10",
+          "re": -1,
+          "im": 0,
+          "probability": 1,
+          "phase_rad": 3.1416,
+          "sampled_count": 1024,
+          "sampled_probability": 1
+        },
+        {
+          "index": 3,
+          "bitstring": "11",
+          "re": 0,
+          "im": 0,
+          "probability": 0,
+          "phase_rad": 0,
+          "sampled_count": 0,
+          "sampled_probability": 0
+        }
+      ],
+      "measurement_histogram": [
+        {
+          "bitstring": "|00⟩",
+          "theoretical_prob": 0,
+          "counts": 0,
+          "sampled_prob": 0
+        },
+        {
+          "bitstring": "|01⟩",
+          "theoretical_prob": 0,
+          "counts": 0,
+          "sampled_prob": 0
+        },
+        {
+          "bitstring": "|10⟩",
+          "theoretical_prob": 1,
+          "counts": 1024,
+          "sampled_prob": 1
+        },
+        {
+          "bitstring": "|11⟩",
+          "theoretical_prob": 0,
+          "counts": 0,
+          "sampled_prob": 0
+        }
+      ],
+      "openqasm_2": "OPENQASM 2.0;\ninclude \"qelib1.inc\";\n// Circuit: Grover Search for |10>\nqreg q[2];\ncreg c[2];\nh q[0];\nh q[1];\nx q[1];\ncz q[0],q[1];\nx q[1];\nh q[0];\nh q[1];\nx q[0];\nx q[1];\ncz q[0],q[1];\nx q[0];\nx q[1];\nh q[0];\nh q[1];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];",
+      "qiskit_python": "from qiskit import QuantumCircuit\nfrom qiskit.primitives import StatevectorSampler\n\nqc = QuantumCircuit(2, 2, name=\"Grover Search for |10>\")\nqc.h(0)\nqc.h(1)\nqc.x(1)\nqc.cz(0, 1)\nqc.x(1)\nqc.h(0)\nqc.h(1)\nqc.x(0)\nqc.x(1)\nqc.cz(0, 1)\nqc.x(0)\nqc.x(1)\nqc.h(0)\nqc.h(1)\nqc.measure_all()\nsampler = StatevectorSampler()\nresult = sampler.run([qc], shots=1024).result()",
+      "created_at": "2026-12-11T14:17:23.802Z",
+      "duration_ms": 1
+    },
+    "created_at": "2026-12-11T14:17:23.802Z"
+  }
+]

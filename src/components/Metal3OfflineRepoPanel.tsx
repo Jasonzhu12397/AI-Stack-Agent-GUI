@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   Send,
   FileText,
+  PackageCheck,
 } from 'lucide-react';
 import { apiFetch } from '../utils/apiClient';
 import { useLanguage } from '../context/LanguageContext';
@@ -21,6 +22,7 @@ import type {
   OfflineRepoVerificationReport,
   RenderedCloudInitBundle,
   Metal3SourceBuildPlan,
+  OfflineDeploymentBundle,
 } from '../domain/metal3OfflineRepo';
 
 interface Metal3OfflineRepoPanelProps {
@@ -51,6 +53,11 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
   const [loading, setLoading] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [report, setReport] = useState<OfflineRepoVerificationReport | null>(null);
+  const [bundling, setBundling] = useState(false);
+  const [bundleReleaseTag, setBundleReleaseTag] = useState('v2.4.0-offline');
+  const [includeSourceBuild, setIncludeSourceBuild] = useState(true);
+  const [bundleResult, setBundleResult] = useState<OfflineDeploymentBundle | null>(null);
+  const [bundleError, setBundleError] = useState<string | null>(null);
 
   // Cloud-Init Per-Node Push State
   const [ciRole, setCiRole] = useState<'eph-node' | 'control-plane' | 'worker-pool1' | 'worker-pool2' | 'worker-gpu'>('eph-node');
@@ -100,6 +107,35 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
       if (res?.data) setReport(res.data);
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleBuildOfflineBundle = async () => {
+    setBundling(true);
+    setBundleError(null);
+    try {
+      const res = await apiFetch<{ data: OfflineDeploymentBundle }>('/metal3/deploy/offline-bundle/build', {
+        method: 'POST',
+        body: {
+          release_tag: bundleReleaseTag.trim() || 'v2.4.0-offline',
+          include_source_build: includeSourceBuild,
+        },
+      });
+      if (res?.data) {
+        setBundleResult(res.data);
+      }
+    } catch (err: any) {
+      if (err?.status === 403) {
+        setBundleError(
+          isZh
+            ? '当前账号缺少主机编排 (HOST_MANAGE) 权限，请在右上角切换为平台管理员后执行离线包打包。'
+            : 'Current account lacks HOST_MANAGE permission. Switch to Platform Admin to build offline deployment bundles.',
+        );
+      } else {
+        setBundleError(err?.message || (isZh ? '生成离线部署包失败' : 'Failed to build offline bundle'));
+      }
+    } finally {
+      setBundling(false);
     }
   };
 
@@ -264,24 +300,137 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleVerifyOffline()}
-            disabled={verifying}
-            className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap self-start lg:self-auto cursor-pointer shadow-xs"
-          >
-            <ShieldCheck className={`w-4 h-4 ${verifying ? 'animate-spin' : ''}`} />
-            <span>
-              {verifying
-                ? isZh
-                  ? '校验中...'
-                  : 'Verifying...'
-                : isZh
-                  ? '校验仓库离线完整性 (零 git clone)'
-                  : 'Verify Air-Gapped Readiness (Zero git clone)'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <button
+              type="button"
+              onClick={() => void handleVerifyOffline()}
+              disabled={verifying}
+              className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-xs"
+            >
+              <ShieldCheck className={`w-4 h-4 ${verifying ? 'animate-spin' : ''}`} />
+              <span>
+                {verifying
+                  ? isZh
+                    ? '校验中...'
+                    : 'Verifying...'
+                  : isZh
+                    ? '校验仓库离线完整性 (零 git clone)'
+                    : 'Verify Air-Gapped Readiness (Zero git clone)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBuildOfflineBundle()}
+              disabled={bundling}
+              className="px-3.5 py-2 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-xs"
+            >
+              <PackageCheck className={`w-4 h-4 ${bundling ? 'animate-pulse' : ''}`} />
+              <span>
+                {bundling
+                  ? isZh
+                    ? '打包校验中...'
+                    : 'Packaging...'
+                  : isZh
+                    ? '打包并校验离线部署包'
+                    : 'Build Offline Bundle'}
+              </span>
+            </button>
+          </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="bundle-release-tag" className="font-semibold text-slate-700">
+              {isZh ? '离线包版本标签:' : 'Bundle Release Tag:'}
+            </label>
+            <input
+              id="bundle-release-tag"
+              type="text"
+              value={bundleReleaseTag}
+              onChange={(e) => setBundleReleaseTag(e.target.value)}
+              className="w-40 px-2.5 py-1 rounded border border-slate-300 bg-white font-mono text-xs text-slate-900"
+            />
+            <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSourceBuild}
+                onChange={(e) => setIncludeSourceBuild(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>{isZh ? '包含源码离线构建配方 (-mod=vendor)' : 'Include Offline Source Build Recipes'}</span>
+            </label>
+          </div>
+          <span className="font-mono text-[11px] text-slate-500">
+            SHA256SUMS · deploy/metal3-offline/node-files
+          </span>
+        </div>
+
+        {bundleError && (
+          <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700">
+            {bundleError}
+          </div>
+        )}
+
+        {bundleResult && (
+          <div className="p-4 rounded-xl border border-sky-200 bg-sky-50/50 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/70 pb-2.5">
+              <div className="space-y-0.5">
+                <div className="font-bold text-slate-900 flex items-center gap-2">
+                  <PackageCheck className="w-4 h-4 text-[#00A971]" />
+                  <span>{bundleResult.bundle_id}</span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] font-mono text-[10px]">
+                    {bundleResult.node_files_integrity.all_matched ? 'NODE_FILES SHA256 MATCHED' : 'CHECKSUM MISMATCH'}
+                  </span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-600">
+                  SHA-256: {bundleResult.bundle_sha256.slice(0, 28)}… · {bundleResult.total_files}{' '}
+                  {isZh ? '个离线制品' : 'artifacts'} ({(bundleResult.total_size_bytes / 1024).toFixed(1)} KB) · K8s{' '}
+                  {bundleResult.release_lock.kubernetes_version}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadText(`${bundleResult.bundle_id}-manifest.json`, bundleResult.manifest_json)}
+                  className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#008C5E] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isZh ? '下载包清单 JSON' : 'Download Manifest JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadText(`${bundleResult.bundle_id}-package.sh`, bundleResult.deploy_entrypoint_script)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#3B5F82]" />
+                  <span>{isZh ? '下载打包脚本 .sh' : 'Download Packager .sh'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {bundleResult.node_files_integrity.files.map((nf) => (
+                <div key={nf.filename} className="p-2.5 rounded-lg bg-white border border-slate-200 font-mono text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 truncate">{nf.filename}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        nf.matched
+                          ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200'
+                      }`}
+                    >
+                      {nf.matched ? 'SHA256 OK' : 'MISMATCH'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-1 truncate">
+                    {nf.actual_sha256.slice(0, 22)}… ({nf.size_bytes} B)
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">

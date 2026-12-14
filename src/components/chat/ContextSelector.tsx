@@ -50,9 +50,9 @@ export const ContextSelector: React.FC<ContextSelectorProps> = ({
   const renderTargetIcon = (kind?: ExecutionTargetInfo['kind']) => {
     if (kind === 'EXTERNAL_AI') return <Globe className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />;
     if (kind === 'INFRA_BOOTSTRAP' || kind === 'INFRA_TARGET') {
-      return <Server className="w-3.5 h-3.5 text-[#00A971] shrink-0" />;
+      return <Server className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />;
     }
-    return <Monitor className="w-3.5 h-3.5 text-[#00875A] shrink-0" />;
+    return <Monitor className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />;
   };
 
   const targetDisplayName = isZh
@@ -102,7 +102,7 @@ export const ContextSelector: React.FC<ContextSelectorProps> = ({
                     !target.available
                       ? 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
                       : selected
-                      ? 'border-[#00A971] bg-emerald-50 text-[#00875A]'
+                      ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
                       : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   }`}
                 >
@@ -113,9 +113,9 @@ export const ContextSelector: React.FC<ContextSelectorProps> = ({
                     </span>
                     {target.available ? (
                       selected ? (
-                        <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                        <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                       ) : (
-                        <span className="text-[10px] font-mono text-[#00875A] shrink-0">
+                        <span className="text-[10px] font-mono text-emerald-700 shrink-0">
                           {isZh ? '在线' : 'ONLINE'}
                         </span>
                       )
@@ -170,13 +170,13 @@ export const ContextSelector: React.FC<ContextSelectorProps> = ({
                   }}
                   className={`w-full text-left p-2 rounded-lg border transition-colors ${
                     selected
-                      ? 'border-[#00A971] bg-emerald-50 text-[#00875A]'
+                      ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
                       : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{prj.name}</span>
-                    {selected && <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />}
+                    {selected && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{prj.description}</div>
                 </button>

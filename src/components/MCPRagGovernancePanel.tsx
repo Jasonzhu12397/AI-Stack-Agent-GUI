@@ -11,6 +11,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 export const MCPRagGovernancePanel: React.FC = () => {
   const { language } = useLanguage();
@@ -28,12 +29,14 @@ export const MCPRagGovernancePanel: React.FC = () => {
 
   const [enterpriseProvider, setEnterpriseProvider] = useState<'github' | 'jira' | 'confluence'>('github');
   const [enterpriseResult, setEnterpriseResult] = useState<any>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   const loadMCPAndSkills = useCallback(async () => {
     try {
+      setPanelError(null);
       const [srvRes, skRes] = await Promise.all([
-        fetch('/api/v1/mcp/servers').then(r => r.json()).catch(() => null),
-        fetch('/api/v1/skills').then(r => r.json()).catch(() => null),
+        apiFetch('/mcp/servers').catch(() => null),
+        apiFetch('/skills').catch(() => null),
       ]);
       if (Array.isArray(srvRes?.data)) {
         setServers(srvRes.data);
@@ -43,23 +46,23 @@ export const MCPRagGovernancePanel: React.FC = () => {
       if (Array.isArray(skRes?.data)) {
         setSkills(skRes.data);
       }
-    } catch (err) {
-      console.error('Failed loading MCP/Skills:', err);
+    } catch (err: any) {
+      setPanelError(err?.message || 'Failed loading MCP/Skills');
     }
   }, []);
 
   const loadServerTools = useCallback(async (srvId: string) => {
     if (!srvId) return;
     try {
-      const res = await fetch(`/api/v1/mcp/servers/${srvId}/tools`).then(r => r.json());
+      const res = await apiFetch(`/mcp/servers/${srvId}/tools`);
       if (Array.isArray(res?.data)) {
         setServerTools(res.data);
         if (res.data.length > 0) {
           setSelectedMcpTool(res.data[0].name);
         }
       }
-    } catch (err) {
-      console.error('Failed loading MCP tools:', err);
+    } catch (err: any) {
+      setPanelError(err?.message || 'Failed loading MCP tools');
     }
   }, []);
 
@@ -75,30 +78,29 @@ export const MCPRagGovernancePanel: React.FC = () => {
     setSelectedMcpTool(toolName);
     setMcpInvokeResult(null);
     try {
-      const res = await fetch(`/api/v1/mcp/servers/${selectedServerId}/invoke`, {
+      const json = await apiFetch(`/mcp/servers/${selectedServerId}/invoke`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           tool_name: toolName,
           args: { host_name: 'bmh-worker-k8s-01', cluster_id: 'cluster-prod-gpu-k8s', reason: 'Diagnostics check' },
-        }),
+        },
       });
-      const json = await res.json();
-      setMcpInvokeResult({ status: res.status, payload: json });
+      setMcpInvokeResult({ status: 200, payload: json });
     } catch (err: any) {
-      setMcpInvokeResult({ status: 500, payload: { error: err?.message } });
+      setMcpInvokeResult({
+        status: err?.status || 500,
+        payload: { error: { code: err?.code, message: err?.message } },
+      });
     }
   };
 
   const handleMountSkill = async (skillId: string) => {
     setMountStatus(null);
     try {
-      const res = await fetch(`/api/v1/skills/${skillId}/mount`, {
+      const json = await apiFetch(`/skills/${skillId}/mount`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent_id: 'agent_cluster_diag_01' }),
+        body: { agent_id: 'agent_cluster_diag_01' },
       });
-      const json = await res.json();
       if (json.success) {
         setMountStatus(
           language === 'zh'
@@ -117,15 +119,13 @@ export const MCPRagGovernancePanel: React.FC = () => {
   const handleRagSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     try {
-      const res = await fetch('/api/v1/knowledge/search', {
+      const json = await apiFetch('/knowledge/search', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: ragQuery }),
+        body: { query: ragQuery },
       });
-      const json = await res.json();
       setRagResponse(json);
     } catch (err: any) {
-      setRagResponse({ error: err?.message });
+      setRagResponse({ error: err?.message || 'RAG search failed' });
     }
   };
 
@@ -135,24 +135,31 @@ export const MCPRagGovernancePanel: React.FC = () => {
 
   const handleEnterpriseQuery = async (action: 'read' | 'write') => {
     try {
-      const res = await fetch('/api/v1/connectors/enterprise/query', {
+      const json = await apiFetch('/connectors/enterprise/query', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           provider: enterpriseProvider,
           action,
           resource_ref: enterpriseProvider === 'github' ? 'org/infra-ops' : 'INFRA-OPS',
-        }),
+        },
       });
-      const json = await res.json();
-      setEnterpriseResult({ status: res.status, action, payload: json });
+      setEnterpriseResult({ status: 200, action, payload: json });
     } catch (err: any) {
-      setEnterpriseResult({ status: 500, action, payload: { error: err?.message } });
+      setEnterpriseResult({
+        status: err?.status || 403,
+        action,
+        payload: { error: { code: err?.code, message: err?.message } },
+      });
     }
   };
 
   return (
     <div className="space-y-6">
+      {panelError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+          {panelError}
+        </div>
+      )}
       {/* Row 1: P5-1 MCP JSON-RPC 2.0 Sandbox & P5-2 Skills */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* P5-1 MCP Server Inspector */}

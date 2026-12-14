@@ -16,7 +16,7 @@ import {
 import { ChatMessage, ChatRunDetails } from '../../contracts/chat';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ExecutionCard, shouldShowExecutionCard } from './ExecutionCard';
-import { getActiveActorHeader } from '../../utils/apiClient';
+import { getActiveActorHeader, getAuthSessionToken } from '../../utils/apiClient';
 import { useLanguage } from '../../context/LanguageContext';
 
 interface MessageItemProps {
@@ -58,8 +58,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
   const handleDownloadAttachment = async (fileId: string, fileName: string) => {
     const actor = getActiveActorHeader();
+    const token = getAuthSessionToken();
     const res = await fetch(`/api/v1/files/${encodeURIComponent(fileId)}/download`, {
-      headers: actor ? { 'X-Actor-ID': actor } : undefined,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(!token && actor ? { 'X-Actor-ID': actor } : {}),
+      },
     });
     if (!res.ok) return;
     const blob = await res.blob();
@@ -77,7 +81,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     return (
       <div className="flex justify-end group">
         <div className="max-w-3xl w-full sm:w-auto flex flex-col items-end space-y-1.5">
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap break-words">
+          <div className="rounded-2xl bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap break-words">
             {message.content}
           </div>
 
@@ -130,7 +134,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               onClick={handleCopy}
               className="inline-flex items-center gap-1 hover:text-slate-900 transition-colors"
             >
-              {copied ? <Check className="w-3 h-3 text-[#00A971]" /> : <Copy className="w-3 h-3" />}
+              {copied ? <Check className="w-3 h-3 text-[#2563EB]" /> : <Copy className="w-3 h-3" />}
               <span>{copied ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制' : 'Copy')}</span>
             </button>
             {onEditResend && (
@@ -168,7 +172,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {message.status === 'streaming' && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[#00A971] font-medium">{isZh ? '正在流式生成' : 'Streaming'}</span>
+              <span className="text-[#2563EB] font-medium">{isZh ? '正在流式生成' : 'Streaming'}</span>
               {!showExecutionCard && message.run_id && onCancelRun && (
                 <button
                   type="button"
@@ -263,7 +267,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               onClick={handleCopy}
               className="inline-flex items-center gap-1 hover:text-slate-900 transition-colors"
             >
-              {copied ? <Check className="w-3 h-3 text-[#00A971]" /> : <Copy className="w-3 h-3" />}
+              {copied ? <Check className="w-3 h-3 text-[#2563EB]" /> : <Copy className="w-3 h-3" />}
               <span>{copied ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制' : 'Copy')}</span>
             </button>
             {onRegenerate && (
@@ -283,7 +287,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   aria-label={isZh ? '有帮助' : 'Helpful'}
                   onClick={() => onFeedback(message.id, message.feedback === 'up' ? null : 'up')}
                   className={`p-1 rounded hover:bg-slate-200/70 transition-colors ${
-                    message.feedback === 'up' ? 'text-[#00A971]' : 'text-slate-500 hover:text-slate-900'
+                    message.feedback === 'up' ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   <ThumbsUp className="w-3 h-3" />

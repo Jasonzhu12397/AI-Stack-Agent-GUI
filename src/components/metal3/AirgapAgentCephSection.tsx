@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bot,
   Clock,
@@ -13,6 +13,10 @@ import {
   ShieldCheck,
   PackageCheck,
   Layers,
+  Boxes,
+  Eye,
+  X,
+  CheckCircle2,
 } from 'lucide-react';
 import type { AirgapChronydCephTopology } from '../../domain/metal3';
 
@@ -38,6 +42,50 @@ export const AirgapAgentCephSection: React.FC<AirgapAgentCephSectionProps> = ({
     reason: string;
   } | null>(null);
   const [validating, setValidating] = useState<boolean>(false);
+  const [addonsData, setAddonsData] = useState<any>(null);
+  const [addonBusy, setAddonBusy] = useState<string | null>(null);
+  const [addonFeedback, setAddonFeedback] = useState<string | null>(null);
+  const [addonPreviewModal, setAddonPreviewModal] = useState<{ title: string; yaml: string } | null>(null);
+
+  const loadOfflineAddons = async () => {
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/addons/offline');
+      if (res?.data) {
+        setAddonsData(res.data);
+      }
+    } catch (err) {
+      console.error('Failed to load offline addons:', err);
+    }
+  };
+
+  useEffect(() => {
+    void loadOfflineAddons();
+  }, []);
+
+  const handleApplyOfflineAddon = async (addonId: string, mode: 'dry-run' | 'apply') => {
+    setAddonBusy(`${addonId}-${mode}`);
+    setAddonFeedback(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/addons/offline/${encodeURIComponent(addonId)}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      if (!res?.ok) {
+        throw new Error(res?.error?.message || 'Offline addon operation failed');
+      }
+      setAddonFeedback(
+        isZh
+          ? `已完成离线 Addon '${addonId}' (${mode}) · 校验 ${res.data?.applied_manifests?.length || 0} 份 YAML 清单`
+          : `Completed offline addon '${addonId}' (${mode}) across ${res.data?.applied_manifests?.length || 0} YAML manifests`,
+      );
+      await loadOfflineAddons();
+    } catch (err: any) {
+      setAddonFeedback(err?.message || 'Failed to apply offline addon');
+    } finally {
+      setAddonBusy(null);
+    }
+  };
 
   const runAirgapValidation = async (urlOverride?: string, regOverride?: string) => {
     const nextUrl = urlOverride ?? providerUrlInput;
@@ -455,6 +503,128 @@ export const AirgapAgentCephSection: React.FC<AirgapAgentCephSectionProps> = ({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* 6. Offline Control-Stack & Addon Operator Center (deploy/offline/addons/*) */}
+      <div
+        data-testid="offline-addons-panel"
+        className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Boxes className="w-4 h-4 text-[#3B5F82]" />
+              <span>
+                {isZh
+                  ? '离线控制栈与核心 Addon Operator 部署中心 (deploy/offline/addons/*)'
+                  : 'Offline Control-Stack & Addon Operator Center (deploy/offline/addons/*)'}
+              </span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+              {addonsData
+                ? `${addonsData.total_bundles} Vendored Bundles · ${addonsData.total_yaml_files} YAML Manifests (SHA-256 Verified)`
+                : 'Loading deploy/offline/addons/* ...'}
+            </p>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#3B5F82] text-[10px] font-mono font-semibold">
+            target.control_stack.apply
+          </span>
+        </div>
+
+        {addonFeedback && (
+          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#00875A] text-xs font-mono flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{addonFeedback}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {(addonsData?.addons || []).map((addon: any) => (
+            <div
+              key={addon.id}
+              data-testid={`offline-addon-card-${addon.id}`}
+              className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-900">{isZh ? addon.title_zh : addon.title}</div>
+                  <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                    ns: {addon.target_namespace} · {addon.yaml_count} YAML · {(addon.total_bytes / 1024).toFixed(0)} KB
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border shrink-0 ${
+                    addon.status === 'RECONCILED'
+                      ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                      : addon.status === 'DRY_RUN_VERIFIED'
+                        ? 'bg-sky-50 text-[#3B5F82] border-sky-200'
+                        : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  {addon.status}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600 line-clamp-2">{addon.readme_summary}</div>
+              <div className="flex flex-wrap gap-1">
+                {(addon.files || []).slice(0, 4).map((f: any) => (
+                  <button
+                    key={f.name}
+                    type="button"
+                    onClick={() => setAddonPreviewModal({ title: f.rel_path, yaml: f.preview })}
+                    className="px-1.5 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-mono text-[#3B5F82] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="w-2.5 h-2.5" />
+                    <span>{f.name}</span>
+                  </button>
+                ))}
+                {(addon.files || []).length > 4 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
+                    +{addon.files.length - 4} more
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={addonBusy !== null}
+                  onClick={() => void handleApplyOfflineAddon(addon.id, 'dry-run')}
+                  className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold cursor-pointer"
+                >
+                  Dry-Run
+                </button>
+                <button
+                  type="button"
+                  disabled={addonBusy !== null}
+                  onClick={() => void handleApplyOfflineAddon(addon.id, 'apply')}
+                  className="px-3 py-1 rounded bg-[#00A971] hover:bg-[#009463] text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {isZh ? '离线应用 (Apply)' : 'Apply Offline'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {addonPreviewModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span className="text-xs font-mono font-bold text-slate-900">{addonPreviewModal.title}</span>
+                <button
+                  type="button"
+                  onClick={() => setAddonPreviewModal(null)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="Close preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-3 rounded-lg bg-[#14171C] text-slate-200 font-mono text-[11px] whitespace-pre-wrap max-h-80 overflow-y-auto">
+                {addonPreviewModal.yaml}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

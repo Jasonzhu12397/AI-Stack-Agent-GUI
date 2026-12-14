@@ -2,6 +2,7 @@ import { ToolDefinition, ToolResult, ToolCall, ModelConfig } from '../contracts/
 import { DataSanitizer } from './sanitizer';
 import { WeatherEngine } from './plugins';
 import { globalPaymentGateway, PaymentProviderId } from './paymentGateway';
+import { simulateQuantumCircuit, runH2VqeSweep, QUANTUM_PRESETS, QuantumGateType } from './quantumAgent';
 
 export interface FakeModelGenerateOptions {
   modelConfig: ModelConfig;
@@ -159,6 +160,72 @@ export class FakeToolExecutor {
             delivered: true,
             message_preview: DataSanitizer.sanitizeString(call.args.message || 'Notification test'),
             timestamp: new Date().toISOString(),
+          };
+          break;
+        }
+
+        case 'quantum_circuit_simulate': {
+          const presetId = String(call.args.preset_id || 'bell');
+          const preset = QUANTUM_PRESETS.find((p) => p.id === presetId) || QUANTUM_PRESETS[0];
+          const shots = Math.max(32, Math.min(8192, Number(call.args.shots || 1024)));
+          const noise = Math.max(0, Math.min(0.25, Number(call.args.noise_depolarizing || 0)));
+          const customGates = Array.isArray(call.args.gates) && call.args.gates.length > 0
+            ? call.args.gates.map((g: any, idx: number) => ({
+                id: `qg_${idx + 1}`,
+                gate: String(g.gate || 'H').toUpperCase() as QuantumGateType,
+                targets: Array.isArray(g.targets) ? g.targets.map(Number) : [0],
+                controls: Array.isArray(g.controls) ? g.controls.map(Number) : undefined,
+                theta: g.theta !== undefined ? Number(g.theta) : undefined,
+              }))
+            : preset.gates;
+          const numQubits = call.args.num_qubits !== undefined ? Number(call.args.num_qubits) : preset.num_qubits;
+          const sim = simulateQuantumCircuit(
+            {
+              name: String(call.args.circuit_name || preset.name),
+              description: preset.description,
+              description_zh: preset.description_zh,
+              num_qubits: numQubits,
+              gates: customGates,
+              preset_id: preset.id,
+            },
+            { shots, noise_depolarizing: noise },
+          );
+          output = {
+            run_id: sim.run_id,
+            execution_backend: sim.execution_backend,
+            simulation_baseline: true,
+            num_qubits: sim.circuit.num_qubits,
+            circuit_depth: sim.circuit_depth,
+            entanglement_entropy_bits: sim.entanglement_entropy_bits,
+            overall_purity: sim.overall_purity,
+            top_states: sim.measurement_histogram
+              .slice()
+              .sort((a, b) => b.theoretical_prob - a.theoretical_prob)
+              .slice(0, 4),
+            openqasm_2: sim.openqasm_2,
+          };
+          break;
+        }
+
+        case 'quantum_vqe_optimize': {
+          const steps = Math.max(9, Math.min(41, Number(call.args.steps || 21)));
+          const noise = Math.max(0, Math.min(0.2, Number(call.args.noise_depolarizing || 0)));
+          const bondLength = call.args.bond_length_angstrom !== undefined ? Number(call.args.bond_length_angstrom) : 0.735;
+          const vqe = runH2VqeSweep({
+            steps,
+            noise_depolarizing: noise,
+            shots: 1024,
+            bond_length_angstrom: bondLength,
+          });
+          output = {
+            molecule: vqe.molecule,
+            ansatz: vqe.ansatz,
+            bond_length_angstrom: vqe.bond_length_angstrom,
+            optimal_theta: vqe.optimal_theta,
+            ground_energy_hartree: vqe.ground_energy_hartree,
+            exact_fci_hartree: vqe.exact_fci_hartree,
+            chemical_accuracy_delta_ha: vqe.chemical_accuracy_delta_ha,
+            simulation_baseline: true,
           };
           break;
         }

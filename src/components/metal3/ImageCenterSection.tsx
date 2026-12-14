@@ -28,6 +28,8 @@ import {
   Play,
   Zap,
   Rocket,
+  Terminal,
+  PackageCheck,
 } from 'lucide-react';
 import type {
   ManagedImageCategory,
@@ -39,9 +41,11 @@ import type {
   LockedBinarySpec,
   OsDistributionId,
   OsDistributionSpec,
+  OsFactoryBuildJob,
   OsProfileId,
   OsProfileSpec,
   TargetOsFactoryArtifact,
+  ValidatedNoCloudSpec,
 } from '../../domain/targetOsFactory';
 
 interface TargetOsFactoryOverview {
@@ -69,6 +73,14 @@ interface TargetOsFactoryOverview {
   distros: OsDistributionSpec[];
   profiles: OsProfileSpec[];
   artifacts: TargetOsFactoryArtifact[];
+  build_jobs?: OsFactoryBuildJob[];
+  storage_status?: {
+    backend: 'file_wal' | 'memory';
+    file_path: string | null;
+    last_saved_at: string | null;
+    artifacts_count: number;
+    build_jobs_count: number;
+  };
   summary: {
     total_artifacts: number;
     active_artifacts: number;
@@ -80,6 +92,7 @@ interface TargetOsFactoryOverview {
     k8s_node_profile_count: number;
     vnf_workload_profile_count: number;
     locked_binaries_count?: number;
+    total_build_jobs?: number;
   };
 }
 
@@ -144,7 +157,29 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [podOciPool, setPodOciPool] = useState<string>('pool2');
   const [podOciVersion, setPodOciVersion] = useState<string>('v2.6.0');
   const [podOciArch, setPodOciArch] = useState<'amd64' | 'arm64'>('amd64');
+  const [podOciBaseImage, setPodOciBaseImage] = useState<string>('registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04');
+  const [podOciPackages, setPodOciPackages] = useState<string>('ca-certificates,iproute2,ethtool');
+  const [podOciPorts, setPodOciPorts] = useState<string>('8080,9090');
+  const [showPodAdvanced, setShowPodAdvanced] = useState<boolean>(false);
   const [buildingPodOci, setBuildingPodOci] = useState<boolean>(false);
+
+  const [buildJobs, setBuildJobs] = useState<OsFactoryBuildJob[]>([]);
+  const [selectedBuildJob, setSelectedBuildJob] = useState<OsFactoryBuildJob | null>(null);
+  const [detailBundle, setDetailBundle] = useState<any | null>(null);
+  const [loadingDetailBundle, setLoadingDetailBundle] = useState<boolean>(false);
+  const [downloadingArtifactId, setDownloadingArtifactId] = useState<string | null>(null);
+
+  // Boot-Time cloudInitNoCloud validator state
+  const [ncVmName, setNcVmName] = useState<string>('vnf-upf-node-01');
+  const [ncProfile, setNcProfile] = useState<'KUBEVIRT_WORKLOAD_VNF' | 'KUBEVIRT_TARGET_K8S_NODE'>('KUBEVIRT_WORKLOAD_VNF');
+  const [ncDistro, setNcDistro] = useState<'ubuntu-24.04' | 'opensuse-leap-15.6'>('ubuntu-24.04');
+  const [ncIpCidr, setNcIpCidr] = useState<string>('10.250.10.81/24');
+  const [ncNtpServer, setNcNtpServer] = useState<string>('10.240.10.20');
+  const [ncExtra, setNcExtra] = useState<string>('');
+  const [ncValidating, setNcValidating] = useState<boolean>(false);
+  const [ncError, setNcError] = useState<string | null>(null);
+  const [ncResult, setNcResult] = useState<ValidatedNoCloudSpec | null>(null);
+
   const [selectedBmImageKey, setSelectedBmImageKey] = useState<string>('artifact:fact-baremetal-ubuntu-v1.31.2');
   const [selectedVmImageKey, setSelectedVmImageKey] = useState<string>('artifact:fact-ubuntu-vnf-v2.6.0');
   const [selectedPodImageId, setSelectedPodImageId] = useState<string>('pod-5gc-amf-cnf');
@@ -174,14 +209,21 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [selectedPostflightModal, setSelectedPostflightModal] = useState<{ profile: string; script: string } | null>(null);
 
   const loadFactoryOverview = useCallback(async () => {
-    const [ovRes, rmRes, lldRes, upRes] = await Promise.all([
+    const [ovRes, rmRes, lldRes, upRes, buildsRes] = await Promise.all([
       safeJsonFetch('/api/v1/metal3/os-factory/overview'),
       safeJsonFetch('/api/v1/metal3/os-factory/release-manifest'),
       safeJsonFetch('/api/v1/metal3/network/lld'),
       safeJsonFetch('/api/v1/metal3/os-factory/upstream-plans'),
+      safeJsonFetch('/api/v1/metal3/os-factory/builds?limit=25'),
     ]);
     if (ovRes?.ok && ovRes?.data) {
       setFactoryOverview(ovRes.data);
+      if (Array.isArray(ovRes.data.build_jobs) && !buildsRes?.ok) {
+        setBuildJobs(ovRes.data.build_jobs);
+      }
+    }
+    if (buildsRes?.ok && Array.isArray(buildsRes?.data?.items)) {
+      setBuildJobs(buildsRes.data.items);
     }
     if (rmRes?.ok && rmRes?.data) {
       setReleaseManifest(rmRes.data);
@@ -204,6 +246,36 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   useEffect(() => {
     void loadFactoryOverview();
   }, [loadFactoryOverview]);
+
+  useEffect(() => {
+    if (!detailItem) {
+      setDetailBundle(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingDetailBundle(true);
+    void safeJsonFetch(`/api/v1/metal3/images/${encodeURIComponent(detailItem.id)}/bundle`).then((res) => {
+      if (!cancelled) {
+        if (res?.ok && res?.data) setDetailBundle(res.data);
+        setLoadingDetailBundle(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailItem, safeJsonFetch]);
+
+  const downloadTextFile = (filename: string, content: string, mime = 'text/plain;charset=utf-8') => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const handleRefreshAll = async () => {
     await Promise.all([Promise.resolve(onRefresh()), loadFactoryOverview()]);
@@ -534,6 +606,15 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           target_pool: podOciPool,
           version: podOciVersion.trim() || 'v2.6.0',
           arch: podOciArch,
+          base_image: podOciBaseImage.trim() || undefined,
+          packages: podOciPackages
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean),
+          ports: podOciPorts
+            .split(',')
+            .map((p) => Number(p.trim()))
+            .filter((n) => Number.isInteger(n) && n > 0),
         }),
       });
       if (res?.ok && res?.data) {
@@ -554,6 +635,61 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
       }
     } finally {
       setBuildingPodOci(false);
+    }
+  };
+
+  const handleDownloadArtifactBundle = async (artifact: TargetOsFactoryArtifact) => {
+    setDownloadingArtifactId(artifact.id);
+    setNotice(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/os-factory/artifacts/${encodeURIComponent(artifact.id)}/bundle`);
+      if (res?.ok && res?.data) {
+        downloadTextFile(
+          `${artifact.name}-offline-bundle.json`,
+          JSON.stringify(res.data, null, 2),
+          'application/json;charset=utf-8',
+        );
+        setNotice({
+          type: 'success',
+          text: `已导出「${artifact.name}」离线构建包（含 Manifest、SPDX-2.3 SBOM、SHA-256 与 Dockerfile 配方）。`,
+          textEn: `Exported offline artifact bundle for '${artifact.name}' (Manifest + SPDX-2.3 SBOM + SHA-256 + Dockerfile).`,
+        });
+      } else {
+        setNotice({
+          type: 'error',
+          text: res?.error?.message || (language === 'zh' ? '导出离线制品包失败' : 'Failed to export artifact bundle'),
+        });
+      }
+    } finally {
+      setDownloadingArtifactId(null);
+    }
+  };
+
+  const handleValidateNoCloud = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNcValidating(true);
+    setNcError(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/os-factory/nocloud/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vm_name: ncVmName.trim(),
+          profile: ncProfile,
+          distro: ncDistro,
+          ip_cidr: ncIpCidr.trim(),
+          ntp_server: ncNtpServer.trim(),
+          custom_cloud_init_extra: ncExtra.trim() || undefined,
+        }),
+      });
+      if (res?.ok && res?.data) {
+        setNcResult(res.data);
+      } else {
+        setNcResult(null);
+        setNcError(res?.error?.message || (language === 'zh' ? 'NoCloud 配置校验未通过' : 'NoCloud validation failed'));
+      }
+    } finally {
+      setNcValidating(false);
     }
   };
 
@@ -1769,90 +1905,148 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           {/* Air-Gapped Pod OCI Container Image Builder */}
           <form
             onSubmit={handleBuildPodOci}
-            className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-wrap items-end justify-between gap-3"
+            className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3"
           >
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <div>
-                <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <Container className="w-3.5 h-3.5 text-[#00875A]" />
-                  <span>{language === 'zh' ? '全自动 Pod OCI 容器镜像构建 (Buildah Air-Gap)' : 'Auto-Build Air-Gapped Pod OCI Image (Buildah)'}</span>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <Container className="w-3.5 h-3.5 text-[#00875A]" />
+                    <span>{language === 'zh' ? '全自动 Pod OCI 容器镜像构建 (Buildah Air-Gap)' : 'Auto-Build Air-Gapped Pod OCI Image (Buildah)'}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {language === 'zh'
+                      ? '离线生成 Containerfile 并推送至 registry.metal3.local:5000，拦截公网源与 git clone。'
+                      : 'Builds offline Containerfile -> registry.metal3.local:5000 with Zero-GitHub base registry checks.'}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {language === 'zh'
-                    ? '离线构建并推送至 registry.metal3.local:5000，自动设置 imagePullPolicy: Never 与全节点预热。'
-                    : 'Builds & pushes to registry.metal3.local:5000 with imagePullPolicy: Never and cluster node preheat.'}
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="pod-oci-name" className="font-semibold text-slate-700">
+                    {language === 'zh' ? '镜像名:' : 'Name:'}
+                  </label>
+                  <input
+                    id="pod-oci-name"
+                    type="text"
+                    value={podOciName}
+                    onChange={(e) => setPodOciName(e.target.value)}
+                    className="w-32 px-2.5 py-1 rounded border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="pod-oci-pool" className="font-semibold text-slate-700">
+                    {language === 'zh' ? '目标池:' : 'Pool:'}
+                  </label>
+                  <select
+                    id="pod-oci-pool"
+                    value={podOciPool}
+                    onChange={(e) => setPodOciPool(e.target.value)}
+                    className="px-2.5 py-1 rounded border border-slate-300 bg-white font-mono text-xs"
+                  >
+                    <option value="pool2">pool2 (CNF Pod)</option>
+                    <option value="eph-bootstrap">eph-bootstrap (EPH Agent)</option>
+                    <option value="control-plane">control-plane (Target Agent)</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="pod-oci-ver" className="font-semibold text-slate-700">
+                    {language === 'zh' ? '版本:' : 'Tag:'}
+                  </label>
+                  <input
+                    id="pod-oci-ver"
+                    type="text"
+                    value={podOciVersion}
+                    onChange={(e) => setPodOciVersion(e.target.value)}
+                    className="w-24 px-2.5 py-1 rounded border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="pod-oci-arch" className="font-semibold text-slate-700">
+                    {language === 'zh' ? '架构:' : 'Arch:'}
+                  </label>
+                  <select
+                    id="pod-oci-arch"
+                    value={podOciArch}
+                    onChange={(e) => setPodOciArch(e.target.value as 'amd64' | 'arm64')}
+                    className="px-2 py-1 rounded border border-slate-300 bg-white font-mono text-xs"
+                  >
+                    <option value="amd64">amd64</option>
+                    <option value="arm64">arm64</option>
+                  </select>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="pod-oci-name" className="font-semibold text-slate-700">
-                  {language === 'zh' ? '镜像名:' : 'Name:'}
-                </label>
-                <input
-                  id="pod-oci-name"
-                  type="text"
-                  value={podOciName}
-                  onChange={(e) => setPodOciName(e.target.value)}
-                  className="w-32 px-2.5 py-1 rounded border border-slate-300 font-mono text-xs"
-                />
-              </div>
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="pod-oci-pool" className="font-semibold text-slate-700">
-                  {language === 'zh' ? '目标池:' : 'Pool:'}
-                </label>
-                <select
-                  id="pod-oci-pool"
-                  value={podOciPool}
-                  onChange={(e) => setPodOciPool(e.target.value)}
-                  className="px-2.5 py-1 rounded border border-slate-300 bg-white font-mono text-xs"
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPodAdvanced((v) => !v)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
-                  <option value="pool2">pool2 (CNF Pod)</option>
-                  <option value="eph-bootstrap">eph-bootstrap (EPH Agent)</option>
-                  <option value="control-plane">control-plane (Target Agent)</option>
-                </select>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="pod-oci-ver" className="font-semibold text-slate-700">
-                  {language === 'zh' ? '版本:' : 'Tag:'}
-                </label>
-                <input
-                  id="pod-oci-ver"
-                  type="text"
-                  value={podOciVersion}
-                  onChange={(e) => setPodOciVersion(e.target.value)}
-                  className="w-24 px-2.5 py-1 rounded border border-slate-300 font-mono text-xs"
-                />
-              </div>
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="pod-oci-arch" className="font-semibold text-slate-700">
-                  {language === 'zh' ? '架构:' : 'Arch:'}
-                </label>
-                <select
-                  id="pod-oci-arch"
-                  value={podOciArch}
-                  onChange={(e) => setPodOciArch(e.target.value as 'amd64' | 'arm64')}
-                  className="px-2 py-1 rounded border border-slate-300 bg-white font-mono text-xs"
+                  {showPodAdvanced
+                    ? language === 'zh'
+                      ? '收起构建配方参数'
+                      : 'Hide Recipe Fields'
+                    : language === 'zh'
+                      ? '自定义基础镜像 / 包 / 端口'
+                      : 'Custom Base / Packages / Ports'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={buildingPodOci}
+                  className="px-3.5 py-2 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <option value="amd64">amd64</option>
-                  <option value="arm64">arm64</option>
-                </select>
+                  <Container className="w-3.5 h-3.5" />
+                  <span>
+                    {buildingPodOci
+                      ? language === 'zh'
+                        ? '构建 Pod OCI 中...'
+                        : 'Building Pod OCI...'
+                      : language === 'zh'
+                        ? '构建并预热 Pod OCI'
+                        : 'Build & Preheat Pod OCI'}
+                  </span>
+                </button>
               </div>
             </div>
-            <button
-              type="submit"
-              disabled={buildingPodOci}
-              className="px-3.5 py-2 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <Container className="w-3.5 h-3.5" />
-              <span>
-                {buildingPodOci
-                  ? language === 'zh'
-                    ? '构建 Pod OCI 中...'
-                    : 'Building Pod OCI...'
-                  : language === 'zh'
-                    ? '构建并预热 Pod OCI'
-                    : 'Build & Preheat Pod OCI'}
-              </span>
-            </button>
+
+            {showPodAdvanced && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-xs">
+                <div>
+                  <label htmlFor="pod-oci-base" className="block font-semibold text-slate-700 mb-1">
+                    {language === 'zh' ? '离线基础镜像 (Zero-GitHub):' : 'Offline Base Image:'}
+                  </label>
+                  <input
+                    id="pod-oci-base"
+                    type="text"
+                    value={podOciBaseImage}
+                    onChange={(e) => setPodOciBaseImage(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pod-oci-pkgs" className="block font-semibold text-slate-700 mb-1">
+                    {language === 'zh' ? '预置离线软件包 (逗号分隔):' : 'Offline Packages (CSV):'}
+                  </label>
+                  <input
+                    id="pod-oci-pkgs"
+                    type="text"
+                    value={podOciPackages}
+                    onChange={(e) => setPodOciPackages(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pod-oci-ports" className="block font-semibold text-slate-700 mb-1">
+                    {language === 'zh' ? '暴露容器端口 (EXPOSE):' : 'Exposed Ports (CSV):'}
+                  </label>
+                  <input
+                    id="pod-oci-ports"
+                    type="text"
+                    value={podOciPorts}
+                    onChange={(e) => setPodOciPorts(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+              </div>
+            )}
           </form>
 
           {/* Unified Release Manifest Binding Summary */}
@@ -2007,6 +2201,16 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                             <FileCheck2 className="w-3 h-3 text-[#00A971]" />
                             <span>{language === 'zh' ? '验 SBOM' : 'SBOM'}</span>
                           </button>
+                          <button
+                            type="button"
+                            disabled={downloadingArtifactId === art.id}
+                            onClick={() => void handleDownloadArtifactBundle(art)}
+                            aria-label={`${language === 'zh' ? '导出离线包' : 'Export Bundle'} ${art.name}`}
+                            className="px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#3B5F82] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>{language === 'zh' ? '导出离线包' : 'Bundle'}</span>
+                          </button>
                           {art.channel !== 'active' && (
                             <button
                               type="button"
@@ -2040,6 +2244,83 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Persisted Build Jobs & Execution Logs Ledger */}
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden" data-testid="os-factory-build-jobs-ledger">
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-[#00A971]" />
+                <span>
+                  {language === 'zh'
+                    ? `离线镜像构建流水线任务与日志台账 (${buildJobs.length})`
+                    : `Offline Image Build Jobs & Pipeline Logs (${buildJobs.length})`}
+                </span>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 font-mono text-[10px] text-[#00875A]">
+                WAL: {factoryOverview?.storage_status?.backend === 'file_wal' ? 'PERSISTENT_DISK_WAL' : 'MEMORY'}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                  <tr>
+                    <th className="py-2 px-3">{language === 'zh' ? '任务类型 / ID' : 'Job Type / ID'}</th>
+                    <th className="py-2 px-3">{language === 'zh' ? '构建目标与架构' : 'Target & Arch'}</th>
+                    <th className="py-2 px-3">{language === 'zh' ? '安全合规' : 'Air-Gap Policy'}</th>
+                    <th className="py-2 px-3">{language === 'zh' ? '耗时与 SHA-256' : 'Duration & SHA-256'}</th>
+                    <th className="py-2 px-3 text-right">{language === 'zh' ? '日志与配方' : 'Logs & Recipe'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-[11px]">
+                  {buildJobs.slice(0, 12).map((job) => (
+                    <tr key={job.id} className="hover:bg-slate-50/70">
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#3B5F82] font-mono text-[10px] font-semibold">
+                          {job.kind}
+                        </span>
+                        <div className="font-mono text-[10px] text-slate-500 mt-0.5">{job.id}</div>
+                      </td>
+                      <td className="py-2 px-3">
+                        <div className="font-mono font-semibold text-slate-900">{job.target_name}</div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {job.version} · {job.format} · {job.arch}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] font-mono text-[10px]">
+                          {job.zero_github_verified ? 'Zero-GitHub' : 'Violation'}
+                        </span>{' '}
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px]">
+                          {job.zero_eph_secrets_verified ? 'Zero-EPH' : 'EPH'}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        <div>{(job.duration_ms / 1000).toFixed(2)}s · {job.status}</div>
+                        <div className="text-[10px] text-slate-400">sha256:{job.sha256.slice(0, 14)}…</div>
+                      </td>
+                      <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBuildJob(job)}
+                          className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Terminal className="w-3 h-3 text-[#00A971]" />
+                          <span>{language === 'zh' ? '查看日志与配方' : 'Logs & Recipe'}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {buildJobs.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-400">
+                        {language === 'zh' ? '暂无构建任务记录' : 'No build jobs recorded yet.'}
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2136,6 +2417,177 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Interactive Boot-Time cloudInitNoCloud Security Validator & Seed Generator */}
+          <form
+            onSubmit={handleValidateNoCloud}
+            className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4"
+            data-testid="nocloud-validator-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <PackageCheck className="w-4 h-4 text-[#00A971]" />
+                  <span>
+                    {language === 'zh'
+                      ? 'Boot-Time cloudInitNoCloud 安全校验与种子配置生成器'
+                      : 'Boot-Time cloudInitNoCloud Validator & Seed Generator'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {language === 'zh'
+                    ? '在线验证 Target VM / K8s Node 的 NoCloud 配置是否严禁携带 EPH 密钥或身份文件，并生成可直接挂载的 user-data 与 network-data。'
+                    : 'Validates Boot-Time NoCloud payloads against Zero-EPH secret leakage and renders user-data / network-data.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNcExtra('cp /etc/eph-bootstrap/eph-admin.conf /root/')}
+                  className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                >
+                  {language === 'zh' ? '模拟 EPH 密钥越界' : 'Simulate EPH Secret Leak'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={ncValidating}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#008C5E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {ncValidating
+                    ? language === 'zh'
+                      ? '校验生成中...'
+                      : 'Validating...'
+                    : language === 'zh'
+                      ? '校验并生成 NoCloud Seed'
+                      : 'Validate & Generate NoCloud'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+              <div>
+                <label htmlFor="nc-vm-name" className="block font-semibold text-slate-700 mb-1">
+                  {language === 'zh' ? '目标主机名 *' : 'VM / Node Hostname *'}
+                </label>
+                <input
+                  id="nc-vm-name"
+                  type="text"
+                  value={ncVmName}
+                  onChange={(e) => setNcVmName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="nc-profile" className="block font-semibold text-slate-700 mb-1">
+                  Profile
+                </label>
+                <select
+                  id="nc-profile"
+                  value={ncProfile}
+                  onChange={(e) => setNcProfile(e.target.value as any)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                >
+                  <option value="KUBEVIRT_WORKLOAD_VNF">KUBEVIRT_WORKLOAD_VNF</option>
+                  <option value="KUBEVIRT_TARGET_K8S_NODE">KUBEVIRT_TARGET_K8S_NODE</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="nc-distro" className="block font-semibold text-slate-700 mb-1">
+                  Distro
+                </label>
+                <select
+                  id="nc-distro"
+                  value={ncDistro}
+                  onChange={(e) => setNcDistro(e.target.value as any)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                >
+                  <option value="ubuntu-24.04">ubuntu-24.04</option>
+                  <option value="opensuse-leap-15.6">opensuse-leap-15.6</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="nc-ip" className="block font-semibold text-slate-700 mb-1">
+                  {language === 'zh' ? '静态 IP CIDR' : 'Static IP CIDR'}
+                </label>
+                <input
+                  id="nc-ip"
+                  type="text"
+                  value={ncIpCidr}
+                  onChange={(e) => setNcIpCidr(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="nc-ntp" className="block font-semibold text-slate-700 mb-1">
+                  Chrony NTP Server
+                </label>
+                <input
+                  id="nc-ntp"
+                  type="text"
+                  value={ncNtpServer}
+                  onChange={(e) => setNcNtpServer(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label htmlFor="nc-extra" className="block font-semibold text-slate-700 mb-1">
+                {language === 'zh'
+                  ? '附加 cloud-init 片段审计输入 (留空或输入普通脚本；包含 eph_secret / eph-admin.conf 将触发 400 阻断)'
+                  : 'Custom cloud-init Fragment Audit (any eph_secret / eph-admin.conf reference is blocked)'}
+              </label>
+              <input
+                id="nc-extra"
+                type="text"
+                value={ncExtra}
+                onChange={(e) => setNcExtra(e.target.value)}
+                placeholder="e.g. sysctl -w net.ipv4.ip_forward=1"
+                className="w-full px-3 py-1.5 rounded border border-slate-300 font-mono text-xs"
+              />
+            </div>
+
+            {ncError && (
+              <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{ncError}</span>
+              </div>
+            )}
+
+            {ncResult && (
+              <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-[#00875A] flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {ncResult.hostname} · {ncResult.secret_name} · {ncResult.instance_id} (EPH Isolated)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadTextFile(`${ncResult.hostname}-user-data.yaml`, ncResult.userdata)}
+                      className="px-2.5 py-1 rounded bg-[#00A971] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>user-data.yaml</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadTextFile(`${ncResult.hostname}-network-data.yaml`, ncResult.networkdata)}
+                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>network-data.yaml</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap max-h-44 overflow-y-auto">
+                  {ncResult.userdata}
+                </div>
+              </div>
+            )}
+          </form>
         </div>
       )}
 
@@ -2146,9 +2598,9 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="register-image-title"
-            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full overflow-hidden"
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden"
           >
-            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between">
+            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Download className="w-4 h-4 text-emerald-300" />
                 <h3 id="register-image-title" className="text-sm font-bold">
@@ -2165,7 +2617,8 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleRegisterSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleRegisterSubmit} className="flex flex-col flex-1 min-h-0">
+              <div className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
               <div>
                 <div className="text-xs font-semibold text-slate-700 mb-1.5">
                   {language === 'zh' ? '镜像资产分类' : 'Image Artifact Category'}
@@ -2369,8 +2822,9 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                   <span>{modalError}</span>
                 </div>
               )}
+              </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2.5 px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowRegisterModal(false)}
@@ -2398,11 +2852,11 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="detail-image-title"
-            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full overflow-hidden"
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden"
           >
-            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Boxes className="w-4 h-4 text-emerald-300" />
+            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Boxes className="w-4 h-4 text-emerald-300 shrink-0" />
                 <h3 id="detail-image-title" className="text-sm font-bold truncate max-w-md">
                   {detailItem.name}
                 </h3>
@@ -2411,13 +2865,13 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                 type="button"
                 onClick={() => setDetailItem(null)}
                 aria-label={language === 'zh' ? '关闭详情弹窗' : 'Close details dialog'}
-                className="p-1 rounded hover:bg-white/15 cursor-pointer"
+                className="p-1 rounded hover:bg-white/15 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
                   <div className="text-[11px] text-slate-500">{language === 'zh' ? '分类与格式' : 'Category & Format'}</div>
@@ -2481,15 +2935,59 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                 )}
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setDetailItem(null)}
-                  className="px-4 py-2 rounded-lg bg-[#3F6388] hover:bg-[#365779] text-white text-xs font-semibold cursor-pointer"
-                >
-                  {language === 'zh' ? '关闭' : 'Close'}
-                </button>
-              </div>
+              {detailBundle && (
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#3B5F82]">
+                      {language === 'zh' ? '离线部署包与构建配方 (imagePullPolicy: Never)' : 'Offline Deployment Bundle & Build Recipe'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => downloadTextFile(`${detailItem.name}-deploy.yaml`, detailBundle.deployment_yaml)}
+                        className="px-2.5 py-1 rounded bg-[#00A971] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{language === 'zh' ? '下载 YAML' : 'YAML'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadTextFile(
+                            `${detailItem.name}-offline-bundle.json`,
+                            JSON.stringify(detailBundle, null, 2),
+                            'application/json;charset=utf-8',
+                          )
+                        }
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{language === 'zh' ? '下载完整包' : 'Bundle JSON'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  {detailBundle.build_recipe?.dockerfile_content && (
+                    <div className="p-2.5 rounded bg-slate-950 text-emerald-300 font-mono text-[10px] leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
+                      {detailBundle.build_recipe.dockerfile_content}
+                    </div>
+                  )}
+                </div>
+              )}
+              {loadingDetailBundle && !detailBundle && (
+                <div className="text-[11px] font-mono text-slate-500">
+                  {language === 'zh' ? '正在加载离线部署清单与预热脚本...' : 'Loading offline bundle manifest...'}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setDetailItem(null)}
+                className="px-4 py-2 rounded-lg bg-[#3F6388] hover:bg-[#365779] text-white text-xs font-semibold cursor-pointer"
+              >
+                {language === 'zh' ? '关闭' : 'Close'}
+              </button>
             </div>
           </div>
         </div>
@@ -2501,23 +2999,23 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full overflow-hidden"
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden"
           >
-            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Cpu className="w-4 h-4 text-emerald-300" />
+            <div className="px-6 py-4 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cpu className="w-4 h-4 text-emerald-300 shrink-0" />
                 <h3 className="text-sm font-bold truncate max-w-md">{selectedArtifactDetail.name}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedArtifactDetail(null)}
-                className="p-1 rounded hover:bg-white/15 cursor-pointer"
+                className="p-1 rounded hover:bg-white/15 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
                   <div className="text-[11px] text-slate-500">Distro / Profile</div>
@@ -2543,16 +3041,16 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                   ))}
                 </div>
               </div>
+            </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setSelectedArtifactDetail(null)}
-                  className="px-4 py-2 rounded-lg bg-[#3F6388] hover:bg-[#365779] text-white text-xs font-semibold cursor-pointer"
-                >
-                  {language === 'zh' ? '关闭' : 'Close'}
-                </button>
-              </div>
+            <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedArtifactDetail(null)}
+                className="px-4 py-2 rounded-lg bg-[#3F6388] hover:bg-[#365779] text-white text-xs font-semibold cursor-pointer"
+              >
+                {language === 'zh' ? '关闭' : 'Close'}
+              </button>
             </div>
           </div>
         </div>
@@ -2564,33 +3062,123 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden"
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-3.5 bg-[#3B5F82] text-white flex items-center justify-between">
-              <div className="text-sm font-bold font-mono">
+            <div className="px-5 py-3.5 bg-[#3B5F82] text-white flex items-center justify-between shrink-0">
+              <div className="text-sm font-bold font-mono truncate pr-3">
                 python3 tools/os_image_factory.py postflight --profile {selectedPostflightModal.profile}
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedPostflightModal(null)}
-                className="p-1 rounded hover:bg-white/15 cursor-pointer"
+                className="p-1 rounded hover:bg-white/15 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3">
-              <div className="p-3.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[11px] leading-relaxed whitespace-pre-wrap max-h-96 overflow-y-auto">
+            <div className="p-5 overflow-y-auto flex-1 min-h-0">
+              <div className="p-3.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
                 {selectedPostflightModal.script}
               </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPostflightModal(null)}
-                  className="px-4 py-1.5 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold cursor-pointer"
-                >
-                  {language === 'zh' ? '关闭' : 'Close'}
-                </button>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedPostflightModal(null)}
+                className="px-4 py-1.5 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold cursor-pointer"
+              >
+                {language === 'zh' ? '关闭' : 'Close'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Build Job Pipeline Logs & Dockerfile/Containerfile Recipe Modal */}
+      {selectedBuildJob && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="build-job-modal-title"
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-3.5 bg-gradient-to-r from-[#3F6388] to-[#365779] text-white flex items-center justify-between shrink-0">
+              <div className="min-w-0 pr-3">
+                <h3 id="build-job-modal-title" className="text-sm font-bold font-mono truncate">
+                  {selectedBuildJob.kind} · {selectedBuildJob.target_name}
+                </h3>
+                <div className="text-[11px] text-white/80 font-mono truncate">
+                  {selectedBuildJob.id} · sha256:{selectedBuildJob.sha256.slice(0, 18)}…
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBuildJob(null)}
+                aria-label={language === 'zh' ? '关闭构建日志弹窗' : 'Close build log dialog'}
+                className="p-1 rounded hover:bg-white/15 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
+              <div className="space-y-1.5">
+                <div className="font-bold text-slate-900">
+                  {language === 'zh' ? '阶段执行日志 (Offline Pipeline Trace)' : 'Stage Execution Logs'}
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 divide-y divide-slate-200 font-mono text-[11px]">
+                  {selectedBuildJob.logs.map((entry, idx) => (
+                    <div key={`${entry.stage}-${idx}`} className="px-3 py-2 flex items-start gap-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          entry.level === 'error'
+                            ? 'bg-rose-100 text-rose-700'
+                            : entry.level === 'success'
+                              ? 'bg-emerald-100 text-[#00875A]'
+                              : 'bg-sky-100 text-[#3B5F82]'
+                        }`}
+                      >
+                        {entry.stage}
+                      </span>
+                      <span className="text-slate-800 break-words">{entry.message}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {selectedBuildJob.recipe_preview && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 truncate">
+                      {selectedBuildJob.dockerfile_path || 'Containerfile / Offline Build Recipe'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile(`${selectedBuildJob.target_name}-recipe.txt`, selectedBuildJob.recipe_preview || '')
+                      }
+                      className="px-2.5 py-1 rounded bg-[#00A971] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>{language === 'zh' ? '下载配方' : 'Download Recipe'}</span>
+                    </button>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap max-h-60 overflow-y-auto">
+                    {selectedBuildJob.recipe_preview}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedBuildJob(null)}
+                className="px-4 py-1.5 rounded-lg bg-[#3B5F82] hover:bg-[#31506E] text-white text-xs font-semibold cursor-pointer"
+              >
+                {language === 'zh' ? '关闭' : 'Close'}
+              </button>
             </div>
           </div>
         </div>

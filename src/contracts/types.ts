@@ -180,6 +180,7 @@ export interface StepRun {
   started_at?: string;
   ended_at?: string;
   duration_ms?: number;
+  execution_mode?: 'live' | 'mock_sandbox';
   token_usage?: {
     prompt_tokens: number;
     completion_tokens: number;
@@ -197,6 +198,7 @@ export interface Run {
   tenant_id: string;
   project_id: string;
   state: RunState;
+  execution_mode?: 'live' | 'mock_sandbox';
   created_at: string;
   updated_at: string;
   started_at?: string;

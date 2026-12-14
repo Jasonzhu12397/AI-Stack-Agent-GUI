@@ -15,8 +15,9 @@ import {
   Calendar,
   Sparkles,
 } from 'lucide-react';
-import { WeatherData } from '../domain/plugins';
+import type { WeatherData } from '../domain/plugins';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 const PRESET_CITIES = [
   { name: 'Beijing', name_zh: '北京' },
@@ -38,16 +39,16 @@ export const WeatherPluginView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [searchCity, setSearchCity] = useState<string>('');
   const [agentJsonOutput, setAgentJsonOutput] = useState<any>(null);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
 
   const fetchWeather = async (city: string, unit: 'metric' | 'imperial') => {
     setLoading(true);
+    setWeatherError(null);
     try {
-      const res = await fetch('/api/v1/weather/query', {
+      const json = await apiFetch('/weather/query', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ city, units: unit }),
+        body: { city, units: unit },
       });
-      const json = await res.json();
       if (json.data) {
         setWeatherData(json.data);
         setAgentJsonOutput({
@@ -64,8 +65,8 @@ export const WeatherPluginView: React.FC = () => {
           },
         });
       }
-    } catch (err) {
-      console.error('Weather fetch error:', err);
+    } catch (err: any) {
+      setWeatherError(err?.message || (language === 'zh' ? '气象查询失败' : 'Weather lookup failed'));
     } finally {
       setLoading(false);
     }
@@ -115,6 +116,11 @@ export const WeatherPluginView: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {weatherError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+          {weatherError}
+        </div>
+      )}
       {/* Top Banner */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] text-white flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
         <div>

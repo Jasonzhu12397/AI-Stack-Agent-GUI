@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Principal } from '../contracts/types';
 import { validateExternalHttpsUrl } from './pluginOAuth';
 import { DataSanitizer } from './sanitizer';
@@ -125,9 +127,77 @@ export class ExternalAiGatewayService {
   private agents = new Map<string, ExternalAiAgentRecord>();
   private vault = new Map<string, ExternalAiSecretVaultEntry>();
   private executions = new Map<string, ExternalAiExecutionRecord>();
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
 
-  constructor() {
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    this.persistFilePath = null;
     this.seedDefaults();
+    if (!(persistFilePath === null || (persistFilePath === undefined && isTestProcess))) {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'external-ai-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      agents_count: this.agents.size,
+      executions_count: this.executions.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.agents)) {
+        for (const a of data.agents as ExternalAiAgentRecord[]) {
+          if (a?.id) this.agents.set(a.id, a);
+        }
+      }
+      if (data.vault && typeof data.vault === 'object') {
+        for (const [k, v] of Object.entries(data.vault)) {
+          if (v && typeof v === 'object') this.vault.set(k, v as ExternalAiSecretVaultEntry);
+        }
+      }
+      if (Array.isArray(data.executions)) {
+        for (const e of data.executions as ExternalAiExecutionRecord[]) {
+          if (e?.exec_id) this.executions.set(e.exec_id, e);
+        }
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const nowIso = new Date().toISOString();
+      const vaultObj: Record<string, ExternalAiSecretVaultEntry> = {};
+      for (const [k, v] of this.vault.entries()) vaultObj[k] = v;
+      const payload = {
+        saved_at: nowIso,
+        agents: Array.from(this.agents.values()),
+        vault: vaultObj,
+        executions: Array.from(this.executions.values()).slice(-100),
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = nowIso;
+    } catch {
+      // Non-fatal WAL write failure
+    }
   }
 
   private seedDefaults(): void {
@@ -333,6 +403,7 @@ export class ExternalAiGatewayService {
     }
 
     this.agents.set(id, rec);
+    this.saveToDisk();
     return { ok: true, agent: this.toPublic(rec) };
   }
 
@@ -418,6 +489,7 @@ export class ExternalAiGatewayService {
         rec.health_message = '凭据已更新，请执行连接测试以核验真实连通性。';
       }
     }
+    this.saveToDisk();
 
     return { ok: true, agent: this.toPublic(rec) };
   }
@@ -435,6 +507,7 @@ export class ExternalAiGatewayService {
     }
     rec.enabled = !rec.enabled;
     rec.updated_at = new Date().toISOString();
+    this.saveToDisk();
     return { ok: true, agent: this.toPublic(rec) };
   }
 
@@ -451,6 +524,7 @@ export class ExternalAiGatewayService {
     }
     this.agents.delete(agentId);
     this.vault.delete(agentId);
+    this.saveToDisk();
     return { ok: true };
   }
 
@@ -584,6 +658,7 @@ export class ExternalAiGatewayService {
       rec.health_message = protocolVerified
         ? `连接成功 (${latency}ms)，协议 ${rec.protocol} 已核验。`
         : `HTTP 200 可达 (${latency}ms)，但响应未包含标准 ${rec.protocol} 能力清单（未验证完整协议支持）。`;
+      this.saveToDisk();
 
       return {
         ok: true,
@@ -598,6 +673,7 @@ export class ExternalAiGatewayService {
       rec.health_message = err?.name === 'AbortError'
         ? `连接超时 (>${Math.min(rec.timeout_ms, 8000)}ms)`
         : `网络不可达: ${DataSanitizer.sanitizeString(String(err?.message || 'Fetch error'))}`;
+      this.saveToDisk();
       return {
         ok: false,
         status: 502,
@@ -812,6 +888,7 @@ export class ExternalAiGatewayService {
       execRec.result_summary = cleanOutput.slice(0, 500);
       execRec.logs.push(`[Gateway] Completed cleanly; settled $${actualCost.toFixed(4)} (refunded unused reserve).`);
       execRec.completed_at = new Date().toISOString();
+      this.saveToDisk();
 
       return { ok: true, execution: execRec, output_text: cleanOutput };
     } catch (err: any) {
@@ -823,6 +900,7 @@ export class ExternalAiGatewayService {
         ? `External Agent execution timed out after ${rec.timeout_ms}ms.`
         : DataSanitizer.sanitizeString(String(err?.message || 'Delegation transport error'));
       execRec.logs.push(`[Gateway] ${execRec.result_summary} Reserved budget refunded.`);
+      this.saveToDisk();
       return {
         ok: false,
         status: timedOut ? 504 : 502,
@@ -875,6 +953,7 @@ export class ExternalAiGatewayService {
     if (typeof payload.tokens_used === 'number') {
       execRec.tokens_used = payload.tokens_used;
     }
+    this.saveToDisk();
 
     return { ok: true, execution: execRec };
   }

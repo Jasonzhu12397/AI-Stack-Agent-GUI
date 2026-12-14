@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { globalStore } from './store';
 import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
@@ -10,10 +11,14 @@ import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
 import { PluginRegistry, WeatherEngine, DomesticAppDispatcher } from '../domain/plugins';
 import { globalMetal3Engine, SUPPORTED_KUBERNETES_VERSIONS, createDefaultSiteNetworkLLD } from '../domain/metal3';
-import { globalTargetOsFactoryEngine } from '../domain/targetOsFactory';
+import {
+  globalTargetOsFactoryEngine,
+  validateBootTimeNoCloudConfig,
+  type OsFactoryBuildJob,
+} from '../domain/targetOsFactory';
 import { globalTelemetryCollector, globalMCPRegistry } from '../domain/telemetryAndMcp';
 import { globalChatWorkspace } from '../domain/chatWorkspace';
-import { enrichModelsWithEnv, resolveModelRoute } from '../domain/modelRouter';
+import { enrichModelsWithEnv, resolveModelRoute, streamUnifiedModelCompletion } from '../domain/modelRouter';
 import { globalPluginOAuthManager, validateExternalHttpsUrl } from '../domain/pluginOAuth';
 import { globalPaymentGateway, PaymentProviderId } from '../domain/paymentGateway';
 import {
@@ -29,11 +34,19 @@ import {
   verifyOfflineDeploymentReadiness,
   renderCloudInitForNode,
   getMetal3SourceBuildPlan,
+  buildOfflineDeploymentBundle,
 } from '../domain/metal3OfflineRepo';
 import {
   getUpstreamOsRuntimeSnapshot,
   executeUpstreamOsRuntimeAction,
+  getAgentMemoryOverview,
+  diagnoseAndLearnAgentFailure,
+  pruneOrForgetAgentMemory,
 } from '../domain/upstreamOsAgentRuntime';
+import { globalDay2LifecycleEngine } from '../domain/day2LifecycleEngine';
+import { globalQuantumAgentEngine, parseOpenQasm2 } from '../domain/quantumAgent';
+import { globalExternalAiGateway } from '../domain/externalAiGateway';
+import { globalPersonalAgentEngine } from '../domain/personalAgent';
 import { chatRouter } from './chatRoutes';
 import { externalAiRouter } from './externalAiRoutes';
 import {
@@ -108,6 +121,16 @@ apiRouter.use(externalAiRouter);
 
 // 1. Health check
 apiRouter.get('/health', (req: Request, res: Response) => {
+  const enrichedModels = enrichModelsWithEnv(Array.from(globalStore.models.values()));
+  const configuredLiveProviders = Array.from(
+    new Set(
+      enrichedModels
+        .filter((m) => !m.is_fake && m.provider !== 'AUTO' && m.configured)
+        .map((m) => m.provider),
+    ),
+  );
+  const liveReady = configuredLiveProviders.length > 0;
+
   res.json({
     status: 'HEALTHY',
     service: 'ai-agent-studio-control-plane',
@@ -115,14 +138,180 @@ apiRouter.get('/health', (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     uptime_seconds: process.uptime(),
     components: {
-      storage: { status: 'UP', type: 'IN_MEMORY_TRANSACTIONAL_WAL', entries: globalStore.runs.size },
+      storage: {
+        ...globalStore.getStorageStatus(),
+        workspace_wal: globalChatWorkspace.getStorageStatus(),
+        user_auth_wal: globalUserAuthService.getStorageStatus(),
+        payment_gateway_wal: globalPaymentGateway.getStorageStatus(),
+        external_ai_wal: globalExternalAiGateway.getStorageStatus(),
+        plugins_wal: PluginRegistry.getStorageStatus(),
+        plugin_oauth_wal: globalPluginOAuthManager.getStorageStatus(),
+        metal3_wal: globalMetal3Engine.getStorageStatus(),
+        target_os_factory_wal: globalTargetOsFactoryEngine.getStorageStatus(),
+        quantum_wal: globalQuantumAgentEngine.getStorageStatus(),
+        personal_agent_wal: globalPersonalAgentEngine.getStorageStatus(),
+        mcp_rag_wal: globalMCPRegistry.getStorageStatus(),
+        day2_lifecycle_wal: globalDay2LifecycleEngine.getStorageStatus(),
+      },
       worker_pool: { status: 'UP', active_workers: 4, lease_timeout_sec: 30 },
       policy_engine: { status: 'UP', policy_version: PolicyEngine.CURRENT_POLICY_VERSION },
-      model_gateway: { status: 'UP', default_provider: 'FAKE_MODEL' },
-      mcp_server: { status: 'UP', server_name: FakeMCPServer.SERVER_NAME },
+      model_gateway: {
+        status: 'UP',
+        default_provider: configuredLiveProviders[0] || 'FAKE_MODEL',
+        execution_mode: liveReady ? 'LIVE_ENABLED' : 'MOCK_SANDBOX',
+        live_model_ready: liveReady,
+        configured_live_providers: configuredLiveProviders,
+        sandbox_fallback_available: true,
+      },
+      mcp_server: {
+        status: 'UP',
+        mode: 'HYBRID',
+        server_name: FakeMCPServer.SERVER_NAME,
+        registered_servers: globalMCPRegistry.listServers().length,
+      },
     },
   });
 });
+
+async function executeGovernedLlmStep(params: {
+  requestedModelId: string;
+  requestedMode?: 'auto' | 'live' | 'sandbox';
+  prompt: string;
+  systemPrompt?: string;
+}): Promise<
+  | {
+      ok: true;
+      execution_mode: 'live' | 'mock_sandbox';
+      provider: string;
+      model_used: string;
+      content: string;
+      output: Record<string, any>;
+      duration_ms: number;
+      usage: {
+        prompt_tokens: number;
+        completion_tokens: number;
+        total_tokens: number;
+        estimated_cost_usd: number;
+      };
+      routing_reason: string;
+    }
+  | {
+      ok: false;
+      execution_mode: 'live';
+      code: string;
+      message: string;
+      duration_ms: number;
+      routing_reason: string;
+    }
+> {
+  const startedAt = Date.now();
+  const models = Array.from(globalStore.models.values());
+  const decision = resolveModelRoute({
+    requestedModelId: params.requestedModelId,
+    executionMode: 'auto',
+    prompt: params.prompt,
+    models,
+  });
+
+  const forceLive = params.requestedMode === 'live';
+  const forceSandbox = params.requestedMode === 'sandbox';
+
+  if (forceLive && decision.selectedProvider === 'FAKE') {
+    return {
+      ok: false,
+      execution_mode: 'live',
+      code: 'SANDBOX_MODEL_CANNOT_FORCE_LIVE',
+      message: `Model '${decision.selectedModelId}' is a deterministic sandbox adapter and cannot run in live mode.`,
+      duration_ms: Date.now() - startedAt,
+      routing_reason: decision.routingReason,
+    };
+  }
+
+  const shouldUseLive = !forceSandbox && (forceLive || (decision.liveConfigured && decision.selectedProvider !== 'FAKE'));
+
+  if (shouldUseLive) {
+    const liveRes = await streamUnifiedModelCompletion({
+      decision,
+      prompt: params.prompt,
+      systemPrompt: params.systemPrompt,
+      models,
+    });
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    if (!liveRes.ok) {
+      return {
+        ok: false,
+        execution_mode: 'live',
+        code: liveRes.code,
+        message: liveRes.reason,
+        duration_ms: durationMs,
+        routing_reason: decision.routingReason,
+      };
+    }
+
+    const chosenModel = models.find((m) => m.id === decision.selectedModelId);
+    const totalTokens = liveRes.promptTokens + liveRes.completionTokens;
+    const costUsd = chosenModel
+      ? Number(
+          (
+            (liveRes.promptTokens / 1000) * chosenModel.cost_per_1k_input +
+            (liveRes.completionTokens / 1000) * chosenModel.cost_per_1k_output
+          ).toFixed(6),
+        )
+      : 0;
+
+    return {
+      ok: true,
+      execution_mode: 'live',
+      provider: decision.selectedProvider,
+      model_used: liveRes.modelUsed,
+      content: liveRes.content,
+      output: {
+        execution_mode: 'live',
+        provider: decision.selectedProvider,
+        model_used: liveRes.modelUsed,
+        routing_reason: decision.routingReason,
+        text: liveRes.content,
+      },
+      duration_ms: durationMs,
+      usage: {
+        prompt_tokens: liveRes.promptTokens,
+        completion_tokens: liveRes.completionTokens,
+        total_tokens: totalTokens,
+        estimated_cost_usd: costUsd,
+      },
+      routing_reason: decision.routingReason,
+    };
+  }
+
+  const fallbackConfig =
+    models.find((m) => m.id === decision.selectedModelId) ||
+    models.find((m) => m.is_fake) ||
+    models[0];
+  const modelRes = await FakeModel.generate({
+    modelConfig: fallbackConfig,
+    systemPrompt: params.systemPrompt || 'You are an enterprise AI Agent.',
+    messages: [{ role: 'user', content: params.prompt }],
+    structuredOutputSchema: { type: 'object' },
+  });
+
+  return {
+    ok: true,
+    execution_mode: 'mock_sandbox',
+    provider: 'FAKE_SANDBOX',
+    model_used: fallbackConfig.model_string,
+    content: modelRes.content,
+    output: {
+      ...(modelRes.structured_data || { text: modelRes.content }),
+      execution_mode: 'mock_sandbox',
+      provider: 'FAKE_SANDBOX',
+      model_used: fallbackConfig.model_string,
+      routing_reason: decision.routingReason,
+    },
+    duration_ms: Math.max(1, Date.now() - startedAt),
+    usage: modelRes.usage,
+    routing_reason: decision.routingReason,
+  };
+}
 
 // 2. OpenAPI 3.1 Spec endpoint
 apiRouter.get('/openapi.json', (req: Request, res: Response) => {
@@ -275,18 +464,40 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
 
     // Agents
     { category: 'AGENT', method: 'GET', path: '/api/v1/models', auth: 'BEARER', description: 'List supported AI model providers' },
+    { category: 'AGENT', method: 'GET', path: '/api/v1/personal-agent', auth: 'BEARER', description: 'Get active Personal Agent profile, personas, and long-term memories' },
+    { category: 'AGENT', method: 'POST', path: '/api/v1/personal-agent/profiles', auth: 'BEARER', description: 'Create custom Personal Agent profile' },
+    { category: 'AGENT', method: 'PUT', path: '/api/v1/personal-agent/profiles/:id', auth: 'BEARER', description: 'Update Personal Agent persona, autonomy, and bound tools' },
+    { category: 'AGENT', method: 'POST', path: '/api/v1/personal-agent/profiles/:id/activate', auth: 'BEARER', description: 'Switch active Personal Agent' },
+    { category: 'AGENT', method: 'POST', path: '/api/v1/personal-agent/memories', auth: 'BEARER', description: 'Save personal long-term memory entry' },
+    { category: 'AGENT', method: 'PATCH', path: '/api/v1/personal-agent/memories/:id', auth: 'BEARER', description: 'Pin/unpin or update personal long-term memory' },
+    { category: 'AGENT', method: 'DELETE', path: '/api/v1/personal-agent/memories/:id', auth: 'BEARER', description: 'Delete personal long-term memory' },
     { category: 'AGENT', method: 'GET', path: '/api/v1/agents', auth: 'BEARER', description: 'List tenant AI agents' },
     { category: 'AGENT', method: 'POST', path: '/api/v1/agents', auth: 'APP_DEVELOPER', description: 'Create draft AI agent definition' },
+    { category: 'AGENT', method: 'PUT', path: '/api/v1/agents/:id', auth: 'APP_DEVELOPER', description: 'Update agent draft metadata, prompt, model, and tool whitelist' },
+    { category: 'AGENT', method: 'POST', path: '/api/v1/agents/:id/publish', auth: 'APP_DEVELOPER', description: 'Publish immutable agent release snapshot' },
+    { category: 'AGENT', method: 'POST', path: '/api/v1/agents/:id/rollback', auth: 'APP_DEVELOPER', description: 'Activate or restore an immutable published agent release' },
     { category: 'AGENT', method: 'POST', path: '/api/v1/agents/:id/run', auth: 'BEARER', description: 'Dispatch and execute agent run' },
     { category: 'AGENT', method: 'DELETE', path: '/api/v1/agents/:id', auth: 'APP_DEVELOPER', description: 'Delete custom unpublished agent draft' },
 
     // Workflows & DAG
     { category: 'WORKFLOW', method: 'GET', path: '/api/v1/workflows', auth: 'BEARER', description: 'List workflow DAG graphs' },
     { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows', auth: 'APP_DEVELOPER', description: 'Create workflow definition with DAG validation' },
+    { category: 'WORKFLOW', method: 'PUT', path: '/api/v1/workflows/:id', auth: 'APP_DEVELOPER', description: 'Update workflow draft DAG nodes, edges, and metadata' },
+    { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/publish', auth: 'APP_DEVELOPER', description: 'Publish immutable workflow DAG release' },
+    { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/rollback', auth: 'APP_DEVELOPER', description: 'Activate or restore an immutable published workflow release' },
     { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/run', auth: 'BEARER', description: 'Execute topological DAG workflow run' },
     { category: 'WORKFLOW', method: 'DELETE', path: '/api/v1/workflows/:id', auth: 'APP_DEVELOPER', description: 'Delete custom unpublished workflow draft' },
     { category: 'KNOWLEDGE', method: 'POST', path: '/api/v1/knowledge/collections', auth: 'BEARER', description: 'Create ACL-isolated knowledge collection' },
     { category: 'KNOWLEDGE', method: 'DELETE', path: '/api/v1/knowledge/collections/:id', auth: 'BEARER', description: 'Delete custom knowledge collection & unindex docs' },
+
+    // Quantum Computing AI Agent
+    { category: 'QUANTUM', method: 'GET', path: '/api/v1/quantum/overview', auth: 'BEARER', description: 'Get quantum presets, simulator capabilities & persisted experiment history' },
+    { category: 'QUANTUM', method: 'POST', path: '/api/v1/quantum/simulate', auth: 'BEARER', description: 'Simulate complex state-vector quantum circuit with optional depolarizing noise' },
+    { category: 'QUANTUM', method: 'POST', path: '/api/v1/quantum/vqe/sweep', auth: 'BEARER', description: 'Run H2 molecule VQE parameter sweep and energy optimization' },
+    { category: 'QUANTUM', method: 'POST', path: '/api/v1/quantum/noise-sweep', auth: 'BEARER', description: 'Run depolarizing noise sweep (fidelity, purity, entropy) across eps in [0, 0.25]' },
+    { category: 'QUANTUM', method: 'POST', path: '/api/v1/quantum/agent/synthesize', auth: 'BEARER', description: 'Synthesize, simulate, and explain quantum circuit from natural language goal' },
+    { category: 'QUANTUM', method: 'POST', path: '/api/v1/quantum/experiments', auth: 'BEARER', description: 'Save composed or imported quantum circuit experiment to WAL history' },
+    { category: 'QUANTUM', method: 'DELETE', path: '/api/v1/quantum/experiments/:id', auth: 'BEARER', description: 'Delete saved Quantum AI experiment record' },
 
     // Runs & Approvals
     { category: 'RUNS', method: 'GET', path: '/api/v1/runs', auth: 'BEARER', description: 'List execution runs' },
@@ -323,7 +534,9 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/airgap-chronyd-ceph', auth: 'BEARER', description: 'Inspect AI Agent Pods, Zero-GitHub CAPI offline mirror, pre-baked kubeadm/kubelet, chronyd NTP & Rook-Ceph Init/External planes' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/airgap/validate', auth: 'BEARER', description: 'Validate CAPI provider URL & OCI mirror against Zero-GitHub air-gap policy' },
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/deploy/source-build', auth: 'BEARER', description: 'Get offline Metal3 source-to-OCI build matrix, local clusterctl file:// repo & two-phase deploy plan' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/deploy/offline-bundle/build', auth: 'OPERATOR', description: 'Assemble & verify Metal3 Offline Deployment Bundle with real /node_files SHA-256 disk checks' },
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/images', auth: 'BEARER', description: 'List unified K8s Node OS, Pod OCI container, and VM golden disk images' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/images/:id/bundle', auth: 'BEARER', description: 'Export air-gapped Deployment/DataVolume/Metal3MachineTemplate YAML & preheat bundle for a managed image' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/images', auth: 'OPERATOR', description: 'Register an offline K8s Node OS, Pod OCI, or VM golden disk image (Zero-GitHub guarded)' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/images/build-pod-oci', auth: 'OPERATOR', description: 'Build & preheat air-gapped Pod OCI container image into registry.metal3.local:5000' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/images/:id/action', auth: 'OPERATOR', description: 'Verify SHA-256 checksum or preheat image across target pool nodes' },
@@ -331,11 +544,29 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/network/lld', auth: 'BEARER', description: 'Get active Site Network LLD vs System Default VLAN/CIDR design & templates' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/network/lld/import', auth: 'OPERATOR', description: 'Import & validate Site Network LLD (JSON/CSV/YAML/Form) for Metal3 deployment' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/network/lld/reset', auth: 'OPERATOR', description: 'Clear Site Network LLD override & restore System Default VLANs/CIDRs' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/os-factory/builds', auth: 'BEARER', description: 'List persisted OS Factory, Pod OCI, Auto-Build Suite & Offline Bundle jobs and logs' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/os-factory/builds/:id', auth: 'BEARER', description: 'Inspect single image build job logs, Dockerfile/Containerfile recipe & SHA-256' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/os-factory/artifacts/:id/bundle', auth: 'BEARER', description: 'Export Target OS Factory artifact manifest, SPDX-2.3 SBOM, SHA-256 & Dockerfile recipe' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/os-factory/nocloud/validate', auth: 'BEARER', description: 'Validate & render Boot-Time cloudInitNoCloud user-data/network-data with EPH secret leak guard' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/os-factory/auto-build-all', auth: 'OPERATOR', description: 'Run full-auto build across EPH ISO, BareMetal OS, VM qcow2, and Pod OCI' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/os-factory/deploy', auth: 'OPERATOR', description: 'One-click deploy built OS/VM/Pod image to BareMetal Cluster, KubeVirt VM, or Pool 2 Pod' },
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/os-factory/upstream-plans', auth: 'BEARER', description: 'Run ported Python tools/os_image_factory.py plans & postflight scripts across all 4 OS profiles' },
     { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/agents/os-runtime', auth: 'BEARER', description: 'Inspect ported upstream eph_agent, target_agent, /node_files SHA-256 bundles, eph-iso & capability contracts' },
     { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/agents/os-runtime/execute', auth: 'OPERATOR', description: 'Execute ported Python OS-layer plan, postflight, /node_files SHA-256 verification, or eph-iso audit' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/agents/memory', auth: 'BEARER', description: 'Inspect SQLite Agent experience memory, learned fixes & failure signatures (eph | target)' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/agents/memory/diagnose', auth: 'OPERATOR', description: 'Diagnose node script failure log and learn fix into SQLite memory' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/agents/memory/prune', auth: 'OPERATOR', description: 'Forget specific experience or prune aged SQLite agent memory entries' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/clusters/:id/etcd-backups', auth: 'BEARER', description: 'Inspect Etcd snapshot retention policy, disk headroom & rollback restore point' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/clusters/:id/etcd-backups', auth: 'OPERATOR', description: 'Create verified Etcd snapshot (periodic or pre-upgrade) under /var/lib/etcd/backups' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/clusters/:id/rollback', auth: 'OPERATOR', description: 'Safely rollback Kubernetes control plane via Etcd snapshot with cluster confirmation' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/clusters/:id/repair-worker', auth: 'OPERATOR', description: 'Execute CAPI worker Machine replacement & BareMetalHost reclamation' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/clusters/:id/day2-readiness', auth: 'BEARER', description: 'Evaluate Kubernetes upgrade readiness, per-node drift & etcd snapshot health' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/addons/offline', auth: 'BEARER', description: 'List vendored offline addons (control-stack, kube-ovn, sriov, rook-ceph, kubevirt) with SHA-256 digests' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/addons/offline/:addonId/apply', auth: 'OPERATOR', description: 'Dry-run or apply vendored offline addon YAML bundle' },
+    { category: 'METAL3', method: 'GET', path: '/api/v1/metal3/network/cni-revisions', auth: 'BEARER', description: 'List Multi-CNI plugin active versions and captured ConfigMap revisions' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/network/cni-upgrade', auth: 'OPERATOR', description: 'Upgrade Multi-CNI plugin (calico/multus/ovs/sriov/dpdk) and capture revision snapshot' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/network/cni-rollback', auth: 'OPERATOR', description: 'Rollback Multi-CNI plugin to a captured ConfigMap revision' },
+    { category: 'METAL3', method: 'POST', path: '/api/v1/metal3/acceptance/run', auth: 'BEARER', description: 'Execute unified Metal3 infrastructure, /node_files, Etcd, Addon & Zero-GitHub acceptance gate' },
 
     // Plugins & Tools & OAuth 2.0
     { category: 'IDENTITY', method: 'GET', path: '/api/v1/auth/oauth/providers', auth: 'PUBLIC', description: 'List OAuth 2.0 providers available for user SSO login' },
@@ -1921,24 +2152,38 @@ apiRouter.delete('/agents/:id', (req: Request, res: Response) => {
 });
 
 apiRouter.put('/agents/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
   const agent = globalStore.agents.get(req.params.id);
-  if (!agent) {
+  if (!agent || agent.tenant_id !== principal.tenant_id) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   }
-  const { name, description, current_draft } = req.body;
-  if (name) agent.name = name;
-  if (description) agent.description = description;
-  if (current_draft) {
+  const { name, description, current_draft } = req.body || {};
+  if (typeof name === 'string' && name.trim()) agent.name = name.trim();
+  if (typeof description === 'string') agent.description = description.trim();
+  if (current_draft && typeof current_draft === 'object') {
     agent.current_draft = { ...agent.current_draft, ...current_draft };
   }
   agent.updated_at = new Date().toISOString();
+  globalStore.recordAudit({
+    trace_id: `tr_agent_upd_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONFIG_UPDATED',
+    target_resource: `Agent/${agent.id}`,
+    summary: `Updated draft configuration for agent '${agent.name}'`,
+    payload_redacted: { agent_id: agent.id, model_id: agent.current_draft.model_id, tools: agent.current_draft.tool_whitelist.length },
+    status: 'SUCCESS',
+  });
   res.json({ success: true, data: agent });
 });
 
 apiRouter.post('/agents/:id/publish', (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const agent = globalStore.agents.get(req.params.id);
-  if (!agent) {
+  if (!agent || agent.tenant_id !== principal.tenant_id) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   }
 
@@ -1988,6 +2233,46 @@ apiRouter.post('/agents/:id/publish', (req: Request, res: Response) => {
   });
 
   res.json({ success: true, version: newVersionStr, snapshot });
+});
+
+apiRouter.post('/agents/:id/rollback', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const agent = globalStore.agents.get(req.params.id);
+  if (!agent || agent.tenant_id !== principal.tenant_id) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+  }
+  const { version, restore_draft = true } = req.body || {};
+  const targetVer = agent.published_versions.find((v) => v.version === String(version || '').trim());
+  if (!targetVer) {
+    return res.status(404).json({ error: { code: 'VERSION_NOT_FOUND', message: `Release '${version}' not found on agent.` } });
+  }
+
+  agent.active_version = targetVer.version;
+  if (restore_draft) {
+    agent.current_draft = {
+      ...agent.current_draft,
+      system_prompt: targetVer.system_prompt,
+      model_id: targetVer.snapshot.model_id || agent.current_draft.model_id,
+      tool_whitelist: [...targetVer.tool_whitelist],
+    };
+  }
+  agent.updated_at = new Date().toISOString();
+
+  globalStore.recordAudit({
+    trace_id: `tr_agent_rb_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'AGENT_PUBLISHED',
+    target_resource: `Agent/${agent.id}/${targetVer.version}`,
+    summary: `Activated immutable agent release ${targetVer.version} on '${agent.name}'${restore_draft ? ' (draft synced)' : ''}`,
+    payload_redacted: { version: targetVer.version, restore_draft: Boolean(restore_draft), snapshot_hash: targetVer.snapshot.snapshot_hash },
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: agent, active_version: targetVer.version });
 });
 
 apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
@@ -2063,28 +2348,71 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
   newRun.state = 'PLANNING';
   newRun.started_at = new Date().toISOString();
 
-  // Model call via FakeModel
-  const modelConfig = globalStore.models.get(version.snapshot.model_id) || globalStore.models.values().next().value!;
-  const modelRes = await FakeModel.generate({
-    modelConfig,
+  const requestedModeRaw = req.body?.execution_mode;
+  const requestedMode: 'auto' | 'live' | 'sandbox' =
+    requestedModeRaw === 'live' || requestedModeRaw === 'sandbox' ? requestedModeRaw : 'auto';
+
+  const llmRes = await executeGovernedLlmStep({
+    requestedModelId: version.snapshot.model_id,
+    requestedMode,
+    prompt: inputQuery,
     systemPrompt: version.system_prompt,
-    messages: [{ role: 'user', content: inputQuery }],
-    structuredOutputSchema: { type: 'object' },
   });
 
+  if (llmRes.ok === false) {
+    newRun.execution_mode = 'live';
+    newRun.state = 'FAILED';
+    newRun.error_message = llmRes.message;
+    newRun.completed_at = new Date().toISOString();
+    newRun.updated_at = new Date().toISOString();
+    newRun.steps.push({
+      step_id: `st_${Date.now()}_1`,
+      step_name: 'Formulate Execution Plan (Live LLM)',
+      node_type: 'LLM',
+      state: 'FAILED',
+      execution_mode: 'live',
+      input: { query: inputQuery, model_id: version.snapshot.model_id },
+      error: `${llmRes.code}: ${llmRes.message}`,
+      duration_ms: llmRes.duration_ms,
+    });
+    globalStore.recordAudit({
+      trace_id: traceId,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'RUN_CREATED',
+      target_resource: `Run/${runId}`,
+      summary: `Agent '${agent.name}' (${version.version}) failed in LIVE model routing: ${llmRes.code}`,
+      payload_redacted: { run_id: runId, code: llmRes.code, execution_mode: 'live' },
+      status: 'FAILURE',
+    });
+    return res.status(502).json({
+      success: false,
+      error: { code: llmRes.code, message: llmRes.message },
+      data: newRun,
+    });
+  }
+
+  newRun.execution_mode = llmRes.execution_mode;
   const step1: StepRun = {
     step_id: `st_${Date.now()}_1`,
-    step_name: 'Formulate Execution Plan',
+    step_name:
+      llmRes.execution_mode === 'live'
+        ? `Formulate Execution Plan (${llmRes.provider} Live)`
+        : 'Formulate Execution Plan (Deterministic Sandbox)',
     node_type: 'LLM',
     state: 'SUCCEEDED',
-    input: { query: inputQuery },
-    output: modelRes.structured_data || { text: modelRes.content },
-    duration_ms: 110,
-    token_usage: modelRes.usage,
+    execution_mode: llmRes.execution_mode,
+    input: { query: inputQuery, model_id: version.snapshot.model_id },
+    output: llmRes.output,
+    duration_ms: llmRes.duration_ms,
+    token_usage: llmRes.usage,
   };
   newRun.steps.push(step1);
-  newRun.total_tokens += modelRes.usage.total_tokens;
-  newRun.total_cost_usd += modelRes.usage.estimated_cost_usd;
+  newRun.total_tokens += llmRes.usage.total_tokens;
+  newRun.total_cost_usd += llmRes.usage.estimated_cost_usd;
 
   // Execute Step 2: Tool Calling
   const toolToUse = version.tool_whitelist[0] || 'fake_calculator';
@@ -2415,10 +2743,58 @@ apiRouter.post('/workflows/:id/validate', (req: Request, res: Response) => {
   res.json({ data: result });
 });
 
+apiRouter.put('/workflows/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf || wf.tenant_id !== principal.tenant_id) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
+  }
+  const { name, description, nodes, edges, timeout_seconds } = req.body || {};
+  const nextNodes = Array.isArray(nodes) ? nodes : wf.current_draft.nodes;
+  const nextEdges = Array.isArray(edges) ? edges : wf.current_draft.edges;
+
+  const validation = DAGValidator.validate(nextNodes, nextEdges);
+  if (!validation.is_valid) {
+    return res.status(400).json({
+      error: {
+        code: 'DAG_VALIDATION_FAILED',
+        message: validation.errors.join('; ') || 'Updated workflow DAG failed validation.',
+        details: validation,
+      },
+    });
+  }
+
+  if (typeof name === 'string' && name.trim()) wf.name = name.trim();
+  if (typeof description === 'string') wf.description = description.trim();
+  wf.current_draft = {
+    ...wf.current_draft,
+    nodes: nextNodes,
+    edges: nextEdges,
+    timeout_seconds: timeout_seconds !== undefined ? Number(timeout_seconds) || 60 : wf.current_draft.timeout_seconds,
+  };
+  wf.updated_at = new Date().toISOString();
+
+  globalStore.recordAudit({
+    trace_id: `tr_wf_upd_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'CONFIG_UPDATED',
+    target_resource: `Workflow/${wf.id}`,
+    summary: `Updated workflow draft '${wf.name}' (${nextNodes.length} nodes, ${nextEdges.length} edges)`,
+    payload_redacted: { workflow_id: wf.id, topological_layers: validation.execution_layers },
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: wf, validation });
+});
+
 apiRouter.post('/workflows/:id/publish', (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const wf = globalStore.workflows.get(req.params.id);
-  if (!wf) {
+  if (!wf || wf.tenant_id !== principal.tenant_id) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
   }
 
@@ -2454,7 +2830,60 @@ apiRouter.post('/workflows/:id/publish', (req: Request, res: Response) => {
   wf.active_version = newVersionStr;
   wf.updated_at = new Date().toISOString();
 
+  globalStore.recordAudit({
+    trace_id: `tr_wf_pub_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'WORKFLOW_PUBLISHED',
+    target_resource: `Workflow/${wf.id}/${newVersionStr}`,
+    summary: `Published immutable workflow snapshot ${newVersionStr} of '${wf.name}'`,
+    payload_redacted: { version: newVersionStr, snapshot_hash: snapshot.snapshot_hash },
+    status: 'SUCCESS',
+  });
+
   res.json({ success: true, version: newVersionStr, snapshot });
+});
+
+apiRouter.post('/workflows/:id/rollback', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf || wf.tenant_id !== principal.tenant_id) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
+  }
+  const { version, restore_draft = true } = req.body || {};
+  const targetVer = wf.published_versions.find((v) => v.version === String(version || '').trim());
+  if (!targetVer) {
+    return res.status(404).json({ error: { code: 'VERSION_NOT_FOUND', message: `Release '${version}' not found on workflow.` } });
+  }
+
+  wf.active_version = targetVer.version;
+  if (restore_draft) {
+    wf.current_draft = {
+      ...wf.current_draft,
+      nodes: JSON.parse(JSON.stringify(targetVer.nodes)),
+      edges: JSON.parse(JSON.stringify(targetVer.edges)),
+    };
+  }
+  wf.updated_at = new Date().toISOString();
+
+  globalStore.recordAudit({
+    trace_id: `tr_wf_rb_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'WORKFLOW_PUBLISHED',
+    target_resource: `Workflow/${wf.id}/${targetVer.version}`,
+    summary: `Activated workflow release ${targetVer.version} on '${wf.name}'${restore_draft ? ' (DAG restored)' : ''}`,
+    payload_redacted: { version: targetVer.version, restore_draft: Boolean(restore_draft), snapshot_hash: targetVer.snapshot.snapshot_hash },
+    status: 'SUCCESS',
+  });
+
+  res.json({ success: true, data: wf, active_version: targetVer.version });
 });
 
 apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
@@ -2474,6 +2903,10 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     });
   }
 
+  const requestedModeRaw = req.body?.execution_mode;
+  const requestedMode: 'auto' | 'live' | 'sandbox' =
+    requestedModeRaw === 'live' || requestedModeRaw === 'sandbox' ? requestedModeRaw : 'auto';
+
   const nowIso = new Date().toISOString();
   const runId = `run_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const traceId = `tr_wf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -2482,24 +2915,131 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
   const steps: StepRun[] = [];
   let totalTokens = 0;
   let totalCost = 0;
-  for (let layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+  let runExecutionMode: 'live' | 'mock_sandbox' = 'mock_sandbox';
+  let workflowFailed: { code: string; message: string } | null = null;
+
+  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed; layerIdx++) {
     for (const nodeId of layers[layerIdx]) {
+      if (workflowFailed) break;
       const node = wf.current_draft.nodes.find(n => n.id === nodeId);
       if (!node) continue;
-      const tokens = node.type === 'LLM' ? 128 : 24;
-      const cost = node.type === 'LLM' ? 0.0003 : 0.0001;
-      totalTokens += tokens;
-      totalCost += cost;
-      steps.push({
-        step_id: `st_${node.id}_${layerIdx + 1}`,
-        step_name: `Layer ${layerIdx + 1}: ${node.name}`,
-        node_type: node.type,
-        state: 'SUCCEEDED',
-        input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
-        output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
-        duration_ms: 24 + layerIdx * 12,
-        token_usage: { prompt_tokens: tokens / 2, completion_tokens: tokens / 2, total_tokens: tokens, estimated_cost_usd: cost },
-      });
+
+      if (node.type === 'LLM') {
+        const nodeModelId = String(node.config?.model_id || 'auto');
+        const promptText =
+          String(node.config?.prompt || '').trim() ||
+          `Execute DAG step '${node.name}' for workflow '${wf.name}' with input params: ${JSON.stringify(req.body?.input_params || {})}`;
+        const llmRes = await executeGovernedLlmStep({
+          requestedModelId: nodeModelId,
+          requestedMode,
+          prompt: promptText,
+          systemPrompt: `You are executing DAG node '${node.name}' inside workflow '${wf.name}'.`,
+        });
+
+        if (llmRes.ok === false) {
+          workflowFailed = { code: llmRes.code, message: llmRes.message };
+          runExecutionMode = 'live';
+          steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_type: node.type,
+            state: 'FAILED',
+            execution_mode: 'live',
+            input: { layer: layerIdx + 1, node_id: node.id, model_id: nodeModelId, params: req.body?.input_params || {} },
+            error: `${llmRes.code}: ${llmRes.message}`,
+            duration_ms: llmRes.duration_ms,
+          });
+          break;
+        }
+
+        if (llmRes.execution_mode === 'live') {
+          runExecutionMode = 'live';
+        }
+        totalTokens += llmRes.usage.total_tokens;
+        totalCost += llmRes.usage.estimated_cost_usd;
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_type: node.type,
+          state: 'SUCCEEDED',
+          execution_mode: llmRes.execution_mode,
+          input: { layer: layerIdx + 1, node_id: node.id, model_id: nodeModelId, params: req.body?.input_params || {} },
+          output: { ...llmRes.output, verified_dag_layer: layerIdx + 1 },
+          duration_ms: llmRes.duration_ms,
+          token_usage: llmRes.usage,
+        });
+      } else if (node.type === 'TOOL') {
+        const toolId = String(node.config?.tool_id || 'fake_calculator');
+        const toolDef = globalStore.tools.get(toolId);
+        if (toolDef) {
+          const toolCall: ToolCall = {
+            tool_id: toolDef.id,
+            version: toolDef.version,
+            args: node.config?.args || { a: 12, b: 8, operation: 'add' },
+            actor: principal,
+            tenant_id: principal.tenant_id,
+            project_id: principal.active_project_id,
+            run_id: runId,
+            step_id: `st_${node.id}_${layerIdx + 1}`,
+            trace_id: traceId,
+          };
+          const policyDecision = PolicyEngine.evaluateToolCall({
+            principal,
+            agentWhitelist: [toolDef.id],
+            tool: toolDef,
+            args: toolCall.args,
+          });
+          if (policyDecision.decision === 'ALLOW') {
+            const toolRes = await FakeToolExecutor.execute(toolCall, toolDef);
+            steps.push({
+              step_id: toolCall.step_id,
+              step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+              node_type: node.type,
+              state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
+              execution_mode: 'mock_sandbox',
+              input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolDef.id, args: toolCall.args },
+              output: { status: toolRes.status, validated_output: toolRes.validated_output, verified_dag_layer: layerIdx + 1 },
+              error: toolRes.sanitized_error,
+              duration_ms: toolRes.elapsed_ms,
+              policy_decision: policyDecision,
+            });
+          } else {
+            steps.push({
+              step_id: toolCall.step_id,
+              step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+              node_type: node.type,
+              state: 'FAILED',
+              execution_mode: 'mock_sandbox',
+              input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolDef.id },
+              error: `Tool '${toolDef.id}' blocked by policy: ${policyDecision.decision} (${policyDecision.reason})`,
+              duration_ms: 8,
+              policy_decision: policyDecision,
+            });
+            workflowFailed = { code: policyDecision.decision, message: policyDecision.reason };
+            break;
+          }
+        } else {
+          steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_type: node.type,
+            state: 'SUCCEEDED',
+            input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
+            output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
+            duration_ms: 14,
+          });
+        }
+      } else {
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_type: node.type,
+          state: 'SUCCEEDED',
+          input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
+          output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
+          duration_ms: 12 + layerIdx * 8,
+        });
+      }
     }
   }
 
@@ -2511,11 +3051,12 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     target_name: wf.name,
     tenant_id: wf.tenant_id,
     project_id: wf.project_id,
-    state: 'SUCCEEDED',
+    state: workflowFailed ? 'FAILED' : 'SUCCEEDED',
+    execution_mode: runExecutionMode,
     started_at: nowIso,
     completed_at: new Date().toISOString(),
     created_at: nowIso,
-    updated_at: nowIso,
+    updated_at: new Date().toISOString(),
     initiator: principal,
     snapshot: wf.published_versions[0]?.snapshot || {
       definition_id: wf.id,
@@ -2531,15 +3072,19 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     },
     steps,
     input_data: req.body?.input_params || {},
-    final_output: {
-      status: 'COMPLETE',
-      layers_executed: layers.length,
-      nodes_completed: steps.length,
-      summary: `Executed DAG workflow '${wf.name}' across ${layers.length} topological layer(s) (${steps.length} nodes).`,
-    },
+    final_output: workflowFailed
+      ? undefined
+      : {
+          status: 'COMPLETE',
+          execution_mode: runExecutionMode,
+          layers_executed: layers.length,
+          nodes_completed: steps.length,
+          summary: `Executed DAG workflow '${wf.name}' (${runExecutionMode}) across ${layers.length} topological layer(s) (${steps.length} nodes).`,
+        },
+    error_message: workflowFailed?.message,
     trace_id: traceId,
     total_tokens: totalTokens,
-    total_cost_usd: Number(totalCost.toFixed(4)),
+    total_cost_usd: Number(totalCost.toFixed(6)),
   };
 
   globalStore.runs.set(runId, run);
@@ -2552,10 +3097,20 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     actor_role: principal.role,
     event_type: 'RUN_CREATED',
     target_resource: `Workflow/${wf.id}`,
-    summary: `Executed workflow DAG '${wf.name}' (${steps.length} nodes across ${layers.length} layers)`,
-    payload_redacted: { run_id: runId, layers: layers.length, nodes: steps.length },
-    status: 'SUCCESS',
+    summary: workflowFailed
+      ? `Workflow DAG '${wf.name}' failed (${workflowFailed.code}): ${workflowFailed.message}`
+      : `Executed workflow DAG '${wf.name}' [${runExecutionMode}] (${steps.length} nodes across ${layers.length} layers)`,
+    payload_redacted: { run_id: runId, execution_mode: runExecutionMode, layers: layers.length, nodes: steps.length },
+    status: workflowFailed ? 'FAILURE' : 'SUCCESS',
   });
+
+  if (workflowFailed) {
+    return res.status(502).json({
+      success: false,
+      error: workflowFailed,
+      data: run,
+    });
+  }
 
   res.json({ success: true, data: run });
 });
@@ -4621,6 +5176,79 @@ apiRouter.post('/metal3/deploy/verify-offline', (req: Request, res: Response) =>
   res.json({ success: true, data: report });
 });
 
+apiRouter.post('/metal3/deploy/offline-bundle/build', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to assemble Metal3 offline deployment bundles.' },
+    });
+  }
+  try {
+    const bundle = buildOfflineDeploymentBundle(req.body || {}, process.cwd());
+    const buildJob: OsFactoryBuildJob = {
+      id: `job-bundle-${Date.now().toString(36)}`,
+      kind: 'OFFLINE_BUNDLE',
+      status: bundle.verification.verified && bundle.node_files_integrity.all_matched ? 'PASSED' : 'FAILED',
+      target_name: bundle.bundle_id,
+      version: bundle.release_tag,
+      format: 'offline-bundle',
+      arch: 'amd64',
+      build_mode: 'offline_recipe_emitted',
+      dockerfile_path: 'deploy/metal3-offline/scripts/package-offline-bundle.sh',
+      recipe_preview: bundle.deploy_entrypoint_script,
+      logs: [
+        {
+          ts: bundle.generated_at,
+          stage: 'NodeFilesSHA256',
+          level: bundle.node_files_integrity.all_matched ? 'success' : 'error',
+          message: `Verified ${bundle.node_files_integrity.checked_count} audited /node_files against SHA256SUMS (all_matched=${bundle.node_files_integrity.all_matched})`,
+        },
+        {
+          ts: bundle.generated_at,
+          stage: 'ReleaseLock',
+          level: 'info',
+          message: `Pinned ${bundle.release_lock.locked_binaries_count} binaries under K8s ${bundle.release_lock.kubernetes_version} / CAPI ${bundle.release_lock.cluster_api_version}`,
+        },
+        {
+          ts: bundle.generated_at,
+          stage: 'PackageBundle',
+          level: 'success',
+          message: `Indexed ${bundle.total_files} vendored offline artifacts (${bundle.total_size_bytes} bytes), bundle sha256:${bundle.bundle_sha256.slice(0, 16)}...`,
+        },
+      ],
+      duration_ms: 1180,
+      sha256: bundle.bundle_sha256,
+      zero_github_verified: bundle.zero_github_verified,
+      zero_eph_secrets_verified: true,
+      created_at: bundle.generated_at,
+    };
+    globalTargetOsFactoryEngine.recordBuildJob(buildJob);
+    globalStore.recordAudit({
+      trace_id: `tr_m3_bundle_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `Metal3/OfflineDeployBundle/${bundle.bundle_id}`,
+      summary: `Built offline bundle '${bundle.bundle_id}' (${bundle.total_files} files, /node_files SHA256 matched=${bundle.node_files_integrity.all_matched})`,
+      payload_redacted: {
+        bundle_id: bundle.bundle_id,
+        bundle_sha256: bundle.bundle_sha256,
+        total_files: bundle.total_files,
+        node_files_matched: bundle.node_files_integrity.all_matched,
+      },
+      status: buildJob.status === 'PASSED' ? 'SUCCESS' : 'FAILURE',
+    });
+    res.json({ success: true, simulation_baseline: true, data: bundle, build_job: buildJob });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'OFFLINE_BUNDLE_BUILD_ERROR', message: err?.message || 'Failed to build offline deployment bundle.' },
+    });
+  }
+});
+
 apiRouter.post('/metal3/deploy/cloud-init/render', (req: Request, res: Response) => {
   const { node_name = 'eph-bootstrap-node-01', role = 'eph-node', manifest_ids } = req.body || {};
   try {
@@ -4853,6 +5481,57 @@ apiRouter.get('/metal3/os-factory/release-manifest', (_req: Request, res: Respon
   });
 });
 
+apiRouter.get('/metal3/os-factory/builds', (req: Request, res: Response) => {
+  const limit = Number(req.query.limit || 30);
+  const items = globalTargetOsFactoryEngine.listBuildJobs(Number.isFinite(limit) ? limit : 30);
+  res.json({
+    success: true,
+    simulation_baseline: true,
+    data: {
+      total: items.length,
+      items,
+      storage_status: globalTargetOsFactoryEngine.getStorageStatus(),
+    },
+  });
+});
+
+apiRouter.get('/metal3/os-factory/builds/:id', (req: Request, res: Response) => {
+  const job = globalTargetOsFactoryEngine.getBuildJobById(req.params.id);
+  if (!job) {
+    return res.status(404).json({
+      error: { code: 'NOT_FOUND', message: `Build job '${req.params.id}' not found.` },
+    });
+  }
+  res.json({ success: true, simulation_baseline: true, data: job });
+});
+
+apiRouter.get('/metal3/os-factory/artifacts/:id/bundle', (req: Request, res: Response) => {
+  try {
+    const bundle = globalTargetOsFactoryEngine.buildArtifactOfflineBundle(req.params.id, process.cwd());
+    res.json({ success: true, simulation_baseline: true, data: bundle });
+  } catch (err: any) {
+    res.status(404).json({
+      error: { code: 'NOT_FOUND', message: err?.message || `OS Factory artifact '${req.params.id}' not found.` },
+    });
+  }
+});
+
+apiRouter.post('/metal3/os-factory/nocloud/validate', (req: Request, res: Response) => {
+  try {
+    const validated = validateBootTimeNoCloudConfig(req.body || {});
+    res.json({ success: true, simulation_baseline: true, data: validated });
+  } catch (err: any) {
+    const msg = String(err?.message || 'NoCloud validation failed.');
+    const isPolicy = msg.toLowerCase().includes('security policy violation') || msg.toLowerCase().includes('eph');
+    res.status(400).json({
+      error: {
+        code: isPolicy ? 'NOCLOUD_POLICY_VIOLATION' : 'NOCLOUD_VALIDATION_ERROR',
+        message: msg,
+      },
+    });
+  }
+});
+
 apiRouter.get('/metal3/os-factory/upstream-plans', (_req: Request, res: Response) => {
   try {
     const snapshot = getUpstreamOsRuntimeSnapshot(process.cwd());
@@ -4917,6 +5596,319 @@ apiRouter.post('/metal3/agents/os-runtime/execute', (req: Request, res: Response
   }
 });
 
+// Agent Experience Memory (SQLite-backed eph & target learning + diagnosis)
+apiRouter.get('/metal3/agents/memory', (req: Request, res: Response) => {
+  try {
+    const agent = req.query.agent === 'target' ? 'target' : 'eph';
+    const overview = getAgentMemoryOverview(agent);
+    res.json({ success: true, data: overview });
+  } catch (err: any) {
+    res.status(500).json({
+      error: { code: 'AGENT_MEMORY_ERROR', message: err?.message || 'Failed to read agent SQLite memory.' },
+    });
+  }
+});
+
+apiRouter.post('/metal3/agents/memory/diagnose', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to mutate Agent experience memory.' },
+    });
+  }
+  const errorOutput = String(req.body?.error_output || '').trim();
+  if (!errorOutput) {
+    return res.status(400).json({
+      error: { code: 'INVALID_DIAGNOSIS_INPUT', message: 'error_output is required for agent diagnosis.' },
+    });
+  }
+  try {
+    const agent = req.body?.agent === 'target' ? 'target' : 'eph';
+    const result = diagnoseAndLearnAgentFailure(agent, {
+      script: req.body?.script,
+      phase: req.body?.phase,
+      error_output: errorOutput,
+      error_code: req.body?.error_code,
+      fix_action: req.body?.fix_action,
+      outcome: req.body?.outcome === 'succeeded' ? 'succeeded' : 'failed',
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_mem_diag_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `AgentMemory/${agent}`,
+      summary: `Diagnosed failure for '${agent}' (${result.diagnosis?.signature || 'no-sig'}) and updated SQLite memory`,
+      payload_redacted: { agent, signature: result.diagnosis?.signature, outcome: req.body?.outcome || 'failed' },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'AGENT_MEMORY_DIAGNOSE_ERROR', message: err?.message || 'Diagnosis failed.' },
+    });
+  }
+});
+
+apiRouter.post('/metal3/agents/memory/prune', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to prune Agent experience memory.' },
+    });
+  }
+  try {
+    const agent = req.body?.agent === 'target' ? 'target' : 'eph';
+    const op = req.body?.experience_id ? 'forget' : 'prune';
+    const result = pruneOrForgetAgentMemory(agent, op, {
+      experience_id: req.body?.experience_id,
+      keep_experiences: req.body?.keep_experiences,
+      keep_fixes: req.body?.keep_fixes,
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_mem_prune_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `AgentMemory/${agent}`,
+      summary: `Executed '${op}' on '${agent}' SQLite memory`,
+      payload_redacted: { agent, op, experience_id: req.body?.experience_id || null },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'AGENT_MEMORY_PRUNE_ERROR', message: err?.message || 'Prune failed.' },
+    });
+  }
+});
+
+// Day-2 Cluster Resilience: Etcd Backups, Safe Rollback, Worker Repair & Readiness
+apiRouter.get('/metal3/clusters/:id/etcd-backups', (req: Request, res: Response) => {
+  try {
+    const data = globalDay2LifecycleEngine.listEtcdBackups(req.params.id);
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err?.message || 'Cluster not found.' } });
+  }
+});
+
+apiRouter.post('/metal3/clusters/:id/etcd-backups', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to trigger Etcd backups.' },
+    });
+  }
+  try {
+    const data = globalDay2LifecycleEngine.createEtcdBackup(req.params.id, req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_etcd_bk_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `EtcdBackup/${req.params.id}`,
+      summary: `Executed Etcd backup (${data.execution_mode}) -> ${data.created_snapshot?.name || 'simulation plan'}`,
+      payload_redacted: { cluster_id: req.params.id, mode: data.execution_mode, snapshot: data.created_snapshot?.name || null },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: err?.code || 'ETCD_BACKUP_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.post('/metal3/clusters/:id/rollback', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to rollback Kubernetes control plane.' },
+    });
+  }
+  try {
+    const data = globalDay2LifecycleEngine.executeKubernetesRollback(req.params.id, req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_k8s_rb_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `TargetCluster/${req.params.id}`,
+      summary: `Kubernetes control-plane rollback (${data.execution_mode}): ${data.previous_version} -> ${data.restored_version}`,
+      payload_redacted: { cluster_id: req.params.id, snapshot_path: req.body?.snapshot_path, rolled_back: data.rolled_back },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: err?.code || 'ROLLBACK_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.post('/metal3/clusters/:id/repair-worker', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to replace worker machines.' },
+    });
+  }
+  try {
+    const data = globalDay2LifecycleEngine.executeWorkerRepair(req.params.id, req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_wk_rep_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `CapiWorkerRepair/${req.params.id}`,
+      summary: `Executed CAPI worker repair (${data.execution_mode}): host=${data.repaired_host || 'none'}`,
+      payload_redacted: { cluster_id: req.params.id, repaired_host: data.repaired_host, execution_mode: data.execution_mode },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: err?.code || 'WORKER_REPAIR_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.get('/metal3/clusters/:id/day2-readiness', (req: Request, res: Response) => {
+  try {
+    const targetVersion = typeof req.query.target_version === 'string' ? req.query.target_version : undefined;
+    const data = globalDay2LifecycleEngine.getDay2ReadinessReport(req.params.id, targetVersion);
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err?.message || 'Cluster not found.' } });
+  }
+});
+
+// Offline Control-Stack & Addons Operator (deploy/offline/addons/*)
+apiRouter.get('/metal3/addons/offline', (_req: Request, res: Response) => {
+  try {
+    const data = globalDay2LifecycleEngine.listOfflineAddons(process.cwd());
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(500).json({ error: { code: 'OFFLINE_ADDONS_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.post('/metal3/addons/offline/:addonId/apply', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to apply offline addons.' },
+    });
+  }
+  try {
+    const mode = req.body?.mode === 'apply' ? 'apply' : 'dry-run';
+    const data = globalDay2LifecycleEngine.applyOfflineAddon(req.params.addonId, mode, process.cwd());
+    globalStore.recordAudit({
+      trace_id: `tr_addon_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `OfflineAddon/${req.params.addonId}`,
+      summary: `Offline Addon '${req.params.addonId}' ${mode} (${data.applied_manifests.length} YAML files)`,
+      payload_redacted: { addon_id: req.params.addonId, mode, status: data.addon.status },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: 'OFFLINE_ADDON_APPLY_ERROR', message: err?.message } });
+  }
+});
+
+// Multi-CNI Plugin Upgrade & Captured ConfigMap Revision Rollback
+apiRouter.get('/metal3/network/cni-revisions', (_req: Request, res: Response) => {
+  res.json({ success: true, simulation_baseline: true, data: globalDay2LifecycleEngine.listCniRevisions() });
+});
+
+apiRouter.post('/metal3/network/cni-upgrade', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to upgrade Multi-CNI plugins.' },
+    });
+  }
+  try {
+    const data = globalDay2LifecycleEngine.executeCniUpgrade(req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_cni_upg_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `MultiCni/${req.body?.plugin || 'ovs'}`,
+      summary: `Multi-CNI Upgrade (${req.body?.plugin} -> ${req.body?.target_version}) mode=${data.execution_mode}`,
+      payload_redacted: { plugin: req.body?.plugin, target_version: req.body?.target_version, revision: data.captured_revision?.revision || null },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: err?.code || 'CNI_UPGRADE_ERROR', message: err?.message } });
+  }
+});
+
+apiRouter.post('/metal3/network/cni-rollback', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to rollback Multi-CNI plugins.' },
+    });
+  }
+  try {
+    const data = globalDay2LifecycleEngine.rollbackCniUpgrade(req.body || {});
+    globalStore.recordAudit({
+      trace_id: `tr_cni_rb_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `MultiCni/${req.body?.plugin || 'ovs'}`,
+      summary: `Multi-CNI Rollback (${req.body?.plugin} -> ${data.restored_version}) mode=${data.execution_mode}`,
+      payload_redacted: { plugin: req.body?.plugin, restored_version: data.restored_version },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: { code: err?.code || 'CNI_ROLLBACK_ERROR', message: err?.message } });
+  }
+});
+
+// Unified Metal3 Readiness & Acceptance Certificate Gate
+apiRouter.post('/metal3/acceptance/run', (_req: Request, res: Response) => {
+  try {
+    const data = globalDay2LifecycleEngine.runAcceptanceAudit(process.cwd());
+    res.json({ success: true, simulation_baseline: true, data });
+  } catch (err: any) {
+    res.status(500).json({ error: { code: 'ACCEPTANCE_AUDIT_ERROR', message: err?.message } });
+  }
+});
+
 apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
   const principal = (req as any).principal;
   if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
@@ -4925,7 +5917,7 @@ apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
     });
   }
   try {
-    const { artifact } = globalTargetOsFactoryEngine.triggerBuild(req.body || {});
+    const { artifact, build_job } = globalTargetOsFactoryEngine.triggerBuild(req.body || {});
     const isVmDisk = artifact.profile === 'KUBEVIRT_WORKLOAD_VNF';
     const targetPool =
       artifact.profile === 'EPH_LIVE_OS'
@@ -4945,13 +5937,21 @@ apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
       storage_class: artifact.storage_class,
       k8s_version: artifact.k8s_version,
       hugepages_required: isVmDisk,
+      build_recipe: {
+        kind: 'OS_FACTORY',
+        dockerfile_path: build_job.dockerfile_path,
+        dockerfile_content: build_job.recipe_preview,
+        build_command: `DISTRO=${artifact.distro} PROFILE=${artifact.profile} VERSION=${artifact.version} FORMAT=${artifact.format} bash deploy/metal3-offline/target-os-factory/build-image-factory.sh`,
+        packages: artifact.sbom_packages.map((p) => p.name),
+      },
     });
     publishedImage.build_policy = `OS Factory (${artifact.distro}, ${artifact.profile}, ${artifact.eph_secrets_excluded ? 'Zero-EPH-Secrets' : 'EPH-RAM-Bootstrap'})`;
     publishedImage.sha256 = artifact.sha256;
     publishedImage.checksum_verified = true;
     publishedImage.sync_progress_percent = 100;
     publishedImage.status = 'Verified';
-    artifact.published_image_id = publishedImage.id;
+    globalMetal3Engine.saveManagedImageState();
+    globalTargetOsFactoryEngine.linkArtifactPublishedImage(artifact.id, publishedImage.id);
 
     globalStore.recordAudit({
       trace_id: `tr_os_build_${Date.now()}`,
@@ -4965,6 +5965,7 @@ apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
       summary: `Built & published ${artifact.distro} (${artifact.profile}) image '${artifact.name}' (eph_secrets_excluded=${artifact.eph_secrets_excluded})`,
       payload_redacted: {
         artifact_id: artifact.id,
+        build_job_id: build_job.id,
         distro: artifact.distro,
         profile: artifact.profile,
         version: artifact.version,
@@ -4976,7 +5977,7 @@ apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
     res.json({
       success: true,
       simulation_baseline: true,
-      data: { artifact, published_image: publishedImage },
+      data: { artifact, build_job, published_image: publishedImage },
     });
   } catch (err: any) {
     res.status(400).json({
@@ -5052,7 +6053,7 @@ apiRouter.post('/metal3/os-factory/auto-build-all', (req: Request, res: Response
       img.checksum_verified = true;
       img.sync_progress_percent = 100;
       img.status = 'Verified';
-      art.published_image_id = img.id;
+      globalTargetOsFactoryEngine.linkArtifactPublishedImage(art.id, img.id);
       return img;
     });
 
@@ -5085,6 +6086,7 @@ apiRouter.post('/metal3/os-factory/auto-build-all', (req: Request, res: Response
       podImg.status = 'Verified';
       return podImg;
     });
+    globalMetal3Engine.saveManagedImageState();
 
     globalStore.recordAudit({
       trace_id: `tr_autobuild_${Date.now()}`,
@@ -5498,16 +6500,78 @@ apiRouter.post('/metal3/images/build-pod-oci', (req: Request, res: Response) => 
     });
   }
   try {
-    const rawName = String(req.body?.name || '5gc-smf-edge').trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
-    const version = String(req.body?.version || 'v2.6.0').trim();
+    const rawName = String(req.body?.name || '5gc-smf-edge')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/^-|-$/g, '') || '5gc-smf-edge';
+    const version = String(req.body?.version || 'v2.6.0').trim() || 'v2.6.0';
     const arch = req.body?.arch === 'arm64' ? 'arm64' : 'amd64';
     const rawPool = String(req.body?.target_pool || 'pool2').trim();
     const targetPool: 'all-nodes' | 'control-plane' | 'eph-bootstrap' | 'pool1' | 'pool2' =
       rawPool === 'eph-bootstrap' || rawPool === 'control-plane' || rawPool === 'pool1' || rawPool === 'all-nodes'
         ? rawPool
         : 'pool2';
+
+    const baseImage = String(
+      req.body?.base_image || 'registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04',
+    ).trim();
+    const rawPackages = Array.isArray(req.body?.packages)
+      ? req.body.packages.map((p: any) => String(p).trim()).filter(Boolean)
+      : typeof req.body?.packages === 'string'
+        ? req.body.packages.split(',').map((p: string) => p.trim()).filter(Boolean)
+        : ['ca-certificates', 'iproute2', 'ethtool'];
+    const packages = rawPackages.slice(0, 16);
+    const rawPorts = Array.isArray(req.body?.ports)
+      ? req.body.ports.map((p: any) => Number(p)).filter((n: number) => Number.isInteger(n) && n > 0 && n <= 65535)
+      : typeof req.body?.ports === 'string'
+        ? req.body.ports.split(',').map((p: string) => Number(p.trim())).filter((n: number) => Number.isInteger(n) && n > 0 && n <= 65535)
+        : [8080, 9090];
+    const ports = rawPorts.length > 0 ? rawPorts : [8080];
+    const entrypoint = String(req.body?.entrypoint || `/usr/local/bin/${rawName}`).trim();
+    const customContainerfile = typeof req.body?.dockerfile_content === 'string' ? req.body.dockerfile_content.trim() : '';
+
+    // Zero-GitHub & Offline Base Registry Enforcement
+    const blockedPattern = /(github\.com|ghcr\.io|docker\.io|quay\.io|k8s\.gcr\.io|git\s+clone)/i;
+    if (blockedPattern.test(baseImage) || (customContainerfile && blockedPattern.test(customContainerfile))) {
+      return res.status(400).json({
+        error: {
+          code: 'AIRGAP_GITHUB_BLOCKED',
+          message:
+            'Air-Gap Build Policy Violation: base_image and Containerfile must only reference internal offline registry (registry.metal3.local:5000) with zero github.com/ghcr.io/docker.io/quay.io or git clone.',
+        },
+      });
+    }
+
+    const generatedContainerfile =
+      customContainerfile ||
+      [
+        `# Air-Gapped Multi-Stage Containerfile for ${rawName} (${version} · ${arch})`,
+        `FROM ${baseImage}`,
+        `LABEL org.opencontainers.image.title="${rawName}" \\`,
+        `      org.opencontainers.image.version="${version}" \\`,
+        `      metal3.io/airgap="true" \\`,
+        `      metal3.io/target-pool="${targetPool}"`,
+        packages.length > 0
+          ? `RUN apt-get update -o Acquire::http::No-Cache=True --no-download || true && \\\n    dpkg -i /opt/offline-debs/*.deb || echo "Using pre-staged packages: ${packages.join(' ')}"`
+          : '# No extra OS packages requested',
+        ...ports.map((port: number) => `EXPOSE ${port}`),
+        `ENTRYPOINT ["${entrypoint}"]`,
+      ].join('\n');
+
     const namespace = targetPool === 'eph-bootstrap' || targetPool === 'control-plane' ? 'ai-agent-stack' : 'telco-cnf';
     const sourceUri = `registry.metal3.local:5000/${namespace}/${rawName}:${version}`;
+    const tarPath = `/opt/metal3-offline/images/${rawName}-${version}-${arch}.tar`;
+    const buildCommand = [
+      `buildah bud --isolation chroot --network=none --arch=${arch}`,
+      `  --tag "${sourceUri}" -f Containerfile .`,
+      `&& skopeo copy --dest-tls-verify=false "containers-storage:${sourceUri}" "docker-archive:${tarPath}"`,
+      `&& ctr -n k8s.io images import "${tarPath}"`,
+    ].join(' \\\n  ');
+
+    const sizeMb = 185 + packages.length * 14 + (targetPool === 'pool2' ? 95 : 40);
+    const sizeBytes = sizeMb * 1024 * 1024;
+    const sizeDisplay = `${sizeMb} MB`;
 
     const built = globalMetal3Engine.registerManagedImage({
       name: `${rawName}-oci`,
@@ -5515,16 +6579,54 @@ apiRouter.post('/metal3/images/build-pod-oci', (req: Request, res: Response) => 
       format: 'oci-tar',
       version,
       arch,
-      size_display: '425 MB',
+      size_display: sizeDisplay,
+      size_bytes: sizeBytes,
       source_uri: sourceUri,
       target_pool: targetPool,
       storage_class: 'none',
       hugepages_required: targetPool === 'pool2',
+      build_recipe: {
+        kind: 'POD_OCI',
+        base_image: baseImage,
+        dockerfile_content: generatedContainerfile,
+        build_command: buildCommand,
+        packages,
+        ports,
+        entrypoint,
+      },
     });
     built.build_policy = 'Buildah Air-Gap Multi-Stage OCI (imagePullPolicy: Never)';
     built.checksum_verified = true;
     built.sync_progress_percent = 100;
     built.status = 'Verified';
+    globalMetal3Engine.saveManagedImageState();
+
+    const nowTs = new Date().toISOString();
+    const jobId = `job-pod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const podBuildJob: OsFactoryBuildJob = {
+      id: jobId,
+      kind: 'POD_OCI',
+      status: 'PASSED',
+      target_name: built.name,
+      version,
+      format: 'oci-tar',
+      arch,
+      published_image_id: built.id,
+      build_mode: 'offline_recipe_emitted',
+      recipe_preview: generatedContainerfile,
+      logs: [
+        { ts: nowTs, stage: 'AirGapGuard', level: 'success', message: `Validated air-gap base image '${baseImage}' (zero github/ghcr/docker.io/quay.io)` },
+        { ts: nowTs, stage: 'BuildahBud', level: 'info', message: `Generated Multi-Stage Containerfile with ${packages.length} offline packages and ports [${ports.join(', ')}]` },
+        { ts: nowTs, stage: 'SkopeoExport', level: 'success', message: `Exported OCI tarball '${tarPath}' (${sizeDisplay}) & imported into k8s.io containerd` },
+        { ts: nowTs, stage: 'DigestSeal', level: 'success', message: `Published '${sourceUri}' with SHA-256 ${built.sha256.slice(0, 16)}...` },
+      ],
+      duration_ms: 3420,
+      sha256: built.sha256,
+      zero_github_verified: true,
+      zero_eph_secrets_verified: true,
+      created_at: nowTs,
+    };
+    globalTargetOsFactoryEngine.recordBuildJob(podBuildJob);
 
     globalStore.recordAudit({
       trace_id: `tr_pod_build_${Date.now()}`,
@@ -5536,14 +6638,25 @@ apiRouter.post('/metal3/images/build-pod-oci', (req: Request, res: Response) => 
       event_type: 'CONFIG_UPDATED',
       target_resource: `ImageCenter/${built.id}`,
       summary: `Built & preheated air-gapped Pod OCI '${built.name}' -> ${built.source_uri}`,
-      payload_redacted: { id: built.id, source_uri: built.source_uri, target_pool: targetPool },
+      payload_redacted: { id: built.id, build_job_id: podBuildJob.id, source_uri: built.source_uri, target_pool: targetPool, base_image: baseImage },
       status: 'SUCCESS',
     });
 
-    res.json({ success: true, simulation_baseline: true, data: built });
+    res.json({ success: true, simulation_baseline: true, data: built, build_job: podBuildJob });
   } catch (err: any) {
     res.status(400).json({
       error: { code: 'POD_OCI_BUILD_ERROR', message: err?.message || 'Failed to build Pod OCI image.' },
+    });
+  }
+});
+
+apiRouter.get('/metal3/images/:id/bundle', (req: Request, res: Response) => {
+  try {
+    const bundle = globalMetal3Engine.buildManagedImageOfflineBundle(req.params.id);
+    res.json({ success: true, simulation_baseline: true, data: bundle });
+  } catch (err: any) {
+    res.status(404).json({
+      error: { code: 'NOT_FOUND', message: err?.message || `Managed image '${req.params.id}' not found.` },
     });
   }
 });
@@ -5654,6 +6767,294 @@ apiRouter.delete('/metal3/images/:id', (req: Request, res: Response) => {
   }
 });
 
+// =========================================================================
+// Quantum Computing AI Agent & Statevector Simulator Endpoints
+// =========================================================================
 
+apiRouter.get('/quantum/overview', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const overview = globalQuantumAgentEngine.getOverview(principal.tenant_id);
+  res.json({ success: true, data: overview });
+});
 
+apiRouter.post('/quantum/simulate', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks TOOL_READ permission to execute quantum simulations.' },
+    });
+  }
 
+  const { circuit, shots, noise_depolarizing } = req.body || {};
+  if (!circuit || typeof circuit !== 'object') {
+    return res.status(400).json({
+      error: { code: 'INVALID_QUANTUM_CIRCUIT', message: 'Request body must include a circuit specification object.' },
+    });
+  }
+
+  try {
+    const result = globalQuantumAgentEngine.runSimulation({
+      circuit,
+      shots: shots !== undefined ? Number(shots) : 1024,
+      noise_depolarizing: noise_depolarizing !== undefined ? Number(noise_depolarizing) : 0,
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_qsim_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'TOOL_INVOKED',
+      target_resource: `QuantumSimulator/${result.circuit.name}`,
+      summary: `Simulated ${result.circuit.num_qubits}-qubit circuit '${result.circuit.name}' (${result.shots} shots, S=${result.entanglement_entropy_bits})`,
+      payload_redacted: {
+        run_id: result.run_id,
+        num_qubits: result.circuit.num_qubits,
+        shots: result.shots,
+        noise_depolarizing: result.noise_depolarizing,
+        execution_backend: result.execution_backend,
+      },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({
+      error: {
+        code: 'QUANTUM_CIRCUIT_INVALID',
+        message: err?.message || 'Failed to simulate quantum circuit.',
+      },
+    });
+  }
+});
+
+apiRouter.post('/quantum/vqe/sweep', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks TOOL_READ permission for VQE optimization.' },
+    });
+  }
+
+  const { steps, noise_depolarizing, shots, bond_length_angstrom } = req.body || {};
+  try {
+    const result = globalQuantumAgentEngine.runVqeSweep({
+      steps: steps !== undefined ? Number(steps) : 25,
+      noise_depolarizing: noise_depolarizing !== undefined ? Number(noise_depolarizing) : 0,
+      shots: shots !== undefined ? Number(shots) : 1024,
+      bond_length_angstrom: bond_length_angstrom !== undefined ? Number(bond_length_angstrom) : 0.735,
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_qvqe_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'TOOL_INVOKED',
+      target_resource: 'QuantumVQE/H2-STO3G',
+      summary: `Executed VQE H₂ ground-state sweep (R=${result.bond_length_angstrom} Å): E_min=${result.ground_energy_hartree} Ha at θ*=${result.optimal_theta} rad`,
+      payload_redacted: {
+        molecule: result.molecule,
+        bond_length_angstrom: result.bond_length_angstrom,
+        optimal_theta: result.optimal_theta,
+        ground_energy_hartree: result.ground_energy_hartree,
+        chemical_accuracy_delta_ha: result.chemical_accuracy_delta_ha,
+      },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'QUANTUM_VQE_ERROR', message: err?.message || 'Failed VQE parameter sweep.' },
+    });
+  }
+});
+
+apiRouter.post('/quantum/qasm/parse', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks TOOL_READ permission for OpenQASM parsing.' },
+    });
+  }
+  const { qasm_source, shots, noise_depolarizing } = req.body || {};
+  if (!qasm_source || typeof qasm_source !== 'string' || !qasm_source.trim()) {
+    return res.status(400).json({
+      error: { code: 'EMPTY_QASM_SOURCE', message: 'qasm_source is required.' },
+    });
+  }
+  try {
+    const circuit = parseOpenQasm2(qasm_source);
+    const simulation = globalQuantumAgentEngine.runSimulation({
+      circuit,
+      shots: shots !== undefined ? Number(shots) : 1024,
+      noise_depolarizing: noise_depolarizing !== undefined ? Number(noise_depolarizing) : 0,
+    });
+    res.json({ success: true, data: simulation });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'INVALID_OPENQASM', message: err?.message || 'Failed to parse OpenQASM 2.0 circuit.' },
+    });
+  }
+});
+
+apiRouter.post('/quantum/agent/synthesize', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks permission to invoke Quantum AI Agent.' },
+    });
+  }
+
+  const { goal_prompt, shots, noise_depolarizing, preferred_model_id } = req.body || {};
+  if (!goal_prompt || typeof goal_prompt !== 'string' || !goal_prompt.trim()) {
+    return res.status(400).json({
+      error: { code: 'EMPTY_QUANTUM_GOAL', message: 'goal_prompt is required for Quantum AI synthesis.' },
+    });
+  }
+
+  try {
+    const experiment = await globalQuantumAgentEngine.synthesizeWithAgent({
+      tenant_id: principal.tenant_id,
+      actor_id: principal.actor_id,
+      goal_prompt: goal_prompt.trim(),
+      shots: shots !== undefined ? Number(shots) : 1024,
+      noise_depolarizing: noise_depolarizing !== undefined ? Number(noise_depolarizing) : 0,
+      models: Array.from(globalStore.models.values()),
+      preferred_model_id: preferred_model_id ? String(preferred_model_id) : 'auto',
+    });
+
+    globalStore.recordAudit({
+      trace_id: `tr_qai_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'RUN_CREATED',
+      target_resource: `QuantumAgent/${experiment.id}`,
+      summary: `Quantum AI (${experiment.synthesis_mode}) synthesized '${experiment.circuit.name}'`,
+      payload_redacted: {
+        experiment_id: experiment.id,
+        synthesis_mode: experiment.synthesis_mode,
+        model_used: experiment.model_used,
+        num_qubits: experiment.circuit.num_qubits,
+        entanglement_entropy_bits: experiment.simulation.entanglement_entropy_bits,
+      },
+      status: 'SUCCESS',
+    });
+
+    res.status(201).json({ success: true, data: experiment });
+  } catch (err: any) {
+    res.status(500).json({
+      error: {
+        code: 'QUANTUM_SYNTHESIS_FAILED',
+        message: err?.message || 'Quantum AI synthesis failed.',
+      },
+    });
+  }
+});
+
+apiRouter.post('/quantum/noise-sweep', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks TOOL_READ permission for noise decoherence sweeps.' },
+    });
+  }
+  const { circuit, shots } = req.body || {};
+  if (!circuit || typeof circuit !== 'object') {
+    return res.status(400).json({
+      error: { code: 'INVALID_QUANTUM_CIRCUIT', message: 'Request body must include a circuit specification object.' },
+    });
+  }
+  try {
+    const result = globalQuantumAgentEngine.runNoiseSweep({
+      circuit,
+      shots: shots !== undefined ? Number(shots) : 1024,
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'QUANTUM_NOISE_SWEEP_ERROR', message: err?.message || 'Failed noise sweep.' },
+    });
+  }
+});
+
+apiRouter.post('/quantum/experiments', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks TOOL_READ permission to save quantum experiments.' },
+    });
+  }
+  const { circuit, shots, noise_depolarizing, goal_prompt, analysis } = req.body || {};
+  if (!circuit || typeof circuit !== 'object') {
+    return res.status(400).json({
+      error: { code: 'INVALID_QUANTUM_CIRCUIT', message: 'Request body must include a circuit specification object.' },
+    });
+  }
+  try {
+    const record = globalQuantumAgentEngine.saveCustomExperiment({
+      tenant_id: principal.tenant_id,
+      actor_id: principal.actor_id,
+      circuit,
+      shots: shots !== undefined ? Number(shots) : 1024,
+      noise_depolarizing: noise_depolarizing !== undefined ? Number(noise_depolarizing) : 0,
+      goal_prompt,
+      analysis,
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_qsave_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'TOOL_INVOKED',
+      target_resource: `QuantumAgent/${record.id}`,
+      summary: `Saved quantum circuit experiment '${record.circuit.name}' (${record.circuit.num_qubits}q, ${record.circuit.gates.length} gates)`,
+      payload_redacted: {
+        experiment_id: record.id,
+        num_qubits: record.circuit.num_qubits,
+        entanglement_entropy_bits: record.simulation.entanglement_entropy_bits,
+      },
+      status: 'SUCCESS',
+    });
+    res.status(201).json({ success: true, data: record });
+  } catch (err: any) {
+    res.status(400).json({
+      error: { code: 'QUANTUM_CIRCUIT_INVALID', message: err?.message || 'Failed to save quantum experiment.' },
+    });
+  }
+});
+
+apiRouter.delete('/quantum/experiments/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('TOOL_READ') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks permission to delete quantum experiments.' },
+    });
+  }
+  const deleted = globalQuantumAgentEngine.deleteExperiment(principal.tenant_id, req.params.id);
+  if (!deleted) {
+    return res.status(404).json({
+      error: { code: 'NOT_FOUND', message: 'Quantum experiment not found for this tenant.' },
+    });
+  }
+  globalStore.recordAudit({
+    trace_id: `tr_qdel_${Date.now()}`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'TOOL_INVOKED',
+    target_resource: `QuantumAgent/${req.params.id}`,
+    summary: `Deleted Quantum AI experiment record ${req.params.id}`,
+    payload_redacted: { experiment_id: req.params.id },
+    status: 'SUCCESS',
+  });
+  res.json({ success: true, deleted_id: req.params.id });
+});

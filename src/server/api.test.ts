@@ -10,20 +10,62 @@ function createTestApp() {
   return app;
 }
 
-test('API /health endpoint returns healthy status and component diagnostics', async () => {
+const PROVIDER_ENV_KEYS = ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'DASHSCOPE_API_KEY', 'ARK_API_KEY'] as const;
+
+function withClearedProviderKeys<T>(fn: () => Promise<T>): Promise<T> {
+  const backup: Record<string, string | undefined> = {};
+  for (const key of PROVIDER_ENV_KEYS) {
+    backup[key] = process.env[key];
+    delete process.env[key];
+  }
+  return fn().finally(() => {
+    for (const key of PROVIDER_ENV_KEYS) {
+      if (backup[key] !== undefined) {
+        process.env[key] = backup[key];
+      } else {
+        delete process.env[key];
+      }
+    }
+  });
+}
+
+test('API /health endpoint reports MOCK_SANDBOX when no live keys exist and LIVE_ENABLED when live provider keys exist', async () => {
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
   const port = address.port;
 
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.status, 'HEALTHY');
-    assert.equal(body.service, 'ai-agent-studio-control-plane');
-    assert.ok(body.components.policy_engine.policy_version);
-    assert.equal(body.components.model_gateway.default_provider, 'FAKE_MODEL');
+    // 1. Unconfigured keys -> deterministic MOCK_SANDBOX fallback
+    await withClearedProviderKeys(async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.status, 'HEALTHY');
+      assert.equal(body.service, 'ai-agent-studio-control-plane');
+      assert.ok(body.components.policy_engine.policy_version);
+      assert.equal(body.components.model_gateway.default_provider, 'FAKE_MODEL');
+      assert.equal(body.components.model_gateway.execution_mode, 'MOCK_SANDBOX');
+      assert.equal(body.components.model_gateway.live_model_ready, false);
+      assert.deepEqual(body.components.model_gateway.configured_live_providers, []);
+      assert.equal(body.components.model_gateway.sandbox_fallback_available, true);
+      assert.equal(body.components.mcp_server.mode, 'HYBRID');
+    });
+
+    // 2. Live provider key present -> LIVE_ENABLED with live provider listed
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-ephemeral-gemini-key';
+    try {
+      const liveRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
+      assert.equal(liveRes.status, 200);
+      const liveBody = await liveRes.json();
+      assert.equal(liveBody.components.model_gateway.execution_mode, 'LIVE_ENABLED');
+      assert.equal(liveBody.components.model_gateway.live_model_ready, true);
+      assert.ok(liveBody.components.model_gateway.configured_live_providers.includes('GOOGLE_GEMINI'));
+    } finally {
+      if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+      else delete process.env.GEMINI_API_KEY;
+    }
   } finally {
     server.close();
   }
@@ -47,31 +89,115 @@ test('API /openapi.json returns valid OpenAPI 3.1 schema', async () => {
   }
 });
 
-test('API /agents and /agents/:id/run executes deterministic fake flow', async () => {
+test('API /agents/:id/run executes sandbox deterministically and fails closed when forcing live mode without API keys', async () => {
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
   const port = address.port;
 
   try {
-    // 1. Get agents
     const listRes = await fetch(`http://127.0.0.1:${port}/api/v1/agents`);
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
     assert.ok(listBody.data.length > 0);
     const agentId = listBody.data[0].id;
 
-    // 2. Trigger run
+    // 1. Default/sandbox run records mock_sandbox execution_mode clearly
     const runRes = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ input_query: 'Compute memory headroom' }),
+      body: JSON.stringify({ input_query: 'Compute memory headroom', execution_mode: 'sandbox' }),
     });
     assert.equal(runRes.status, 200);
     const runBody = await runRes.json();
     assert.equal(runBody.success, true);
     assert.ok(runBody.data.id.startsWith('run_'));
+    assert.equal(runBody.data.execution_mode, 'mock_sandbox');
     assert.ok(runBody.data.steps.length >= 1);
+    assert.equal(runBody.data.steps[0].execution_mode, 'mock_sandbox');
+
+    // 2. Forcing live execution on unconfigured / sandbox-only model must fail closed (502), never silently succeed
+    await withClearedProviderKeys(async () => {
+      const forcedLiveRes = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input_query: 'Force live verification', execution_mode: 'live' }),
+      });
+      assert.equal(forcedLiveRes.status, 502);
+      const forcedBody = await forcedLiveRes.json();
+      assert.equal(forcedBody.success, false);
+      assert.ok(forcedBody.error.code);
+      assert.equal(forcedBody.data.state, 'FAILED');
+      assert.equal(forcedBody.data.execution_mode, 'live');
+    });
+  } finally {
+    server.close();
+  }
+});
+
+test('API /workflows/:id/run executes topological LLM/TOOL layers with explicit execution_mode and fails closed on forced unconfigured live', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+
+  try {
+    const wfCreate = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-ID': 'usr_platform_admin',
+      },
+      body: JSON.stringify({
+        name: 'Regression Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          { id: 'llm_1', name: 'Analyze Alert', type: 'LLM', config: { model_id: 'model_gemini_4_hydrogen' }, position: { x: 240, y: 80 } },
+          { id: 'tool_1', name: 'Compute Reserve', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 5, b: 7, operation: 'add' } }, position: { x: 440, y: 80 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 640, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'llm_1' },
+          { id: 'e2', source: 'llm_1', target: 'tool_1' },
+          { id: 'e3', source: 'tool_1', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(wfCreate.status, 200);
+    const createdWf = await wfCreate.json();
+    const wfId = createdWf.data.id;
+
+    const wfRun = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-ID': 'usr_platform_admin',
+      },
+      body: JSON.stringify({ execution_mode: 'sandbox', input_params: { target_cluster: 'prod' } }),
+    });
+    assert.equal(wfRun.status, 200);
+    const runData = await wfRun.json();
+    assert.equal(runData.success, true);
+    assert.equal(runData.data.execution_mode, 'mock_sandbox');
+    const llmStep = runData.data.steps.find((s: any) => s.node_type === 'LLM');
+    const toolStep = runData.data.steps.find((s: any) => s.node_type === 'TOOL');
+    assert.equal(llmStep.execution_mode, 'mock_sandbox');
+    assert.equal(toolStep.output.validated_output.result, 12);
+
+    await withClearedProviderKeys(async () => {
+      const wfForcedLive = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Actor-ID': 'usr_platform_admin',
+        },
+        body: JSON.stringify({ execution_mode: 'live' }),
+      });
+      assert.equal(wfForcedLive.status, 502);
+      const failedLive = await wfForcedLive.json();
+      assert.equal(failedLive.success, false);
+      assert.equal(failedLive.data.state, 'FAILED');
+    });
   } finally {
     server.close();
   }

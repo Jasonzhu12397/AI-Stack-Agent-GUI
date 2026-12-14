@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { WorkflowDefinition, ToolDefinition, ModelConfig } from '../contracts/types';
+import { WorkflowDefinition, ToolDefinition, ModelConfig, Run } from '../contracts/types';
 import { DifyHubTemplateMeta } from '../domain/difyWorkflowHub';
 import {
   GitBranch,
@@ -24,6 +24,10 @@ import {
   X,
   Plus,
   Trash2,
+  Pencil,
+  RotateCcw,
+  History,
+  Clock,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { apiFetch } from '../utils/apiClient';
@@ -32,23 +36,37 @@ interface WorkflowStudioViewProps {
   workflows: WorkflowDefinition[];
   tools: ToolDefinition[];
   models: ModelConfig[];
+  runs?: Run[];
   onCreateWorkflow?: (payload: { name: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
+  onUpdateWorkflow?: (id: string, payload: { name?: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
   onDeleteWorkflow?: (id: string) => Promise<void>;
   onValidateDAG: (wfId: string) => Promise<any>;
   onPublishWorkflow: (wfId: string) => Promise<void>;
+  onRollbackWorkflow?: (wfId: string, version: string) => Promise<void>;
   onRunWorkflow?: (wfId: string, inputParams?: Record<string, any>) => Promise<any>;
   onTriggerRun: (inputQuery?: string) => void;
   onRefreshWorkflows?: () => Promise<void> | void;
 }
 
+type BuilderStep = {
+  key: string;
+  name: string;
+  type: 'LLM' | 'TOOL' | 'HUMAN_APPROVAL' | 'CONDITION';
+  targetId: string;
+  dependsOn: string; // 'PREV' | 'START' | 'MERGE_ALL' | step.key
+};
+
 export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
   workflows,
   tools,
   models,
+  runs = [],
   onCreateWorkflow,
+  onUpdateWorkflow,
   onDeleteWorkflow,
   onValidateDAG,
   onPublishWorkflow,
+  onRollbackWorkflow,
   onRunWorkflow,
   onTriggerRun,
   onRefreshWorkflows,
@@ -86,18 +104,18 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
   const [dslBusy, setDslBusy] = useState(false);
   const [copiedDsl, setCopiedDsl] = useState(false);
 
-  // Custom Multi-Node DAG Builder Modal State
+  // Custom Multi-Node DAG Builder Modal State (Create & Edit)
   const [showCreateWfModal, setShowCreateWfModal] = useState(false);
+  const [editingWfId, setEditingWfId] = useState<string | null>(null);
   const [newWfName, setNewWfName] = useState('');
   const [newWfDesc, setNewWfDesc] = useState('');
-  const [newWfSteps, setNewWfSteps] = useState<
-    Array<{ name: string; type: 'LLM' | 'TOOL' | 'HUMAN_APPROVAL' | 'CONDITION'; targetId: string }>
-  >([
-    { name: 'AI Diagnostics Step', type: 'LLM', targetId: models[0]?.id || 'fake_fast_model' },
-    { name: 'Safety Tool Check', type: 'TOOL', targetId: tools[0]?.id || 'fake_calculator' },
+  const [newWfSteps, setNewWfSteps] = useState<BuilderStep[]>([
+    { key: 'step_1', name: 'AI Diagnostics Step', type: 'LLM', targetId: models[0]?.id || 'fake_fast_model', dependsOn: 'START' },
+    { key: 'step_2', name: 'Safety Tool Check', type: 'TOOL', targetId: tools[0]?.id || 'fake_calculator', dependsOn: 'PREV' },
   ]);
   const [creatingWf, setCreatingWf] = useState(false);
   const [deletingWf, setDeletingWf] = useState(false);
+  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(null);
 
   const loadDifyCatalog = async (liveSync = false) => {
     setLoadingCatalog(true);
@@ -273,16 +291,92 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       wf.id !== 'wf_cluster_incident_response',
   );
 
-  const handleCreateCustomWf = async (e: React.FormEvent) => {
+  const openCreateWfModal = () => {
+    setEditingWfId(null);
+    setNewWfName('');
+    setNewWfDesc('');
+    setNewWfSteps([
+      { key: 'step_1', name: 'AI Diagnostics Step', type: 'LLM', targetId: models[0]?.id || 'fake_fast_model', dependsOn: 'START' },
+      { key: 'step_2', name: 'Safety Tool Check', type: 'TOOL', targetId: tools[0]?.id || 'fake_calculator', dependsOn: 'PREV' },
+    ]);
+    setShowCreateWfModal(true);
+  };
+
+  const openEditWfModal = () => {
+    if (!wf) return;
+    setEditingWfId(wf.id);
+    setNewWfName(wf.name);
+    setNewWfDesc(wf.description || '');
+
+    const rawNodes = wf.current_draft?.nodes || [];
+    const rawEdges = wf.current_draft?.edges || [];
+    const startNode = rawNodes.find((n) => n.type === 'START');
+    const intermediate = rawNodes.filter((n) => n.type !== 'START' && n.type !== 'END');
+    const idToKey = new Map<string, string>();
+    intermediate.forEach((n, idx) => idToKey.set(n.id, `step_${idx + 1}`));
+
+    const mappedSteps: BuilderStep[] =
+      intermediate.length > 0
+        ? intermediate.map((n, idx) => {
+            const key = `step_${idx + 1}`;
+            const incoming = rawEdges
+              .filter((e) => e.target === n.id)
+              .map((e) => e.source);
+            let dependsOn = idx === 0 ? 'START' : 'PREV';
+            if (incoming.length > 1) {
+              dependsOn = 'MERGE_ALL';
+            } else if (incoming.length === 1) {
+              const src = incoming[0];
+              if (startNode && src === startNode.id) {
+                dependsOn = 'START';
+              } else if (idx > 0 && src === intermediate[idx - 1].id) {
+                dependsOn = 'PREV';
+              } else if (idToKey.has(src)) {
+                dependsOn = idToKey.get(src)!;
+              }
+            }
+            const safeType: BuilderStep['type'] =
+              n.type === 'LLM' || n.type === 'TOOL' || n.type === 'HUMAN_APPROVAL' || n.type === 'CONDITION'
+                ? n.type
+                : 'TOOL';
+            const targetId =
+              safeType === 'LLM'
+                ? n.config?.model_id || models[0]?.id || 'fake_fast_model'
+                : safeType === 'TOOL'
+                  ? n.config?.tool_id || tools[0]?.id || 'fake_calculator'
+                  : '';
+            return {
+              key,
+              name: n.name,
+              type: safeType,
+              targetId,
+              dependsOn,
+            };
+          })
+        : [{ key: 'step_1', name: 'Step 1', type: 'LLM', targetId: models[0]?.id || 'fake_fast_model', dependsOn: 'START' }];
+
+    setNewWfSteps(mappedSteps);
+    setShowCreateWfModal(true);
+  };
+
+  const handleSaveCustomWf = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onCreateWorkflow || !newWfName.trim() || newWfSteps.length === 0) return;
+    if (!newWfName.trim() || newWfSteps.length === 0) return;
+    if (editingWfId && !onUpdateWorkflow) return;
+    if (!editingWfId && !onCreateWorkflow) return;
+
     setCreatingWf(true);
     setWfError(null);
     try {
+      const normalizedSteps = newWfSteps.map((st, idx) => ({
+        ...st,
+        nodeId: st.key || `step_${idx + 1}`,
+      }));
+
       const nodes: any[] = [
         { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 150 } },
-        ...newWfSteps.map((st, idx) => ({
-          id: `step_${idx + 1}`,
+        ...normalizedSteps.map((st, idx) => ({
+          id: st.nodeId,
           name: st.name.trim() || `Step ${idx + 1}`,
           type: st.type,
           config:
@@ -291,28 +385,62 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
               : st.type === 'TOOL'
                 ? { tool_id: st.targetId || 'fake_calculator' }
                 : {},
-          position: { x: 220 + idx * 200, y: 150 },
+          position: { x: 220 + idx * 200, y: st.dependsOn === 'START' && idx > 0 ? 270 : 150 },
         })),
         {
           id: 'end_1',
           name: 'Output Sink',
           type: 'END',
           config: {},
-          position: { x: 240 + newWfSteps.length * 200, y: 150 },
+          position: { x: 240 + normalizedSteps.length * 200, y: 150 },
         },
       ];
-      const edges = nodes.slice(0, -1).map((n, idx) => ({
-        id: `edge_${idx + 1}`,
-        source: n.id,
-        target: nodes[idx + 1].id,
-      }));
 
-      const res = await onCreateWorkflow({
-        name: newWfName.trim(),
-        description: newWfDesc.trim() || undefined,
-        nodes,
-        edges,
+      const edges: Array<{ id: string; source: string; target: string }> = [];
+      const addEdge = (source: string, target: string) => {
+        if (!edges.some((edge) => edge.source === source && edge.target === target)) {
+          edges.push({ id: `edge_${edges.length + 1}`, source, target });
+        }
+      };
+
+      normalizedSteps.forEach((st, idx) => {
+        const dep = st.dependsOn || (idx === 0 ? 'START' : 'PREV');
+        if (dep === 'START' || idx === 0) {
+          addEdge('start_1', st.nodeId);
+        } else if (dep === 'PREV') {
+          addEdge(normalizedSteps[idx - 1].nodeId, st.nodeId);
+        } else if (dep === 'MERGE_ALL') {
+          const prior = normalizedSteps.slice(0, idx);
+          const priorHasOutgoingToEarlier = new Set(edges.map((ed) => ed.source));
+          const priorLeaves = prior.filter((p) => !priorHasOutgoingToEarlier.has(p.nodeId));
+          const mergeSources = priorLeaves.length > 0 ? priorLeaves : prior;
+          mergeSources.forEach((src) => addEdge(src.nodeId, st.nodeId));
+        } else {
+          const validParent = normalizedSteps.slice(0, idx).find((p) => p.nodeId === dep);
+          addEdge(validParent ? validParent.nodeId : normalizedSteps[idx - 1].nodeId, st.nodeId);
+        }
       });
+
+      const nonEndSources = new Set(edges.map((ed) => ed.source));
+      const leafSteps = normalizedSteps.filter((st) => !nonEndSources.has(st.nodeId));
+      (leafSteps.length > 0 ? leafSteps : [normalizedSteps[normalizedSteps.length - 1]]).forEach((leaf) => {
+        addEdge(leaf.nodeId, 'end_1');
+      });
+
+      const res = editingWfId
+        ? await onUpdateWorkflow!(editingWfId, {
+            name: newWfName.trim(),
+            description: newWfDesc.trim() || undefined,
+            nodes,
+            edges,
+          })
+        : await onCreateWorkflow!({
+            name: newWfName.trim(),
+            description: newWfDesc.trim() || undefined,
+            nodes,
+            edges,
+          });
+
       if (res?.data?.id) {
         setSelectedWfId(res.data.id);
       }
@@ -321,19 +449,41 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       }
       setNewWfName('');
       setNewWfDesc('');
+      setEditingWfId(null);
       setShowCreateWfModal(false);
       setViewTab('dag');
       setImportNotice(
-        language === 'zh'
-          ? `已创建自定义 DAG 工作流「${res?.data?.name || newWfName.trim()}」并通过 Kahn 拓扑校验。`
-          : `Created custom DAG workflow "${res?.data?.name || newWfName.trim()}" and validated Kahn layers.`,
+        editingWfId
+          ? language === 'zh'
+            ? `已更新工作流 DAG「${res?.data?.name || newWfName.trim()}」并通过拓扑校验。`
+            : `Updated DAG workflow "${res?.data?.name || newWfName.trim()}" and validated Kahn layers.`
+          : language === 'zh'
+            ? `已创建自定义 DAG 工作流「${res?.data?.name || newWfName.trim()}」并通过 Kahn 拓扑校验。`
+            : `Created custom DAG workflow "${res?.data?.name || newWfName.trim()}" and validated Kahn layers.`,
       );
     } catch (err: any) {
-      setWfError(err?.message || (language === 'zh' ? '创建工作流失败' : 'Failed to create workflow'));
+      setWfError(err?.message || (language === 'zh' ? '保存工作流失败' : 'Failed to save workflow'));
     } finally {
       setCreatingWf(false);
     }
   };
+
+  const handleRollbackWfVersion = async (version: string) => {
+    if (!wf || !onRollbackWorkflow) return;
+    setRollingBackVersion(version);
+    setWfError(null);
+    try {
+      await onRollbackWorkflow(wf.id, version);
+      setPublishStatus(language === 'zh' ? `已激活版本 ${version}` : `Activated ${version}`);
+      setTimeout(() => setPublishStatus(''), 4000);
+    } catch (err: any) {
+      setWfError(err?.message || (language === 'zh' ? '回滚版本失败' : 'Rollback failed'));
+    } finally {
+      setRollingBackVersion(null);
+    }
+  };
+
+  const wfRuns = runs.filter((r) => r.target_type === 'WORKFLOW' && r.target_id === wf?.id);
 
   const handleDeleteWfDraft = async () => {
     if (!wf || !onDeleteWorkflow || !canDeleteWfDraft) return;
@@ -392,7 +542,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
           {onCreateWorkflow && (
             <button
               type="button"
-              onClick={() => setShowCreateWfModal(true)}
+              onClick={openCreateWfModal}
               className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -621,6 +771,16 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                   {publishStatus}
                 </span>
               )}
+              {onUpdateWorkflow && wf && (
+                <button
+                  type="button"
+                  onClick={openEditWfModal}
+                  className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-200 flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#3B5F82]" />
+                  <span>{language === 'zh' ? '编辑草稿 DAG' : 'Edit Draft DAG'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleValidate()}
@@ -708,6 +868,18 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                           <span>Tool: {node.config.tool_id || 'dify_tool'}</span>
                         </div>
                       )}
+
+                      {(() => {
+                        const incoming = wf.current_draft.edges.filter((ed) => ed.target === node.id).map((ed) => ed.source);
+                        const outgoing = wf.current_draft.edges.filter((ed) => ed.source === node.id).map((ed) => ed.target);
+                        if (incoming.length === 0 && outgoing.length === 0) return null;
+                        return (
+                          <div className="mt-2 pt-1.5 border-t border-slate-200/80 text-[10px] font-mono text-slate-400 space-y-0.5">
+                            {incoming.length > 0 && <div className="truncate">← {incoming.join(', ')}</div>}
+                            {outgoing.length > 0 && <div className="truncate text-[#3B5F82]">→ {outgoing.join(', ')}</div>}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {!isLast && (
@@ -794,6 +966,143 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Release History & Workflow Run History */}
+          {wf && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                    <History className="w-4 h-4 text-[#00A971]" />
+                    <span>
+                      {language === 'zh'
+                        ? `工作流不可变发布历史 (${wf.published_versions?.length || 0})`
+                        : `Immutable Release History (${wf.published_versions?.length || 0})`}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    {language === 'zh' ? '支持版本回滚与草稿恢复' : 'Rollback & draft restore'}
+                  </span>
+                </div>
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {(wf.published_versions || [])
+                    .slice()
+                    .reverse()
+                    .map((v) => {
+                      const isActive = v.version === wf.active_version;
+                      return (
+                        <div
+                          key={v.version}
+                          className={`p-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                            isActive ? 'bg-emerald-50/40 border-[#00A971]/60' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold font-mono text-[#3B5F82]">{v.version}</span>
+                              <span className="text-[10px] text-slate-500">by {v.published_by}</span>
+                              {isActive && (
+                                <span className="text-[10px] font-mono font-semibold text-[#00875A]">● ACTIVE</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                              {v.nodes.length} nodes / {v.edges.length} edges • Hash:{' '}
+                              {v.snapshot.snapshot_hash}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {onRollbackWorkflow && !isActive && (
+                              <button
+                                type="button"
+                                disabled={rollingBackVersion === v.version}
+                                onClick={() => void handleRollbackWfVersion(v.version)}
+                                className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3 text-[#3B5F82]" />
+                                <span>
+                                  {rollingBackVersion === v.version
+                                    ? '...'
+                                    : language === 'zh'
+                                      ? '回滚激活'
+                                      : 'Activate'}
+                                </span>
+                              </button>
+                            )}
+                            <span className="text-[10px] text-[#00875A] font-mono bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                              {t.lockedBadge}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  {(!wf.published_versions || wf.published_versions.length === 0) && (
+                    <div className="text-xs text-slate-400 italic p-2">
+                      {language === 'zh' ? '尚未发布不可变版本，当前仅存在工作流草稿。' : 'No published releases yet.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                    <Clock className="w-4 h-4 text-[#3B5F82]" />
+                    <span>
+                      {language === 'zh'
+                        ? `工作流执行历史 (${wfRuns.length})`
+                        : `Workflow Run History (${wfRuns.length})`}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    {language === 'zh' ? '点击查看 DAG 节点步骤与 Trace' : 'Click to inspect trace & steps'}
+                  </span>
+                </div>
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {wfRuns.slice(0, 8).map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setWfRunResult(r)}
+                      className={`w-full text-left p-2.5 rounded-lg border text-xs transition cursor-pointer ${
+                        wfRunResult?.id === r.id
+                          ? 'bg-emerald-50/40 border-[#00A971]'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[#3B5F82] truncate">
+                          {r.id} • {r.target_version || 'draft'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
+                            r.state === 'SUCCEEDED'
+                              ? 'bg-emerald-50 text-[#00875A] border-emerald-200'
+                              : r.state === 'WAITING_APPROVAL'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {r.state}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-700 mt-1 line-clamp-1">
+                        {r.final_output?.summary || (r.input_data ? JSON.stringify(r.input_data) : r.target_id)}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400 mt-1 flex items-center justify-between">
+                        <span>{r.trace_id}</span>
+                        <span>{new Date(r.created_at).toLocaleString()}</span>
+                      </div>
+                    </button>
+                  ))}
+                  {wfRuns.length === 0 && (
+                    <div className="text-xs text-slate-400 italic p-2">
+                      {language === 'zh' ? '暂无该工作流的执行记录。' : 'No execution records for this workflow yet.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -939,15 +1248,30 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       {showCreateWfModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={handleCreateCustomWf}
-            className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-xs"
+            onSubmit={handleSaveCustomWf}
+            className="w-full max-w-3xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-xs"
           >
             <div className="px-5 py-3.5 bg-[#3F6388] text-white flex items-center justify-between">
               <div className="font-semibold flex items-center gap-2">
                 <GitBranch className="w-4 h-4 text-emerald-300" />
-                <span>{language === 'zh' ? '自定义多节点 DAG 编排构建器' : 'Custom Multi-Node DAG Builder'}</span>
+                <span>
+                  {editingWfId
+                    ? language === 'zh'
+                      ? '编辑工作流 DAG 拓扑草稿'
+                      : 'Edit Workflow DAG Draft'
+                    : language === 'zh'
+                      ? '自定义多节点 DAG 编排构建器'
+                      : 'Custom Multi-Node DAG Builder'}
+                </span>
               </div>
-              <button type="button" onClick={() => setShowCreateWfModal(false)} className="text-white/80 hover:text-white cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateWfModal(false);
+                  setEditingWfId(null);
+                }}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -970,7 +1294,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                     type="text"
                     value={newWfDesc}
                     onChange={(e) => setNewWfDesc(e.target.value)}
-                    placeholder={language === 'zh' ? 'START -> 节点步骤 -> END' : 'START -> Custom Steps -> END'}
+                    placeholder={language === 'zh' ? '支持串联、并行 Fan-out 与汇聚 Fan-in' : 'Supports linear, parallel fan-out & fan-in'}
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-slate-900"
                   />
                 </div>
@@ -979,14 +1303,22 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800">
-                    {language === 'zh' ? `拓扑中间节点 (${newWfSteps.length} 步: START → Steps → END)` : `DAG Pipeline Steps (${newWfSteps.length}: START → Steps → END)`}
+                    {language === 'zh'
+                      ? `拓扑中间节点 (${newWfSteps.length} 步: 支持并行分支与汇合)`
+                      : `DAG Pipeline Steps (${newWfSteps.length}: supports parallel branches & merge)`}
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setNewWfSteps((prev) => [
                         ...prev,
-                        { name: `Step ${prev.length + 1}`, type: 'TOOL', targetId: tools[0]?.id || 'fake_calculator' },
+                        {
+                          key: `step_${prev.length + 1}`,
+                          name: `Step ${prev.length + 1}`,
+                          type: 'TOOL',
+                          targetId: tools[0]?.id || 'fake_calculator',
+                          dependsOn: 'PREV',
+                        },
                       ])
                     }
                     className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-[#00875A] font-medium inline-flex items-center gap-1 cursor-pointer"
@@ -997,7 +1329,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                 </div>
 
                 {newWfSteps.map((st, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 items-center">
+                  <div key={st.key || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 items-center">
                     <span className="sm:col-span-1 font-mono text-[11px] text-slate-500">#{idx + 1}</span>
                     <input
                       type="text"
@@ -1006,7 +1338,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                       onChange={(e) =>
                         setNewWfSteps((prev) => prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row)))
                       }
-                      className="sm:col-span-5 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-900"
+                      className="sm:col-span-3 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-900"
                     />
                     <select
                       value={st.type}
@@ -1015,7 +1347,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                           prev.map((row, i) => (i === idx ? { ...row, type: e.target.value as any } : row)),
                         )
                       }
-                      className="sm:col-span-3 px-2 py-1 rounded border border-slate-300 bg-white text-slate-900 font-mono"
+                      className="sm:col-span-2 px-2 py-1 rounded border border-slate-300 bg-white text-slate-900 font-mono"
                     >
                       <option value="LLM">LLM</option>
                       <option value="TOOL">TOOL</option>
@@ -1038,6 +1370,29 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                             <option key={tl.id} value={tl.id}>{tl.id}</option>
                           ))}
                     </select>
+                    <select
+                      aria-label={`Parent dependency for step ${idx + 1}`}
+                      value={idx === 0 ? 'START' : st.dependsOn}
+                      disabled={idx === 0}
+                      onChange={(e) =>
+                        setNewWfSteps((prev) => prev.map((row, i) => (i === idx ? { ...row, dependsOn: e.target.value } : row)))
+                      }
+                      className="sm:col-span-3 px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 font-mono disabled:opacity-60"
+                    >
+                      <option value="START">{language === 'zh' ? '从 START 并行' : 'From START (Parallel)'}</option>
+                      {idx > 0 && (
+                        <option value="PREV">{language === 'zh' ? `串行 (${`#${idx}`})` : `Sequential (#${idx})`}</option>
+                      )}
+                      {idx > 1 && (
+                        <option value="MERGE_ALL">{language === 'zh' ? '汇合全部上游分支 (Fan-in)' : 'Merge Upstream Branches'}</option>
+                      )}
+                      {idx > 0 &&
+                        newWfSteps.slice(0, idx).map((prevSt, pIdx) => (
+                          <option key={prevSt.key} value={prevSt.key}>
+                            {language === 'zh' ? `接续 #${pIdx + 1} (${prevSt.name.slice(0, 12)})` : `After #${pIdx + 1}`}
+                          </option>
+                        ))}
+                    </select>
                     <button
                       type="button"
                       disabled={newWfSteps.length <= 1}
@@ -1054,7 +1409,10 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowCreateWfModal(false)}
+                onClick={() => {
+                  setShowCreateWfModal(false);
+                  setEditingWfId(null);
+                }}
                 className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium cursor-pointer"
               >
                 {language === 'zh' ? '取消' : 'Cancel'}
@@ -1064,7 +1422,17 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                 disabled={creatingWf}
                 className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer disabled:opacity-50"
               >
-                {creatingWf ? (language === 'zh' ? '创建校验中…' : 'Creating…') : (language === 'zh' ? '创建并校验 DAG' : 'Create & Validate DAG')}
+                {creatingWf
+                  ? language === 'zh'
+                    ? '保存校验中…'
+                    : 'Saving…'
+                  : editingWfId
+                    ? language === 'zh'
+                      ? '保存并校验 DAG'
+                      : 'Save & Validate DAG'
+                    : language === 'zh'
+                      ? '创建并校验 DAG'
+                      : 'Create & Validate DAG'}
               </button>
             </div>
           </form>

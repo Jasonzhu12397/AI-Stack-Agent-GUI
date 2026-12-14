@@ -241,7 +241,7 @@ export const Composer: React.FC<ComposerProps> = ({
   return (
     <div
       className={`shrink-0 border-t border-slate-200 bg-white px-4 sm:px-8 py-3 transition-colors ${
-        dragOver ? 'ring-2 ring-[#00A971]/60 bg-emerald-50/40' : ''
+        dragOver ? 'ring-2 ring-[#2563EB]/60 bg-blue-50/40' : ''
       }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -255,7 +255,7 @@ export const Composer: React.FC<ComposerProps> = ({
       }}
     >
       <div className="max-w-4xl mx-auto">
-        <div className="rounded-2xl border border-slate-300 bg-white focus-within:border-[#00A971] shadow-2xs transition-colors p-3 space-y-2.5">
+        <div className="rounded-2xl border border-slate-300 bg-white focus-within:border-[#2563EB] shadow-2xs transition-colors p-3 space-y-2.5">
           {/* Active Context Tags (Attachments, Knowledge Refs, Skills, Plugins) */}
           {(attachments.length > 0 ||
             knowledgeRefs.length > 0 ||
@@ -348,15 +348,15 @@ export const Composer: React.FC<ComposerProps> = ({
                 return (
                   <div
                     key={tid}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-[#00875A]"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 text-[#1D4ED8]"
                   >
-                    <Plug className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
+                    <Plug className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                     <span>{t?.name || tid}</span>
                     <button
                       type="button"
                       aria-label={isZh ? `移除插件 ${t?.name || tid}` : `Remove plugin ${t?.name || tid}`}
                       onClick={() => onToggleTool(tid)}
-                      className="text-emerald-700 hover:text-emerald-900"
+                      className="text-blue-700 hover:text-blue-900"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -376,11 +376,11 @@ export const Composer: React.FC<ComposerProps> = ({
             placeholder={
               activeTargetId === 'external-ai'
                 ? isZh
-                  ? '向外部 AI 发送任何问题、编程与修 Bug 请求或文档分析… (Enter 发送，Shift+Enter 换行)'
-                  : 'Ask External AI anything: coding, debugging, or document analysis… (Enter to send, Shift+Enter for newline)'
+                  ? '向你的 Personal Agent 下达编程、架构设计、文档解读或协作指令… (Enter 发送，Shift+Enter 换行)'
+                  : 'Ask your Personal Agent anything: coding, design, analysis, or delegation… (Enter to send, Shift+Enter for newline)'
                 : isZh
-                  ? '输入问答内容、资料分析请求，或下发 EPH / Target-Agent 集群与工作流任务… (Enter 发送，Shift+Enter 换行)'
-                  : 'Enter a question, document analysis prompt, or dispatch EPH / Target-Agent & workflow tasks… (Enter to send, Shift+Enter for newline)'
+                  ? '向 Personal Agent 委派问题分析，或调度 EPH / Target-Agent 集群与工作流… (Enter 发送，Shift+Enter 换行)'
+                  : 'Ask your Personal Agent or dispatch EPH / Target-Agent & workflow execution… (Enter to send, Shift+Enter for newline)'
             }
             className="w-full resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none leading-relaxed max-h-40"
           />
@@ -473,7 +473,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   onSelectExecutionMode((modePart as any) || 'auto');
                   onSelectModel(modelPart || 'auto');
                 }}
-                className="h-8 max-w-[220px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:outline-none focus:border-[#00A971] truncate"
+                className="h-8 max-w-[220px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 focus:outline-none focus:border-[#2563EB] truncate"
               >
                 <option value="auto::auto">{isZh ? 'Auto (智能自动路由)' : 'Auto (Smart Routing)'}</option>
                 <option value="deep::auto">{isZh ? 'Auto · 深度推理档位' : 'Auto · Deep Reasoning'}</option>
@@ -515,9 +515,9 @@ export const Composer: React.FC<ComposerProps> = ({
                   type="button"
                   disabled={!canSend}
                   onClick={onSend}
-                  className={`h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     canSend
-                      ? 'bg-[#00A971] hover:bg-[#009463] text-white'
+                      ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
                       : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
                   }`}
                 >
@@ -536,9 +536,9 @@ export const Composer: React.FC<ComposerProps> = ({
             onSubmit={handlePublishAuthoredDoc}
             className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-xs"
           >
-            <div className="px-5 py-3.5 bg-[#3F6388] text-white flex items-center justify-between">
+            <div className="px-5 py-3.5 bg-[#0F172A] text-white flex items-center justify-between">
               <div className="font-semibold flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-emerald-300" />
+                <BookOpen className="w-4 h-4 text-blue-300" />
                 <span>{isZh ? '创作知识库资料并附加至当前会话' : 'Author Knowledge Document & Attach to Chat'}</span>
               </div>
               <button type="button" onClick={() => setAuthorModalOpen(false)} className="text-white/80 hover:text-white cursor-pointer">
@@ -608,7 +608,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="submit"
                 disabled={authorSubmitting}
-                className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold cursor-pointer disabled:opacity-50"
               >
                 {authorSubmitting ? (isZh ? '发布中…' : 'Publishing…') : (isZh ? '发布并引用' : 'Publish & Attach')}
               </button>

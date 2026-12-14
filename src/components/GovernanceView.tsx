@@ -26,13 +26,39 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   onDecideApproval,
   onRefresh,
 }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isZh = language === 'zh';
   const [testCluster, setTestCluster] = useState('prod-us-east-1');
   const [testReplicas, setTestReplicas] = useState(4);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [rationaleById, setRationaleById] = useState<Record<string, string>>({});
+  const [decisionFeedback, setDecisionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const canApprove =
     currentPrincipal?.grants.includes('APPROVE_HIGH_RISK') ||
     currentPrincipal?.role === 'PLATFORM_ADMIN';
+
+  const filteredApprovals = approvals.filter((a) => (statusFilter === 'ALL' ? true : a.status === statusFilter));
+
+  const handleDecision = async (id: string, decision: 'APPROVE' | 'REJECT', reason?: string) => {
+    setDecidingId(id);
+    setDecisionFeedback(null);
+    try {
+      await onDecideApproval(id, decision, reason);
+      setDecisionFeedback({
+        type: 'success',
+        message: decision === 'APPROVE' ? `Approval ${id} approved.` : `Approval ${id} rejected.`,
+      });
+    } catch (err: any) {
+      setDecisionFeedback({
+        type: 'error',
+        message: err?.message || 'Failed to record approval decision',
+      });
+    } finally {
+      setDecidingId(null);
+    }
+  };
 
   // Live computed hash based on test inputs
   const liveCalculatedHash = PolicyEngine.computePlanHash('fake_cloud_deploy', {
@@ -87,18 +113,57 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
         </div>
       )}
 
+      {decisionFeedback && (
+        <div
+          className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+            decisionFeedback.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-700'
+              : 'bg-emerald-50 border-emerald-200 text-[#00875A]'
+          }`}
+        >
+          {decisionFeedback.type === 'error' ? (
+            <XCircle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{decisionFeedback.message}</span>
+        </div>
+      )}
+
       {/* Main Approvals Table */}
       <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-600" />
-            <h2 className="text-sm font-semibold text-slate-900">{t.pendingQueueTitle} ({approvals.length})</h2>
+            <h2 className="text-sm font-semibold text-slate-900">
+              {t.pendingQueueTitle} ({filteredApprovals.length}/{approvals.length})
+            </h2>
           </div>
-          <span className="text-[11px] font-mono text-slate-500">Time-of-Use Verification</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1 rounded-lg border font-mono cursor-pointer transition ${
+                  statusFilter === st
+                    ? 'bg-[#3F6388] text-white border-[#3F6388]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-3">
-          {approvals.map((appr) => {
+          {filteredApprovals.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              {isZh ? '当前筛选状态下暂无审批单。' : 'No approval requests match this status filter.'}
+            </div>
+          ) : (
+            filteredApprovals.map((appr) => {
             const isPending = appr.status === 'PENDING';
             const isApproved = appr.status === 'APPROVED';
 
@@ -163,32 +228,59 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
 
                 {/* Decision Actions */}
                 {isPending && (
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-                    <div className="text-[11px] text-slate-500">
-                      Expires: {new Date(appr.expires_at).toLocaleTimeString()}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                    <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                      <span className="text-[11px] text-slate-500 shrink-0">
+                        Expires: {new Date(appr.expires_at).toLocaleTimeString()}
+                      </span>
+                      <input
+                        type="text"
+                        value={rationaleById[appr.id] || ''}
+                        onChange={(e) => setRationaleById((prev) => ({ ...prev, [appr.id]: e.target.value }))}
+                        aria-label={isZh ? `审批备注 ${appr.id}` : `Approval rationale ${appr.id}`}
+                        placeholder={isZh ? '可选：填写审批/拒绝原因或工单号…' : 'Optional: approval/rejection rationale or ticket ID…'}
+                        className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-[#00A971]"
+                      />
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
-                        onClick={() => onDecideApproval(appr.id, 'REJECT', 'Rejected during security audit')}
-                        disabled={!canApprove}
-                        className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium transition disabled:opacity-40"
+                        type="button"
+                        onClick={() =>
+                          void handleDecision(
+                            appr.id,
+                            'REJECT',
+                            rationaleById[appr.id]?.trim() || 'Rejected during security audit',
+                          )
+                        }
+                        disabled={!canApprove || decidingId === appr.id}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium transition disabled:opacity-40 cursor-pointer"
                       >
                         {t.btnReject}
                       </button>
                       <button
-                        onClick={() => onDecideApproval(appr.id, 'APPROVE')}
-                        disabled={!canApprove}
-                        className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-medium flex items-center gap-1.5 transition disabled:opacity-40"
+                        type="button"
+                        onClick={() =>
+                          void handleDecision(appr.id, 'APPROVE', rationaleById[appr.id]?.trim() || undefined)
+                        }
+                        disabled={!canApprove || decidingId === appr.id}
+                        className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white font-medium flex items-center gap-1.5 transition disabled:opacity-40 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        {t.btnApprove}
+                        {decidingId === appr.id ? '...' : t.btnApprove}
                       </button>
                     </div>
                   </div>
                 )}
+                {!isPending && appr.rejection_reason && (
+                  <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
+                    {isZh ? '处理意见：' : 'Note: '}
+                    {appr.rejection_reason}
+                  </div>
+                )}
               </div>
             );
-          })}
+          })
+          )}
         </div>
       </div>
 

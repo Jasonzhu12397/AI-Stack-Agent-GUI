@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   Principal,
   ToolDefinition,
@@ -55,8 +57,102 @@ export class MemoryStore {
   public approvals: Map<string, ApprovalRecord> = new Map();
   public audits: AuditEvent[] = [];
 
-  constructor() {
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
+
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    this.persistFilePath = null;
     this.seed();
+    if (!(persistFilePath === null || (persistFilePath === undefined && isTestProcess))) {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'control-plane-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      entries: this.runs.size,
+      audits_count: this.audits.length,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.agents)) {
+        for (const a of data.agents) if (a?.id) this.agents.set(a.id, a);
+      }
+      if (Array.isArray(data.workflows)) {
+        for (const w of data.workflows) if (w?.id) this.workflows.set(w.id, w);
+      }
+      if (Array.isArray(data.runs)) {
+        for (const r of data.runs) if (r?.id) this.runs.set(r.id, r);
+      }
+      if (Array.isArray(data.approvals)) {
+        for (const ap of data.approvals) if (ap?.id) this.approvals.set(ap.id, ap);
+      }
+      if (Array.isArray(data.audits)) {
+        this.audits = data.audits.slice(0, 200);
+      }
+      if (Array.isArray(data.members)) {
+        for (const m of data.members) if (m?.id) this.members.set(m.id, m);
+      }
+      if (Array.isArray(data.roleBindings)) {
+        for (const rb of data.roleBindings) if (rb?.id) this.roleBindings.set(rb.id, rb);
+      }
+      if (Array.isArray(data.tenants)) {
+        for (const t of data.tenants) if (t?.id) this.tenants.set(t.id, t);
+      }
+      if (Array.isArray(data.projects)) {
+        for (const p of data.projects) if (p?.id) this.projects.set(p.id, p);
+      }
+      if (Array.isArray(data.toolStates)) {
+        for (const ts of data.toolStates) {
+          const existing = this.tools.get(ts.id);
+          if (existing && typeof ts.is_active === 'boolean') {
+            existing.is_active = ts.is_active;
+          }
+        }
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL; keep seeded state
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const now = new Date().toISOString();
+      const payload = {
+        saved_at: now,
+        tenants: Array.from(this.tenants.values()),
+        projects: Array.from(this.projects.values()),
+        members: Array.from(this.members.values()),
+        roleBindings: Array.from(this.roleBindings.values()),
+        agents: Array.from(this.agents.values()),
+        workflows: Array.from(this.workflows.values()),
+        runs: Array.from(this.runs.values()).slice(0, 200),
+        approvals: Array.from(this.approvals.values()).slice(0, 100),
+        audits: this.audits.slice(0, 200),
+        toolStates: Array.from(this.tools.values()).map((t) => ({ id: t.id, is_active: t.is_active })),
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = now;
+    } catch {
+      // Non-fatal WAL flush warning
+    }
   }
 
   private seed() {
@@ -451,6 +547,68 @@ export class MemoryStore {
         is_active: true,
         is_fake: true,
       },
+      {
+        id: 'quantum_circuit_simulate',
+        name: 'Quantum Statevector Circuit Simulator',
+        version: '1.0.0',
+        description: 'Executes complex state-vector quantum circuits (Bell, GHZ, Grover, QFT, custom gates) with depolarizing noise & OpenQASM 2.0 export.',
+        category: 'SYSTEM',
+        input_schema: {
+          type: 'object',
+          properties: {
+            preset_id: { type: 'string', enum: ['bell', 'ghz3', 'grover_2q', 'deutsch_jozsa', 'qft_3', 'vqe_h2'] },
+            shots: { type: 'number' },
+            noise_depolarizing: { type: 'number' },
+          },
+          required: ['preset_id'],
+        },
+        output_schema: {
+          type: 'object',
+          properties: {
+            run_id: { type: 'string' },
+            entanglement_entropy_bits: { type: 'number' },
+            top_states: { type: 'array' },
+          },
+        },
+        permissions: ['TOOL_READ'],
+        risk: 'LOW',
+        idempotency_mode: 'IDEMPOTENT',
+        timeout_ms: 4000,
+        retry_policy: { max_retries: 1, backoff_ms: 100 },
+        network_targets: [],
+        is_active: true,
+        is_fake: false,
+      },
+      {
+        id: 'quantum_vqe_optimize',
+        name: 'Quantum VQE H₂ Hamiltonian Optimizer',
+        version: '1.0.0',
+        description: 'Runs variational RY-CNOT parameter sweep over H₂ STO-3G parity Hamiltonian to find ground-state energy.',
+        category: 'SYSTEM',
+        input_schema: {
+          type: 'object',
+          properties: {
+            steps: { type: 'number' },
+            noise_depolarizing: { type: 'number' },
+          },
+          required: ['steps'],
+        },
+        output_schema: {
+          type: 'object',
+          properties: {
+            ground_energy_hartree: { type: 'number' },
+            optimal_theta: { type: 'number' },
+          },
+        },
+        permissions: ['TOOL_READ'],
+        risk: 'LOW',
+        idempotency_mode: 'IDEMPOTENT',
+        timeout_ms: 4000,
+        retry_policy: { max_retries: 1, backoff_ms: 100 },
+        network_targets: [],
+        is_active: true,
+        is_fake: false,
+      },
       ...FakeMCPServer.getTools(),
       ...PluginRegistry.getAllTools(),
     ];
@@ -514,6 +672,61 @@ export class MemoryStore {
       updated_at: new Date().toISOString(),
     };
     this.agents.set(agentId, sentinelAgent);
+
+    // 6.2. Seed Quantum Computing AI Agent
+    const quantumAgentId = 'agent_quantum_architect';
+    const quantumAgent: AgentDefinition = {
+      id: quantumAgentId,
+      name: 'Qubit Quantum Computing Agent',
+      description: 'Synthesizes quantum circuits, runs state-vector & VQE ground-state simulations, and exports OpenQASM 2.0 / Qiskit programs.',
+      tenant_id: 'tenant_acme_corp',
+      project_id: 'proj_infra_ops',
+      current_draft: {
+        system_prompt: 'You are Qubit, the Quantum Computing AI Architect. Design gate sequences, verify entanglement entropy, run VQE sweeps, and emit OpenQASM 2.0.',
+        model_id: 'fake_fast_model',
+        temperature: 0.1,
+        max_steps: 6,
+        timeout_seconds: 60,
+        budget_limit_usd: 1.0,
+        tool_whitelist: ['quantum_circuit_simulate', 'quantum_vqe_optimize', 'fake_calculator'],
+        output_schema: {
+          type: 'object',
+          properties: {
+            circuit_name: { type: 'string' },
+            entanglement_entropy_bits: { type: 'number' },
+          },
+        },
+        memory_mode: 'BUFFER_WINDOW',
+      },
+      published_versions: [
+        {
+          version: 'v1.0.0',
+          published_at: new Date(Date.now() - 1800000).toISOString(),
+          published_by: 'Alex Chen',
+          snapshot: {
+            definition_id: quantumAgentId,
+            definition_version: 'v1.0.0',
+            definition_name: 'Qubit Quantum Computing Agent',
+            model_id: 'fake_fast_model',
+            model_version: '2026.12',
+            tool_versions: {
+              quantum_circuit_simulate: '1.0.0',
+              quantum_vqe_optimize: '1.0.0',
+            },
+            skill_versions: {},
+            policy_version: 'v1.4.0-strict',
+            created_at: new Date(Date.now() - 1800000).toISOString(),
+            snapshot_hash: 'snap_hash_quantum_v1_immutable',
+          },
+          system_prompt: 'You are Qubit, the Quantum Computing AI Architect.',
+          tool_whitelist: ['quantum_circuit_simulate', 'quantum_vqe_optimize'],
+        },
+      ],
+      active_version: 'v1.0.0',
+      created_at: new Date(Date.now() - 43200000).toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    this.agents.set(quantumAgentId, quantumAgent);
 
     // 7. Seed a Workflow
     const wfId = 'wf_cluster_incident_response';
@@ -678,6 +891,7 @@ export class MemoryStore {
     if (this.audits.length > 200) {
       this.audits.pop();
     }
+    this.saveToDisk();
     return fullEvent;
   }
 
@@ -785,12 +999,14 @@ export class MemoryStore {
     if (p) {
       p.grants = [];
     }
+    this.saveToDisk();
   }
 
   public updateTenantQuota(tenantId: string, quota: Partial<TenantInfo['quota']>): TenantInfo {
     const tenant = this.tenants.get(tenantId);
     if (!tenant) throw new Error(`Tenant '${tenantId}' not found.`);
     tenant.quota = { ...tenant.quota, ...quota };
+    this.saveToDisk();
     return tenant;
   }
 }

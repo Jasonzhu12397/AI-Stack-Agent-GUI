@@ -460,3 +460,106 @@ test('Knowledge Collection creation, baseline protection, document authoring, an
   }
 });
 
+test('Schedule PATCH, Knowledge Document GET/PATCH, Quantum noise-sweep/delete, and /health 11-WAL telemetry work end-to-end', async () => {
+  const app = createTestServer();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+  const baseUrl = `http://127.0.0.1:${port}/api/v1`;
+  try {
+    // 1. Health reports all 11 WAL stores
+    const healthRes = await reqJson(baseUrl, '/health');
+    assert.equal(healthRes.status, 200);
+    const storageKeys = Object.keys(healthRes.json.components.storage);
+    for (const requiredKey of [
+      'workspace_wal',
+      'user_auth_wal',
+      'payment_gateway_wal',
+      'external_ai_wal',
+      'plugins_wal',
+      'plugin_oauth_wal',
+      'metal3_wal',
+      'quantum_wal',
+      'personal_agent_wal',
+      'mcp_rag_wal',
+      'day2_lifecycle_wal',
+    ]) {
+      assert.ok(storageKeys.includes(requiredKey), `Expected /health components.storage to include ${requiredKey}`);
+    }
+
+    // 2. Schedule PATCH editing
+    const schedCreate = await reqJson(baseUrl, '/schedules', {
+      method: 'POST',
+      body: { name: 'Initial Check', prompt: 'Check node status', cron: '0 * * * *' },
+    });
+    assert.equal(schedCreate.status, 201);
+    const schedId = schedCreate.json.data.id;
+    const schedPatch = await reqJson(baseUrl, `/schedules/${schedId}`, {
+      method: 'PATCH',
+      body: { name: 'Updated 15m Check', cron: '*/15 * * * *', prompt: 'Check Metal3 + Ceph health' },
+    });
+    assert.equal(schedPatch.status, 200);
+    assert.equal(schedPatch.json.data.name, 'Updated 15m Check');
+    assert.equal(schedPatch.json.data.cron, '*/15 * * * *');
+    await reqJson(baseUrl, `/schedules/${schedId}`, { method: 'DELETE' });
+
+    // 3. Knowledge document GET content + PATCH update
+    const kbRes = await reqJson(baseUrl, '/knowledge/collections');
+    const colId = kbRes.json.data[0].id;
+    const builtinId = kbRes.json.data[0].documents[0].id;
+    const getBuiltin = await reqJson(baseUrl, `/knowledge/documents/${colId}/${builtinId}`);
+    assert.equal(getBuiltin.status, 200);
+    assert.ok(getBuiltin.json.data.content.length > 0);
+
+    const createDoc = await reqJson(baseUrl, '/knowledge/documents', {
+      method: 'POST',
+      body: { collection_id: colId, title: 'EditableDraftDoc', content: 'Initial draft instructions', tags: ['draft'] },
+    });
+    assert.equal(createDoc.status, 201);
+    const docId = createDoc.json.data.document.id;
+
+    const patchDoc = await reqJson(baseUrl, `/knowledge/documents/${colId}/${docId}`, {
+      method: 'PATCH',
+      body: { title: 'UpdatedDraftDoc', content: 'UpdatedVerifiedPatchKeyword instructions for operators', tags: ['verified'] },
+    });
+    assert.equal(patchDoc.status, 200);
+    assert.equal(patchDoc.json.data.document.title, 'UpdatedDraftDoc');
+
+    const getUpdated = await reqJson(baseUrl, `/knowledge/documents/${colId}/${docId}`);
+    assert.equal(getUpdated.status, 200);
+    assert.match(getUpdated.json.data.content, /UpdatedVerifiedPatchKeyword/);
+    await reqJson(baseUrl, `/knowledge/documents/${colId}/${docId}`, { method: 'DELETE' });
+
+    // 4. Quantum noise-sweep + experiment delete
+    const sweepRes = await reqJson(baseUrl, '/quantum/noise-sweep', {
+      method: 'POST',
+      body: {
+        shots: 512,
+        circuit: {
+          name: 'Bell',
+          description: 'Bell',
+          description_zh: 'Bell',
+          num_qubits: 2,
+          gates: [
+            { id: 'h0', gate: 'H', targets: [0] },
+            { id: 'cx01', gate: 'CNOT', controls: [0], targets: [1] },
+          ],
+        },
+      },
+    });
+    assert.equal(sweepRes.status, 200);
+    assert.equal(sweepRes.json.data.points.length, 8);
+
+    const synthRes = await reqJson(baseUrl, '/quantum/agent/synthesize', {
+      method: 'POST',
+      body: { goal_prompt: 'Build a 3-qubit teleportation circuit' },
+    });
+    assert.equal(synthRes.status, 201);
+    const expId = synthRes.json.data.id;
+    const delExp = await reqJson(baseUrl, `/quantum/experiments/${expId}`, { method: 'DELETE' });
+    assert.equal(delExp.status, 200);
+    assert.equal(delExp.json.deleted_id, expId);
+  } finally {
+    server.close();
+  }
+});
+

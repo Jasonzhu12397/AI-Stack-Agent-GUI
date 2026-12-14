@@ -44,7 +44,7 @@ export const translations = {
     traceContext: 'Trace ID 上下文: 严格 UTC',
     dashboardTitle: 'AI Agent Studio 控制面',
     dashboardDesc:
-      '面向企业自治智能体与工作流 DAG 的零信任管控中枢。采用确定性 Fake Providers (FakeModel, FakeTool, FakeMCPServer) 进行仿真隔离，杜绝外部账单与越权写操作风险。',
+      '面向企业自治智能体与工作流 DAG 的零信任管控中枢。支持 Gemini / OpenAI / 通义千问 / 豆包 / DeepSeek 实时网关与确定性沙箱双模隔离运行，高危变更强制绑定 SHA-256 Plan-Hash 审批。',
     btnSync: '同步状态',
     btnLaunchRun: '触发智能体执行',
     btnRunning: '执行中...',
@@ -527,7 +527,7 @@ export const translations = {
     traceContext: 'Trace ID Context: Strict UTC',
     dashboardTitle: 'AI Agent Studio Control Plane',
     dashboardDesc:
-      'Governed orchestrator for autonomous agents and workflow DAGs. Configured with deterministic Fake Providers (FakeModel, FakeTool, FakeMCPServer) ensuring zero external billing risks during development.',
+      'Zero-trust orchestrator for autonomous agents and workflow DAGs. Supports hybrid live multi-model routing (Gemini / OpenAI / Qwen / DeepSeek / Doubao) with deterministic sandbox fallback and SHA-256 Plan-Hash approvals.',
     btnSync: 'Sync',
     btnLaunchRun: 'Launch Agent Run',
     btnRunning: 'Executing Run...',

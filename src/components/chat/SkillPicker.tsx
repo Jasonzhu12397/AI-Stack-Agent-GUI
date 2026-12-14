@@ -72,11 +72,11 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
         aria-expanded={open}
         className={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg border text-xs transition-colors whitespace-nowrap shrink-0 ${
           selectedSkillIds.length > 0
-            ? 'border-[#00A971] bg-emerald-50 text-[#00875A]'
+            ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
             : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
         }`}
       >
-        <Sparkles className={`w-3.5 h-3.5 ${selectedSkillIds.length > 0 ? 'text-[#00A971]' : 'text-[#3B5F82]'}`} />
+        <Sparkles className={`w-3.5 h-3.5 ${selectedSkillIds.length > 0 ? 'text-[#2563EB]' : 'text-[#3B5F82]'}`} />
         <span>{(isZh ? '技能' : 'Skills') + (selectedSkillIds.length > 0 ? ` (${selectedSkillIds.length})` : '')}</span>
       </button>
 
@@ -90,7 +90,7 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
                 onOpenChange(false);
                 onOpenCapabilitiesManager();
               }}
-              className="inline-flex items-center gap-1 text-[11px] text-[#00875A] hover:text-[#00A971] whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[11px] text-[#1D4ED8] hover:text-[#2563EB] whitespace-nowrap"
             >
               <span>{isZh ? '管理' : 'Manage'}</span>
               <ExternalLink className="w-3 h-3" />
@@ -104,7 +104,7 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={isZh ? '搜索技能名称或类别...' : 'Search skill name or category...'}
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#00A971]"
+              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#2563EB]"
             />
           </div>
 
@@ -121,13 +121,13 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
                     onClick={() => onToggleSkill(s.id)}
                     className={`w-full text-left p-2 rounded-lg border transition-colors ${
                       selected
-                        ? 'border-[#00A971] bg-emerald-50 text-[#00875A]'
+                        ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
                         : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium truncate">{s.name}</span>
-                      {selected && <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />}
+                      {selected && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{s.description}</div>
                     <div className="text-[10px] font-mono text-slate-400 mt-1">

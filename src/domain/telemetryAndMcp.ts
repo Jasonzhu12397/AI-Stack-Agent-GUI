@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { globalMetal3Engine } from './metal3';
 
 export interface NodeTelemetrySnapshot {
@@ -433,9 +435,104 @@ export class MCPRegistry {
   private servers: Map<string, MCPServerInfo> = new Map();
   private skills: Map<string, SkillEntry> = new Map();
   private docs: KnowledgeDocument[] = [];
+  private readonly persistFilePath: string | null;
+  private walLastSavedAt: string | null = null;
 
-  constructor() {
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      typeof process !== 'undefined' &&
+      (process.env?.NODE_ENV === 'test' ||
+        (Array.isArray(process.argv) && process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test')));
     this.seed();
+    if (persistFilePath === null || (persistFilePath === undefined && isTestProcess)) {
+      this.persistFilePath = null;
+    } else {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'mcp-rag-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      backend: this.persistFilePath ? ('file_wal' as const) : ('memory' as const),
+      file_path: this.persistFilePath,
+      last_saved_at: this.walLastSavedAt,
+      skills_count: this.skills.size,
+      knowledge_docs_count: this.docs.length,
+    };
+  }
+
+  public reset(): void {
+    this.servers.clear();
+    this.skills.clear();
+    this.docs = [];
+    this.seed();
+    if (this.persistFilePath && fs.existsSync(this.persistFilePath)) {
+      try {
+        fs.unlinkSync(this.persistFilePath);
+      } catch {
+        // non-fatal cleanup error
+      }
+    }
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        saved_at?: string;
+        skill_mounts?: Record<string, string[]>;
+        docs?: KnowledgeDocument[];
+      };
+      if (!parsed || typeof parsed !== 'object') return;
+      if (parsed.skill_mounts && typeof parsed.skill_mounts === 'object') {
+        for (const [skillId, agents] of Object.entries(parsed.skill_mounts)) {
+          const sk = this.skills.get(skillId);
+          if (sk && Array.isArray(agents)) {
+            sk.mounted_agents = Array.from(new Set(agents.filter((a) => typeof a === 'string' && a.trim())));
+          }
+        }
+      }
+      if (Array.isArray(parsed.docs) && parsed.docs.length > 0) {
+        const merged = new Map<string, KnowledgeDocument>();
+        for (const d of parsed.docs) {
+          if (d && d.id) merged.set(d.id, d);
+        }
+        for (const seedDoc of this.docs) {
+          if (!merged.has(seedDoc.id)) merged.set(seedDoc.id, seedDoc);
+        }
+        this.docs = Array.from(merged.values());
+      }
+      this.walLastSavedAt = parsed.saved_at || null;
+    } catch {
+      // keep seeded defaults if WAL is unreadable
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      const dir = path.dirname(this.persistFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const savedAt = new Date().toISOString();
+      const skillMounts: Record<string, string[]> = {};
+      for (const [id, sk] of this.skills.entries()) {
+        skillMounts[id] = [...sk.mounted_agents];
+      }
+      const tmpPath = `${this.persistFilePath}.tmp`;
+      fs.writeFileSync(
+        tmpPath,
+        JSON.stringify({ version: 1, saved_at: savedAt, skill_mounts: skillMounts, docs: this.docs }, null, 2),
+        'utf8',
+      );
+      fs.renameSync(tmpPath, this.persistFilePath);
+      this.walLastSavedAt = savedAt;
+    } catch {
+      // non-fatal WAL flush failure
+    }
   }
 
   private seed() {
@@ -710,6 +807,7 @@ export class MCPRegistry {
     if (!sk) throw new Error(`skill '${skillId}' not found`);
     if (!sk.mounted_agents.includes(agentId)) {
       sk.mounted_agents.push(agentId);
+      this.saveToDisk();
     }
     return { ...sk, mounted_agents: [...sk.mounted_agents] };
   }
@@ -747,6 +845,10 @@ export class MCPRegistry {
     return hits;
   }
 
+  getKnowledgeDoc(docId: string): KnowledgeDocument | undefined {
+    return this.docs.find((d) => d.id === docId);
+  }
+
   addKnowledgeDoc(doc: KnowledgeDocument): void {
     const existingIdx = this.docs.findIndex((d) => d.id === doc.id);
     if (existingIdx >= 0) {
@@ -754,12 +856,14 @@ export class MCPRegistry {
     } else {
       this.docs.unshift(doc);
     }
+    this.saveToDisk();
   }
 
   removeKnowledgeDoc(docId: string): boolean {
     const idx = this.docs.findIndex((d) => d.id === docId);
     if (idx < 0) return false;
     this.docs.splice(idx, 1);
+    this.saveToDisk();
     return true;
   }
 

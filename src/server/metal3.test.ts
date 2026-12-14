@@ -5,9 +5,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { apiRouter } from './api';
 import { globalMetal3Engine } from '../domain/metal3';
+import { globalDay2LifecycleEngine } from '../domain/day2LifecycleEngine';
 
 function createTestApp() {
   const app = express();
@@ -1392,6 +1396,303 @@ test('Ported Upstream AI-Agent-Stack OS-Layer Runtime: Python os_image_factory, 
     assert.equal(okPlanRes.status, 200);
     assert.equal((await okPlanRes.json()).data.profile, 'target-node');
   } finally {
+    server.close();
+  }
+});
+
+test('SQLite Agent Experience Memory: seeding, diagnosis, learned fix recall, forget & HTTP RBAC', async () => {
+  const {
+    getAgentMemoryOverview,
+    diagnoseAndLearnAgentFailure,
+    pruneOrForgetAgentMemory,
+  } = await import('../domain/upstreamOsAgentRuntime');
+
+  const tmpMemDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-mem-test-'));
+  try {
+    const ephOverview = getAgentMemoryOverview('eph', tmpMemDir);
+    assert.equal(ephOverview.agent, 'eph');
+    assert.ok(ephOverview.stats.experiences >= 2);
+    assert.ok(ephOverview.stats.learned_fixes >= 1);
+
+    const diagRes = diagnoseAndLearnAgentFailure(
+      'eph',
+      {
+        script: '03-configure-registry.sh',
+        phase: 'prekubeadm',
+        error_code: 'NTP_CLOCK_SKEW_HIGH',
+        error_output: 'chronyc tracking offset 1420ms exceeds 500ms threshold',
+        fix_action: 'force-chronyc-makestep.sh',
+        outcome: 'succeeded',
+      },
+      tmpMemDir,
+    );
+    assert.ok(diagRes.diagnosis.signature);
+    assert.ok(diagRes.overview.stats.experiences >= 3);
+    const addedExp = diagRes.overview.experiences.find(
+      (e) => e.fix_applied === 'force-chronyc-makestep.sh',
+    );
+    assert.ok(addedExp);
+
+    const forgetRes = pruneOrForgetAgentMemory(
+      'eph',
+      'forget',
+      { experience_id: addedExp!.experience_id },
+      tmpMemDir,
+    );
+    assert.equal(forgetRes.result.status, 'succeeded');
+    assert.equal(forgetRes.result.deleted, true);
+    assert.ok(
+      !forgetRes.overview.experiences.some(
+        (e) => e.experience_id === addedExp!.experience_id,
+      ),
+    );
+  } finally {
+    fs.rmSync(tmpMemDir, { recursive: true, force: true });
+  }
+
+  // HTTP API verification with cleanup
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+  let createdExpId: string | undefined;
+
+  try {
+    const memGet = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/memory?agent=target`);
+    assert.equal(memGet.status, 200);
+    const memBody = await memGet.json();
+    assert.equal(memBody.data.agent, 'target');
+    assert.ok(memBody.data.stats.experiences >= 2);
+
+    const deniedDiag = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/memory/diagnose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_security_approver' },
+      body: JSON.stringify({ agent: 'target', error_output: 'unit-test-denied' }),
+    });
+    assert.equal(deniedDiag.status, 403);
+
+    const okDiag = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/memory/diagnose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        agent: 'target',
+        script: '04-configure-runtime.sh',
+        phase: 'postkubeadm',
+        error_code: 'UNIT_TEST_OVS_TIMEOUT',
+        error_output: 'ovs-vsctl list-br timed out during test',
+        fix_action: 'restart-ovsdb-server.sh',
+        outcome: 'succeeded',
+      }),
+    });
+    assert.equal(okDiag.status, 200);
+    const diagJson = await okDiag.json();
+    createdExpId = diagJson.data.diagnosis?.recorded_experience?.id;
+    assert.ok(diagJson.data.diagnosis.signature);
+
+    if (createdExpId) {
+      const cleanup = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/memory/prune`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+        body: JSON.stringify({
+          agent: 'target',
+          op: 'forget',
+          experience_id: createdExpId,
+        }),
+      });
+      assert.equal(cleanup.status, 200);
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test('Day-2 Lifecycle API: Etcd Backups, Safe Rollback, Worker Repair, Offline Addons, Multi-CNI Rollback & Acceptance Gate', async () => {
+  globalMetal3Engine.reset();
+  globalDay2LifecycleEngine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Etcd Backups listing & Python retention assessment
+    const bkListRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/etcd-backups`);
+    assert.equal(bkListRes.status, 200);
+    const bkList = (await bkListRes.json()).data;
+    assert.ok(bkList.snapshots.length >= 3);
+    assert.equal(bkList.assessment.ok, true);
+    assert.ok(bkList.assessment.restore_point);
+    assert.equal(bkList.disk_verdict.ok, true);
+
+    // Confirm cluster mismatch rejected (400)
+    const badSnapRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/etcd-backups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'execute', confirm_cluster_name: 'wrong-cluster' }),
+    });
+    assert.equal(badSnapRes.status, 400);
+
+    // Operator RBAC check
+    const deniedSnapRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/etcd-backups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_security_approver' },
+      body: JSON.stringify({ execution_mode: 'execute', confirm_cluster_name: 'ai-superpod-h100-prod' }),
+    });
+    assert.equal(deniedSnapRes.status, 403);
+
+    // Execute new snapshot
+    const okSnapRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/etcd-backups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        execution_mode: 'execute',
+        confirm_cluster_name: 'ai-superpod-h100-prod',
+        kind: 'pre_upgrade',
+      }),
+    });
+    assert.equal(okSnapRes.status, 200);
+    const okSnapBody = (await okSnapRes.json()).data;
+    assert.ok(okSnapBody.created_snapshot);
+    assert.equal(okSnapBody.snapshots.length, bkList.snapshots.length + 1);
+
+    // 2. Safe Kubernetes Rollback (simulation -> bad confirm -> execute)
+    const preSnap = bkList.snapshots.find((s: any) => s.kind === 'pre_upgrade') || bkList.snapshots[0];
+    const simRb = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ snapshot_path: preSnap.path, execution_mode: 'simulation' }),
+    });
+    assert.equal(simRb.status, 200);
+    assert.equal((await simRb.json()).data.plan.steps.length, 5);
+
+    const badRb = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        snapshot_path: preSnap.path,
+        execution_mode: 'execute',
+        confirm_cluster_name: 'mismatch-name',
+      }),
+    });
+    assert.equal(badRb.status, 400);
+
+    const okRb = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        snapshot_path: preSnap.path,
+        execution_mode: 'execute',
+        confirm_cluster_name: 'ai-superpod-h100-prod',
+      }),
+    });
+    assert.equal(okRb.status, 200);
+    assert.equal((await okRb.json()).data.rolled_back, true);
+
+    // 3. Day-2 Readiness & CAPI Worker Repair
+    const readinessRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/day2-readiness`);
+    assert.equal(readinessRes.status, 200);
+    assert.equal((await readinessRes.json()).data.etcd_backup_ok, true);
+
+    // Simulate a degraded worker node, then repair via CAPI worker-repair endpoint
+    const simAlertRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/alerts/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ rule: 'NODE_DEGRADED' }),
+    });
+    assert.equal(simAlertRes.status, 200);
+
+    const repairRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/cluster_ai_superpod_01/repair-worker`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'execute', reason: 'CAPI worker test drill' }),
+    });
+    assert.equal(repairRes.status, 200);
+    const repairData = (await repairRes.json()).data;
+    assert.equal(repairData.repair_performed, true);
+    assert.ok(repairData.repaired_host);
+
+    // 4. Offline Control-Stack & Addons (deploy/offline/addons/*)
+    const addonsRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/addons/offline`);
+    assert.equal(addonsRes.status, 200);
+    const addonsBody = (await addonsRes.json()).data;
+    assert.ok(addonsBody.total_bundles >= 5);
+    assert.ok(addonsBody.total_yaml_files >= 15);
+
+    const dryAddonRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/addons/offline/control-stack/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ mode: 'dry-run' }),
+    });
+    assert.equal(dryAddonRes.status, 200);
+    assert.equal((await dryAddonRes.json()).data.addon.status, 'DRY_RUN_VERIFIED');
+
+    const applyAddonRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/addons/offline/kube-ovn/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ mode: 'apply' }),
+    });
+    assert.equal(applyAddonRes.status, 200);
+    assert.equal((await applyAddonRes.json()).data.addon.status, 'RECONCILED');
+
+    // 5. Multi-CNI Upgrade & ConfigMap Revision Rollback
+    const cniRevRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/network/cni-revisions`);
+    assert.equal(cniRevRes.status, 200);
+    assert.equal((await cniRevRes.json()).data.active_versions.ovs, '1.12.1');
+
+    const cniUpRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/network/cni-upgrade`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        plugin: 'ovs',
+        target_version: '1.13.0',
+        execution_mode: 'execute',
+      }),
+    });
+    assert.equal(cniUpRes.status, 200);
+    const cniUpData = (await cniUpRes.json()).data;
+    assert.equal(cniUpData.revisions.active_versions.ovs, '1.13.0');
+    assert.ok(cniUpData.captured_revision.revision);
+
+    const cniRbRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/network/cni-rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        plugin: 'ovs',
+        revision: cniUpData.captured_revision.revision,
+        execution_mode: 'execute',
+      }),
+    });
+    assert.equal(cniRbRes.status, 200);
+    assert.equal((await cniRbRes.json()).data.revisions.active_versions.ovs, '1.12.1');
+
+    // 6. Unified Metal3 Acceptance Gate (6 checks):
+    // Initially catches the seeded open critical alert (alt_bmh_failed_08), then passes 6/6 once remediated
+    const accBeforeRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/acceptance/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    assert.equal(accBeforeRes.status, 200);
+    const accBeforeData = (await accBeforeRes.json()).data;
+    assert.equal(accBeforeData.verdict, 'FAIL');
+    assert.equal(accBeforeData.passed_count, 5);
+    assert.equal(accBeforeData.total_count, 6);
+
+    const remSeededRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/alerts/alt_bmh_failed_08/remediate`, {
+      method: 'POST',
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(remSeededRes.status, 200);
+
+    const accRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/acceptance/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    assert.equal(accRes.status, 200);
+    const accData = (await accRes.json()).data;
+    assert.equal(accData.verdict, 'PASS');
+    assert.equal(accData.passed_count, 6);
+    assert.equal(accData.total_count, 6);
+  } finally {
+    globalDay2LifecycleEngine.reset();
+    globalMetal3Engine.reset();
     server.close();
   }
 });

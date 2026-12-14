@@ -98,7 +98,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                 className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Upload className="w-4 h-4 text-[#00A971]" />
+                  <Upload className="w-4 h-4 text-[#2563EB]" />
                   <span>{isZh ? '上传文件 / 图片' : 'Upload File / Image'}</span>
                 </span>
                 <span className="text-[11px] text-slate-400">≤ 5MB</span>
@@ -142,7 +142,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                 className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-800 text-left transition-colors"
               >
                 <span className="flex items-center gap-2.5">
-                  <Plug className="w-4 h-4 text-[#00A971]" />
+                  <Plug className="w-4 h-4 text-[#2563EB]" />
                   <span>{isZh ? '选择插件 / 连接器' : 'Select Plugins / Connectors'}</span>
                 </span>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
@@ -158,7 +158,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
               >
                 <span className="flex items-center gap-2.5">
                   <Target className="w-4 h-4 text-amber-600" />
-                  <span>{isZh ? '设定任务目标与计划' : 'Insert Task Goal & Plan'}</span>
+                  <span>{isZh ? '设定目标与执行步骤' : 'Insert Goal & Plan'}</span>
                 </span>
                 <span className="text-[11px] text-slate-400">{isZh ? '模板' : 'Template'}</span>
               </button>
@@ -173,10 +173,10 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                 title={isZh ? '创作新资料并立即发布至当前项目知识库索引' : 'Author a markdown knowledge document and index immediately'}
               >
                 <span className="flex items-center gap-2.5">
-                  <FilePenLine className="w-4 h-4 text-[#00A971]" />
+                  <FilePenLine className="w-4 h-4 text-[#2563EB]" />
                   <span>{isZh ? '创作资料 (发布至知识库)' : 'Author Document (Publish to RAG)'}</span>
                 </span>
-                <span className="text-[11px] text-[#00875A] font-medium">{isZh ? '实时索引' : 'Live Index'}</span>
+                <span className="text-[11px] text-[#1D4ED8] font-medium">{isZh ? '实时索引' : 'Live Index'}</span>
               </button>
             </div>
           ) : (
@@ -185,7 +185,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('menu')}
-                  className="text-[#00875A] hover:text-[#00A971] font-medium"
+                  className="text-[#1D4ED8] hover:text-[#2563EB] font-medium"
                 >
                   {isZh ? '← 返回菜单' : '← Back'}
                 </button>
@@ -219,7 +219,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                           }}
                           className={`w-full flex items-start justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
                             active
-                              ? 'bg-emerald-50 text-[#00875A] border border-emerald-200'
+                              ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
                               : 'hover:bg-slate-50 text-slate-700 border border-transparent'
                           }`}
                         >
@@ -227,7 +227,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
                             <div className="font-medium truncate">{doc.title}</div>
                             <div className="text-[11px] font-mono text-slate-400 truncate">{doc.source_uri}</div>
                           </div>
-                          {active && <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0 mt-0.5" />}
+                          {active && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />}
                         </button>
                       );
                     })}

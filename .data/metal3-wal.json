@@ -1,0 +1,2080 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-14T02:12:20.559Z",
+  "ephNode": {
+    "id": "eph-node-bootstrap-01",
+    "name": "eph-node.bootstrap.infra.local",
+    "role": "SINGLE_NODE_BOOTSTRAP_K8S",
+    "k8s_version": "v1.31.2",
+    "status": "ONLINE",
+    "ip_address": "10.200.0.10",
+    "host_specs": {
+      "cpu": "32 Cores (AMD EPYC 7543)",
+      "memory_gb": 128,
+      "storage": "Diskless RAM Boot (128 GB tmpfs · 0 Disk Writes)",
+      "os": "EPH-Live OS v2.4.0 (In-Memory SquashFS + tmpfs overlayfs)"
+    },
+    "networks": {
+      "pxe_provisioning_cidr": "172.22.0.0/24 (VLAN 101 - iPXE toram / TFTP / DHCP)",
+      "bmc_oob_cidr": "192.168.100.0/24 (VLAN 100 - IPMI / Redfish Out-of-Band)",
+      "control_plane_uplink": "10.200.0.0/24 (VLAN 200 - AI Studio Control Plane mTLS)"
+    },
+    "eph_live_os": {
+      "os_name": "EPH-Live OS",
+      "version": "v2.4.0-ramdisk",
+      "boot_mode": "iPXE toram / VirtualMedia ISO (rd.live.ram=1)",
+      "root_fs": "squashfs + overlayfs on tmpfs",
+      "ram_tmpfs_total_gb": 90,
+      "ram_tmpfs_used_mb": 1420,
+      "disk_write_bytes": 0,
+      "ai_agent_pod_mode": "In-Memory Static Pod (metal3-eph-agent-inmem)",
+      "pod_volume_medium": "Memory (emptyDir tmpfs · 512Mi)",
+      "image_pull_policy": "Never (Preloaded Offline OCI Tar)",
+      "offline_repo_path": "deploy/metal3-offline",
+      "git_clone_required": false
+    },
+    "components": [
+      {
+        "name": "eph-live-os (tmpfs + overlayfs)",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "v2.4.0-ramdisk",
+        "details": "Pure in-memory ephemeral OS loaded via iPXE toram / ISO with zero local disk writes"
+      },
+      {
+        "name": "metal3-eph-agent-inmem (Static Pod)",
+        "category": "AI_AGENT_DAEMON",
+        "status": "Running",
+        "version": "v2.4.0-go",
+        "details": "In-memory AI Agent Pod using emptyDir(Memory) & imagePullPolicy: Never inside EPH-Live OS"
+      },
+      {
+        "name": "metal3-baremetal-operator (BMO)",
+        "category": "METAL3_OPERATOR",
+        "status": "Running",
+        "version": "v0.7.1",
+        "details": "Vendored offline in deploy/metal3-offline/manifests/02-bmo-capm3-offline.yaml (Zero git clone)"
+      },
+      {
+        "name": "cluster-api-provider-metal3 (CAPM3)",
+        "category": "METAL3_OPERATOR",
+        "status": "Running",
+        "version": "v1.8.0",
+        "details": "Air-gapped Cluster API Metal3 controller managing Metal3Cluster & Metal3Machine"
+      },
+      {
+        "name": "ironic-api",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "26.1.0 (2024.2 Dalmation)",
+        "details": "Listening on http://172.22.0.10:6385 with offline containerd cache"
+      },
+      {
+        "name": "ironic-conductor",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "26.1.0",
+        "details": "Managing BMC drivers: redfish-virtualmedia, ipmi, idrac-redfish, ilo5"
+      },
+      {
+        "name": "ironic-inspector",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "11.8.0",
+        "details": "Hardware inspection daemon & LLDP neighbor port switch detection"
+      },
+      {
+        "name": "dnsmasq-tftp-ipxe",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "2.90",
+        "details": "Serving DHCP pool 172.22.0.100-250 and boot-eph-live.ipxe from RAM tmpfs"
+      },
+      {
+        "name": "httpd-image-server",
+        "category": "IRONIC_STACK",
+        "status": "Running",
+        "version": "Apache 2.4.58",
+        "details": "Streaming raw/qcow2 OS images and IPA (Ironic Python Agent) initramfs"
+      },
+      {
+        "name": "eph-node-ai-agent-daemon",
+        "category": "AI_AGENT_DAEMON",
+        "status": "Running",
+        "version": "v2.4.0",
+        "details": "Autonomous on-node agent executing zero-trust deployment orders from Control Plane"
+      }
+    ],
+    "agent_daemon": {
+      "name": "eph-node-metal3-orchestrator",
+      "version": "v2.4.0",
+      "status": "ACTIVE_AUTONOMOUS",
+      "last_heartbeat": "2026-12-14T01:44:50.639Z",
+      "connected_to_control_plane": true,
+      "active_job_id": "job_deploy_superpod_01",
+      "autonomous_capabilities": [
+        "Redfish BMC Out-of-Band Power Cycle & UEFI Boot Override",
+        "iPXE TFTP/HTTP Chainload Monitoring & Anomaly Auto-Fix",
+        "Hardware RAID0/1 NVMe Setup via Ironic Conductor Clean Steps",
+        "Autonomous Kubeadm Init & Kubeadm Join Token Distribution",
+        "Multus + Calico + OVS-DPDK + Multi-DPDK/SR-IOV & NVIDIA GPU Operator Auto-Injection",
+        "Cluster API Metal3 Resource Pivoting to Target Control Plane",
+        "InfiniBand / RoCEv2 MTU 9000 & SR-IOV Tuning on Baremetal"
+      ]
+    }
+  },
+  "agentTelemetry": {
+    "name": "eph-node-metal3-orchestrator",
+    "version": "v2.4.0",
+    "status": "ACTIVE_AUTONOMOUS",
+    "uptime_seconds": 174820,
+    "last_heartbeat": "2026-12-14T01:44:50.639Z",
+    "mtls_state": "TLS_AES_256_GCM_SHA384_VERIFIED",
+    "cpu_usage_percent": 14.8,
+    "memory_used_mb": 6540,
+    "memory_total_mb": 131072,
+    "autonomous_decisions_count": 59,
+    "active_reconciliations": [
+      "Watch BareMetalHost CRDs (67 items)",
+      "Ironic Conductor Power Watchdog",
+      "Calico BGP + Multus + Kube-OVN + OVS-DPDK + SR-IOV Mesh Verification",
+      "NVIDIA FabricManager SXM5 Health Probes",
+      "Proactive Fleet Degraded Watchdog Daemon"
+    ]
+  },
+  "hosts": [
+    {
+      "name": "bmh-cp-master-01",
+      "rack_location": "Rack-A01-U12",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.11/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:a1:00:01",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Dell PowerEdge R760",
+        "model": "PowerEdge R760 2U Dual-Socket",
+        "cpu": "2x Intel Xeon Gold 6448Y (64 Cores)",
+        "cores": 64,
+        "ram_gb": 256,
+        "nvme_tb": 3.84,
+        "gpus": "None (High-Reliability Control Plane)",
+        "nics": "4x 25Gbps Intel E810-XXV (Bond0 LACP)"
+      },
+      "assigned_role": "control-plane",
+      "node_pool": "control-plane",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T21:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.11",
+        "provisioning_ip": "172.22.0.101",
+        "target_ip": "10.200.0.11"
+      },
+      "sensors": {
+        "cpu_temp_c": 39,
+        "fan_speed_rpm": 8250,
+        "power_watts": 495,
+        "system_health": "OK",
+        "dimm_status": "All 16 DIMMs Nominal (DDR5-4800 ECC)",
+        "nvme_smart_health": "100% Remaining Spare, 0 Critical Warnings"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Dell PowerEdge R760 BIOS 1.9.2 POST Initialized",
+        "[SOL ttyS0] UEFI Network Boot: Intel E810 MAC 52:54:00:a1:00:01",
+        "[SOL ttyS0] iPXE 1.21.1+ (g3c09b) -- fetching http://172.22.0.10:80/images/ubuntu-24.04-metal3.qcow2",
+        "[SOL ttyS0] Linux version 6.8.0-45-generic (buildd@lcy02-amd64-080) #45-Ubuntu SMP",
+        "[SOL ttyS0] systemd[1]: Reached target Multi-User System.",
+        "[SOL ttyS0] kubelet[1420]: Node bmh-cp-master-01 status is now: Ready (Master, Control-Plane)"
+      ]
+    },
+    {
+      "name": "bmh-cp-master-02",
+      "rack_location": "Rack-A01-U14",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.12/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:a1:00:02",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Dell PowerEdge R760",
+        "model": "PowerEdge R760 2U Dual-Socket",
+        "cpu": "2x Intel Xeon Gold 6448Y (64 Cores)",
+        "cores": 64,
+        "ram_gb": 256,
+        "nvme_tb": 3.84,
+        "gpus": "None (High-Reliability Control Plane)",
+        "nics": "4x 25Gbps Intel E810-XXV (Bond0 LACP)"
+      },
+      "assigned_role": "control-plane",
+      "node_pool": "control-plane",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T21:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.12",
+        "provisioning_ip": "172.22.0.102",
+        "target_ip": "10.200.0.12"
+      },
+      "sensors": {
+        "cpu_temp_c": 40,
+        "fan_speed_rpm": 8300,
+        "power_watts": 510,
+        "system_health": "OK",
+        "dimm_status": "All 16 DIMMs Nominal (DDR5-4800 ECC)",
+        "nvme_smart_health": "100% Remaining Spare, 0 Critical Warnings"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Dell PowerEdge R760 BIOS 1.9.2 POST Initialized",
+        "[SOL ttyS0] UEFI Network Boot: Intel E810 MAC 52:54:00:a1:00:02",
+        "[SOL ttyS0] iPXE 1.21.1+ (g3c09b) -- fetching http://172.22.0.10:80/images/ubuntu-24.04-metal3.qcow2",
+        "[SOL ttyS0] Linux version 6.8.0-45-generic (buildd@lcy02-amd64-080) #45-Ubuntu SMP",
+        "[SOL ttyS0] systemd[1]: Reached target Multi-User System.",
+        "[SOL ttyS0] kubelet[1420]: Node bmh-cp-master-02 status is now: Ready (Master, Control-Plane)"
+      ]
+    },
+    {
+      "name": "bmh-cp-master-03",
+      "rack_location": "Rack-A01-U16",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.13/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:a1:00:03",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Dell PowerEdge R760",
+        "model": "PowerEdge R760 2U Dual-Socket",
+        "cpu": "2x Intel Xeon Gold 6448Y (64 Cores)",
+        "cores": 64,
+        "ram_gb": 256,
+        "nvme_tb": 3.84,
+        "gpus": "None (High-Reliability Control Plane)",
+        "nics": "4x 25Gbps Intel E810-XXV (Bond0 LACP)"
+      },
+      "assigned_role": "control-plane",
+      "node_pool": "control-plane",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T21:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.13",
+        "provisioning_ip": "172.22.0.103",
+        "target_ip": "10.200.0.13"
+      },
+      "sensors": {
+        "cpu_temp_c": 41,
+        "fan_speed_rpm": 8350,
+        "power_watts": 525,
+        "system_health": "OK",
+        "dimm_status": "All 16 DIMMs Nominal (DDR5-4800 ECC)",
+        "nvme_smart_health": "100% Remaining Spare, 0 Critical Warnings"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Dell PowerEdge R760 BIOS 1.9.2 POST Initialized",
+        "[SOL ttyS0] UEFI Network Boot: Intel E810 MAC 52:54:00:a1:00:03",
+        "[SOL ttyS0] iPXE 1.21.1+ (g3c09b) -- fetching http://172.22.0.10:80/images/ubuntu-24.04-metal3.qcow2",
+        "[SOL ttyS0] Linux version 6.8.0-45-generic (buildd@lcy02-amd64-080) #45-Ubuntu SMP",
+        "[SOL ttyS0] systemd[1]: Reached target Multi-User System.",
+        "[SOL ttyS0] kubelet[1420]: Node bmh-cp-master-03 status is now: Ready (Master, Control-Plane)"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-01",
+      "rack_location": "Rack-G01-U020",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.21/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:01",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.21",
+        "provisioning_ip": "172.22.0.121",
+        "target_ip": "10.200.0.21"
+      },
+      "sensors": {
+        "cpu_temp_c": 44,
+        "fan_speed_rpm": 14200,
+        "power_watts": 3890,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-02",
+      "rack_location": "Rack-G01-U04",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.22/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:02",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.22",
+        "provisioning_ip": "172.22.0.122",
+        "target_ip": "10.200.0.22"
+      },
+      "sensors": {
+        "cpu_temp_c": 45,
+        "fan_speed_rpm": 14200,
+        "power_watts": 3930,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-03",
+      "rack_location": "Rack-G02-U020",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.23/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:03",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.23",
+        "provisioning_ip": "172.22.0.123",
+        "target_ip": "10.200.0.23"
+      },
+      "sensors": {
+        "cpu_temp_c": 43,
+        "fan_speed_rpm": 14200,
+        "power_watts": 3970,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-04",
+      "rack_location": "Rack-G02-U04",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.24/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:04",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.24",
+        "provisioning_ip": "172.22.0.124",
+        "target_ip": "10.200.0.24"
+      },
+      "sensors": {
+        "cpu_temp_c": 44,
+        "fan_speed_rpm": 14200,
+        "power_watts": 4010,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-05",
+      "rack_location": "Rack-G03-U020",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.25/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:05",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.25",
+        "provisioning_ip": "172.22.0.125",
+        "target_ip": "10.200.0.25"
+      },
+      "sensors": {
+        "cpu_temp_c": 45,
+        "fan_speed_rpm": 14200,
+        "power_watts": 4050,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-06",
+      "rack_location": "Rack-G03-U04",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.26/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:06",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.26",
+        "provisioning_ip": "172.22.0.126",
+        "target_ip": "10.200.0.26"
+      },
+      "sensors": {
+        "cpu_temp_c": 43,
+        "fan_speed_rpm": 14200,
+        "power_watts": 4090,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-07",
+      "rack_location": "Rack-G04-U020",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.27/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:07",
+      "power_status": "ON",
+      "provisioning_status": "Provisioning",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 74,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.27",
+        "provisioning_ip": "172.22.0.127",
+        "target_ip": "Unassigned (Provisioning)"
+      },
+      "sensors": {
+        "cpu_temp_c": 28,
+        "fan_speed_rpm": 3200,
+        "power_watts": 42,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] IPA disk-write: Streaming ubuntu-24.04-metal3-cuda12.4.qcow2 (74% 28.4GB/38GB @ 1.8GB/s)"
+      ]
+    },
+    {
+      "name": "bmh-gpu-supernode-08",
+      "rack_location": "Rack-G04-U04",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.28/redfish/v1/Systems/1",
+      "bmc_protocol": "iDRAC-Redfish",
+      "boot_mac_address": "52:54:00:b2:00:08",
+      "power_status": "ON",
+      "provisioning_status": "Available",
+      "hardware": {
+        "vendor": "Supermicro / Dell XE9680",
+        "model": "HGX H100 8-GPU 6U AI Supernode",
+        "cpu": "2x Intel Xeon Platinum 8480+ (112 Cores)",
+        "cores": 112,
+        "ram_gb": 1024,
+        "nvme_tb": 15.36,
+        "gpus": "8x NVIDIA H100 SXM5 80GB (NVLink 900GB/s)",
+        "nics": "8x 400Gbps NVIDIA ConnectX-7 RoCEv2 (OSFP) + 2x 25GbE Mgmt"
+      },
+      "assigned_role": "worker-gpu",
+      "node_pool": "pool2",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-cuda12.4-h100.qcow2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T23:44:50.639Z",
+      "provisioning_progress_percent": 0,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.28",
+        "provisioning_ip": "172.22.0.128",
+        "target_ip": "Unassigned (Provisioning)"
+      },
+      "sensors": {
+        "cpu_temp_c": 39,
+        "fan_speed_rpm": 7600,
+        "power_watts": 42,
+        "system_health": "OK",
+        "dimm_status": "32x DDR5-5600 32GB Reg ECC Nominal",
+        "nvme_smart_health": "4x 3.84TB NVMe PCIe 5.0 (RAID0 Stripped, 0 errors)"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] eph-agent: Switched iPXE boot chain from TFTP:69 timeout -> HTTP http://172.22.0.10:6180/vmlinuz",
+        "[SOL ttyS0] ironic-inspector: Hardware introspection passed; bmh-gpu-supernode-08 marked Available",
+        "[SOL ttyS0] PXE-E32: TFTP open timeout fetching http://172.22.0.10:69/vmlinuz on VLAN 101",
+        "[SOL ttyS0] ironic-conductor: Provisioning failed at step 4 (deploy.deploy_kernel_ramdisk)",
+        "[SOL ttyS0] Supermicro HGX H100 AI Baseboard BMC Firmware 02.14.05",
+        "[SOL ttyS0] PCIe Root Complex: 8x NVIDIA H100 SXM5 GPUs link trained at Gen5 x16 (32 GT/s)",
+        "[SOL ttyS0] NVLink NVSwitch v3: All 18 NVLinks synchronized @ 900 GB/s bi-directional",
+        "[SOL ttyS0] ConnectX-7 NIC 0-7 link state UP: 400Gbps PAM4 optical transceivers active",
+        "[SOL ttyS0] iPXE chainboot -> IPA Ramdisk ironic-python-agent v26.1.0 started",
+        "[SOL ttyS0] nvidia-smi: 8/8 H100 GPUs Ready, Driver 550.90.07, CUDA 12.4, FabricManager OK"
+      ]
+    },
+    {
+      "name": "bmh-compute-worker-01",
+      "rack_location": "Rack-C01-U4",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.41/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:c3:00:01",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "HPE ProLiant DL385 Gen11",
+        "model": "ProLiant DL385 Dual AMD EPYC",
+        "cpu": "2x AMD EPYC 9654 (192 Cores)",
+        "cores": 192,
+        "ram_gb": 768,
+        "nvme_tb": 7.68,
+        "gpus": "None (Data Preprocessing & Ingestion)",
+        "nics": "2x 100Gbps Mellanox ConnectX-6 Dx"
+      },
+      "assigned_role": "worker-compute",
+      "node_pool": "pool1",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T22:44:50.640Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.41",
+        "provisioning_ip": "172.22.0.141",
+        "target_ip": "10.200.0.41"
+      },
+      "sensors": {
+        "cpu_temp_c": 42,
+        "fan_speed_rpm": 9600,
+        "power_watts": 840,
+        "system_health": "OK",
+        "dimm_status": "24x DDR5-4800 Nominal",
+        "nvme_smart_health": "100% healthy"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] HPE iLO 6 v1.58 Initialized System",
+        "[SOL ttyS0] AMD EPYC 9654 96-Core Processor x2 (384 Threads)",
+        "[SOL ttyS0] Booting via iPXE HTTP -> Kernel 6.8.0-45-generic loaded",
+        "[SOL ttyS0] Cloud-init v24.2: Finished stage modules-final (0 errors)",
+        "[SOL ttyS0] kubeadm join 10.200.0.100:6443 --token [REDACTED] successfully joined cluster"
+      ]
+    },
+    {
+      "name": "bmh-compute-worker-02",
+      "rack_location": "Rack-C01-U8",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.42/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:c3:00:02",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "HPE ProLiant DL385 Gen11",
+        "model": "ProLiant DL385 Dual AMD EPYC",
+        "cpu": "2x AMD EPYC 9654 (192 Cores)",
+        "cores": 192,
+        "ram_gb": 768,
+        "nvme_tb": 7.68,
+        "gpus": "None (Data Preprocessing & Ingestion)",
+        "nics": "2x 100Gbps Mellanox ConnectX-6 Dx"
+      },
+      "assigned_role": "worker-compute",
+      "node_pool": "pool1",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T22:44:50.640Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.42",
+        "provisioning_ip": "172.22.0.142",
+        "target_ip": "10.200.0.42"
+      },
+      "sensors": {
+        "cpu_temp_c": 43,
+        "fan_speed_rpm": 9600,
+        "power_watts": 860,
+        "system_health": "OK",
+        "dimm_status": "24x DDR5-4800 Nominal",
+        "nvme_smart_health": "100% healthy"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] HPE iLO 6 v1.58 Initialized System",
+        "[SOL ttyS0] AMD EPYC 9654 96-Core Processor x2 (384 Threads)",
+        "[SOL ttyS0] Booting via iPXE HTTP -> Kernel 6.8.0-45-generic loaded",
+        "[SOL ttyS0] Cloud-init v24.2: Finished stage modules-final (0 errors)",
+        "[SOL ttyS0] kubeadm join 10.200.0.100:6443 --token [REDACTED] successfully joined cluster"
+      ]
+    },
+    {
+      "name": "bmh-compute-worker-03",
+      "rack_location": "Rack-C01-U12",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.43/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:c3:00:03",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "HPE ProLiant DL385 Gen11",
+        "model": "ProLiant DL385 Dual AMD EPYC",
+        "cpu": "2x AMD EPYC 9654 (192 Cores)",
+        "cores": 192,
+        "ram_gb": 768,
+        "nvme_tb": 7.68,
+        "gpus": "None (Data Preprocessing & Ingestion)",
+        "nics": "2x 100Gbps Mellanox ConnectX-6 Dx"
+      },
+      "assigned_role": "worker-compute",
+      "node_pool": "pool1",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T22:44:50.640Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.43",
+        "provisioning_ip": "172.22.0.143",
+        "target_ip": "10.200.0.43"
+      },
+      "sensors": {
+        "cpu_temp_c": 44,
+        "fan_speed_rpm": 9600,
+        "power_watts": 880,
+        "system_health": "OK",
+        "dimm_status": "24x DDR5-4800 Nominal",
+        "nvme_smart_health": "100% healthy"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] HPE iLO 6 v1.58 Initialized System",
+        "[SOL ttyS0] AMD EPYC 9654 96-Core Processor x2 (384 Threads)",
+        "[SOL ttyS0] Booting via iPXE HTTP -> Kernel 6.8.0-45-generic loaded",
+        "[SOL ttyS0] Cloud-init v24.2: Finished stage modules-final (0 errors)",
+        "[SOL ttyS0] kubeadm join 10.200.0.100:6443 --token [REDACTED] successfully joined cluster"
+      ]
+    },
+    {
+      "name": "bmh-compute-worker-04",
+      "rack_location": "Rack-C01-U16",
+      "bmc_address": "redfish-virtualmedia+https://192.168.100.44/redfish/v1/Systems/System.Embedded.1",
+      "bmc_protocol": "Redfish",
+      "boot_mac_address": "52:54:00:c3:00:04",
+      "power_status": "ON",
+      "provisioning_status": "ActiveInCluster",
+      "hardware": {
+        "vendor": "HPE ProLiant DL385 Gen11",
+        "model": "ProLiant DL385 Dual AMD EPYC",
+        "cpu": "2x AMD EPYC 9654 (192 Cores)",
+        "cores": 192,
+        "ram_gb": 768,
+        "nvme_tb": 7.68,
+        "gpus": "None (Data Preprocessing & Ingestion)",
+        "nics": "2x 100Gbps Mellanox ConnectX-6 Dx"
+      },
+      "assigned_role": "worker-compute",
+      "node_pool": "pool1",
+      "target_cluster_id": "cluster_ai_superpod_01",
+      "boot_image": "ubuntu-24.04-metal3-k8s-v1.31.2.qcow2",
+      "k8s_version": "v1.31.2",
+      "upgrade_status": "IDLE",
+      "last_inspection_at": "2026-12-13T22:44:50.640Z",
+      "provisioning_progress_percent": 100,
+      "ip_addresses": {
+        "bmc_ip": "192.168.100.44",
+        "provisioning_ip": "172.22.0.144",
+        "target_ip": "10.200.0.44"
+      },
+      "sensors": {
+        "cpu_temp_c": 45,
+        "fan_speed_rpm": 9600,
+        "power_watts": 900,
+        "system_health": "OK",
+        "dimm_status": "24x DDR5-4800 Nominal",
+        "nvme_smart_health": "100% healthy"
+      },
+      "serial_console_recent": [
+        "[SOL ttyS0] HPE iLO 6 v1.58 Initialized System",
+        "[SOL ttyS0] AMD EPYC 9654 96-Core Processor x2 (384 Threads)",
+        "[SOL ttyS0] Booting via iPXE HTTP -> Kernel 6.8.0-45-generic loaded",
+        "[SOL ttyS0] Cloud-init v24.2: Finished stage modules-final (0 errors)",
+        "[SOL ttyS0] kubeadm join 10.200.0.100:6443 --token [REDACTED] successfully joined cluster"
+      ]
+    }
+  ],
+  "clusters": [
+    {
+      "id": "cluster_ai_superpod_01",
+      "name": "ai-superpod-h100-prod",
+      "k8s_version": "v1.31.2",
+      "cni": "Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK",
+      "gpu_operator": "NVIDIA GPU Operator v24.6.0 (CUDA 12.4 + FabricManager)",
+      "scale": {
+        "control_plane_nodes": 3,
+        "worker_nodes": 64,
+        "gpu_nodes": 60,
+        "total_nodes": 67
+      },
+      "status": "CONFIGURING_GPU_ROCE",
+      "progress_percent": 88,
+      "current_stage": "Phase 6/7: Injecting Multus + Calico + OVS-DPDK + Multi-DPDK/SR-IOV & FabricManager",
+      "stages": [
+        {
+          "id": "stage_1",
+          "name": "BMC Hardware Discovery & RAID0 Clean Steps",
+          "status": "COMPLETED",
+          "description": "Ironic Inspector verified 67 baremetal servers & configured NVMe storage"
+        },
+        {
+          "id": "stage_2",
+          "name": "Ironic HTTP VirtualMedia OS Streaming",
+          "status": "COMPLETED",
+          "description": "Streamed Ubuntu 24.04 LTS kernel/initramfs immutable images via iPXE"
+        },
+        {
+          "id": "stage_3",
+          "name": "Target HA Control Plane Init",
+          "status": "COMPLETED",
+          "description": "Eph-node agent initialized kubeadm 3-node stacked etcd control plane"
+        },
+        {
+          "id": "stage_4",
+          "name": "Massive Worker Join Wave (Batch 1-4)",
+          "status": "COMPLETED",
+          "description": "Parallel join of 64 high-density baremetal worker nodes into target cluster"
+        },
+        {
+          "id": "stage_5",
+          "name": "Multus + Calico + OVS-DPDK + Multi-DPDK/SR-IOV",
+          "status": "RUNNING",
+          "description": "Deploying Multus NADs delegating Calico eth0, OVS-DPDK net1, vfio-pci DPDK net2, and CX-7 RoCEv2 net3"
+        },
+        {
+          "id": "stage_6",
+          "name": "NVIDIA GPU Operator & NVLink FabricManager",
+          "status": "RUNNING",
+          "description": "Initializing 480x NVIDIA H100 SXM5 accelerators and MPS daemonsets"
+        },
+        {
+          "id": "stage_7",
+          "name": "Cluster API Metal3 Pivot to Target K8s",
+          "status": "PENDING",
+          "description": "Transfer CRD ownership from eph-node bootstrap cluster to target cluster"
+        }
+      ],
+      "api_endpoint": "https://10.200.0.100:6443",
+      "created_at": "2026-12-13T23:44:50.640Z",
+      "updated_at": "2026-12-14T01:44:50.640Z"
+    }
+  ],
+  "siteNetworkLld": {
+    "mode": "SYSTEM_DEFAULT",
+    "site_name": "system-default-baseline",
+    "lld_version": "v1.0-default",
+    "imported_format": "DEFAULT",
+    "imported_at": "2026-12-14T01:44:50.639Z",
+    "pod_cidr": "10.244.0.0/16",
+    "service_cidr": "10.96.0.0/12",
+    "dns_servers": [
+      "10.240.10.20",
+      "10.240.10.21"
+    ],
+    "ntp_servers": [
+      "10.240.10.20",
+      "ntp1.upstream.corp"
+    ],
+    "sriov_vlan_id": 201,
+    "planes": {
+      "bmc_oob": {
+        "id": "bmc_oob",
+        "name": "BMC Out-of-Band Management Network",
+        "name_zh": "BMC 带外管理网络 (Redfish / IPMI)",
+        "vlan_id": 100,
+        "cidr": "192.168.100.0/24",
+        "gateway": "192.168.100.1",
+        "mtu": 1500,
+        "interfaces": [
+          "bmc-oob",
+          "idrac0"
+        ],
+        "bandwidth": "1Gbps OOB Dedicated",
+        "purpose": "Redfish / IPMI chassis power control, SOL console & hardware inventory discovery",
+        "purpose_zh": "Redfish / IPMI 带外电源控制、SOL 串口与硬件巡检通道"
+      },
+      "pxe_provisioning": {
+        "id": "pxe_provisioning",
+        "name": "Ironic PXE / VirtualMedia Provisioning Network",
+        "name_zh": "Ironic PXE / 装机引导网络",
+        "vlan_id": 101,
+        "cidr": "172.22.0.0/24",
+        "gateway": "172.22.0.1",
+        "mtu": 1500,
+        "interfaces": [
+          "eth0.101",
+          "pxe-br"
+        ],
+        "bandwidth": "10Gbps Provisioning",
+        "purpose": "iPXE DHCP, TFTP/HTTP OS image streaming & IPA introspection bootstrap",
+        "purpose_zh": "承载 EPH 引导期 iPXE DHCP/TFTP 与 HTTP OS 镜像流式装机"
+      },
+      "k8s_init": {
+        "id": "k8s_init",
+        "name": "Control-Plane & K8s Init Management Network",
+        "name_zh": "K8s Init 控制面与集群初始化专网",
+        "vlan_id": 100,
+        "cidr": "10.240.10.0/24",
+        "gateway": "10.240.10.1",
+        "mtu": 1500,
+        "interfaces": [
+          "eno1",
+          "eno2"
+        ],
+        "bandwidth": "2x 10Gbps Bonded",
+        "purpose": "Cluster API, Kube-Apiserver, etcd Raft heartbeats & chronyd NTP hierarchy",
+        "purpose_zh": "承载 kube-apiserver、etcd 仲裁、Cluster API Pivot 与节点 chronyd NTP 同步"
+      },
+      "external_data": {
+        "id": "external_data",
+        "name": "High-Throughput Workload Data / RoCEv2 Network",
+        "name_zh": "业务数据平面 / OVS-DPDK / RoCEv2 高速专网",
+        "vlan_id": 200,
+        "cidr": "10.250.0.0/16",
+        "gateway": "10.250.0.1",
+        "mtu": 9000,
+        "interfaces": [
+          "ens1f0",
+          "ens1f1"
+        ],
+        "bandwidth": "2x 200Gbps Dual-Port RoCEv2",
+        "purpose": "Kube-OVN Underlay VLAN, OVS-DPDK bridge, SR-IOV VFs & GPU Direct RDMA",
+        "purpose_zh": "承载 Kube-OVN Underlay、OVS-DPDK、SR-IOV 硬件直通与 GPU RoCEv2 东西向高速流量"
+      },
+      "rook_ceph_external": {
+        "id": "rook_ceph_external",
+        "name": "Rook-Ceph Storage External (Public / CSI) Network",
+        "name_zh": "Rook-Ceph 存储 External 客户端专网",
+        "vlan_id": 300,
+        "cidr": "10.241.10.0/24",
+        "gateway": "10.241.10.1",
+        "mtu": 9000,
+        "interfaces": [
+          "ens2f0"
+        ],
+        "bandwidth": "100Gbps Storage Public",
+        "purpose": "Rook-Ceph Mon/Mgr/CSI client network serving Pool 1 CDI VMs & Pool 2 CNF PVCs",
+        "purpose_zh": "供 Pool 1 KubeVirt CDI DataVolume 与 Pool 2 CNF Pod 挂载 Rook-Ceph RBD/CephFS"
+      },
+      "rook_ceph_init": {
+        "id": "rook_ceph_init",
+        "name": "Rook-Ceph Storage Init (OSD Replication) Network",
+        "name_zh": "Rook-Ceph 存储 Init 内部副本复制专网",
+        "vlan_id": 301,
+        "cidr": "10.242.20.0/24",
+        "gateway": "10.242.20.1",
+        "mtu": 9000,
+        "interfaces": [
+          "ens3f0"
+        ],
+        "bandwidth": "100Gbps Storage Cluster",
+        "purpose": "Dedicated Rook-Ceph OSD replication, heartbeat & recovery cluster_network",
+        "purpose_zh": "严格隔离的 Rook-Ceph OSD 副本复制与心跳集群后端存储网络"
+      }
+    }
+  },
+  "managedImages": [
+    {
+      "id": "k8s-os-master-prebaked",
+      "name": "ubuntu-24.04-metal3-master-prebaked.qcow2",
+      "category": "K8S_NODE_OS",
+      "format": "qcow2",
+      "version": "v1.31.2-2026Q2",
+      "arch": "amd64",
+      "size_display": "3.4 GB",
+      "size_bytes": 3650722201,
+      "sha256": "4b8f19c2e6410d8a93f50a11b20e4d7781c3a0f29944d6e8f17c220a8e1102a1",
+      "source_uri": "http://10.240.10.20:6180/images/ubuntu-24.04-metal3-master-prebaked.qcow2",
+      "target_pool": "control-plane",
+      "image_pull_policy": "LocalCache",
+      "build_policy": "Pre-baked kubeadm + kubelet + chronyd (Upstream External NTP)",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": [
+        "/usr/bin/kubeadm",
+        "/usr/bin/kubelet",
+        "/usr/bin/kubectl",
+        "/usr/local/bin/clusterctl",
+        "/usr/sbin/chronyd"
+      ],
+      "storage_class": "none",
+      "preheated_nodes": 3,
+      "total_target_nodes": 3,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "k8s-os-pool1-kvm-hugepages",
+      "name": "ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2",
+      "category": "K8S_NODE_OS",
+      "format": "qcow2",
+      "version": "v1.31.2-kvm-hp",
+      "arch": "amd64",
+      "size_display": "4.1 GB",
+      "size_bytes": 4402341478,
+      "sha256": "9c1130d84f7e2a1b4480a7a9b3d6f552e819a21f4040a1180be772f8e930c412",
+      "source_uri": "http://10.240.10.20:6180/images/ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2",
+      "target_pool": "pool1",
+      "image_pull_policy": "LocalCache",
+      "build_policy": "Pre-baked kubeadm/kubelet + 1Gi HugePages + KVM/VFIO + chronyd(10.240.10.20)",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": [
+        "/usr/bin/kubeadm",
+        "/usr/bin/kubelet",
+        "/usr/bin/kubectl",
+        "/usr/sbin/chronyd",
+        "/usr/bin/qemu-system-x86_64"
+      ],
+      "storage_class": "none",
+      "hugepages_required": true,
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "k8s-os-pool2-cnf-multicni",
+      "name": "ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2",
+      "category": "K8S_NODE_OS",
+      "format": "qcow2",
+      "version": "v1.31.2-cnf",
+      "arch": "amd64",
+      "size_display": "4.6 GB",
+      "size_bytes": 4939212390,
+      "sha256": "71a9b2d3081cc0f41122e33b9a8410c2f74a5d66b3c022e840c102f8c71122aa",
+      "source_uri": "http://10.240.10.20:6180/images/ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2",
+      "target_pool": "pool2",
+      "image_pull_policy": "LocalCache",
+      "build_policy": "Pre-baked kubeadm/kubelet + Multus/Kube-OVN/SR-IOV + chronyd(10.240.10.20)",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": [
+        "/usr/bin/kubeadm",
+        "/usr/bin/kubelet",
+        "/usr/bin/kubectl",
+        "/usr/sbin/chronyd"
+      ],
+      "storage_class": "none",
+      "preheated_nodes": 8,
+      "total_target_nodes": 8,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "k8s-os-eph-live-iso",
+      "name": "eph-live-os-v2.4.0-amd64.iso",
+      "category": "K8S_NODE_OS",
+      "format": "iso",
+      "version": "v2.4.0-ramdisk",
+      "arch": "amd64",
+      "size_display": "1.8 GB",
+      "size_bytes": 1932735283,
+      "sha256": "3f552e819a21f4040a1180be772f8e930c4129c1130d84f7e2a1b4480a7a9b3d",
+      "source_uri": "http://10.240.10.20:6180/artifacts/eph-live-os/eph-live-os-v2.4.0-amd64.iso",
+      "target_pool": "eph-bootstrap",
+      "image_pull_policy": "LocalCache",
+      "build_policy": "Pure-RAM SquashFS + overlayfs (toram, 0 disk writes)",
+      "k8s_version": "v1.31.2",
+      "prebaked_binaries": [
+        "/usr/bin/kubeadm",
+        "/usr/bin/kubelet",
+        "/usr/bin/kubectl",
+        "/usr/local/bin/clusterctl",
+        "/usr/sbin/chronyd",
+        "/bin/eph-agent"
+      ],
+      "storage_class": "none",
+      "preheated_nodes": 1,
+      "total_target_nodes": 1,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-bmo-controller",
+      "name": "metal3-io/baremetal-operator:v0.7.1",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v0.7.1",
+      "arch": "amd64",
+      "size_display": "128 MB",
+      "size_bytes": 134217728,
+      "sha256": "a102b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
+      "source_uri": "registry.metal3.local:5000/metal3-io/baremetal-operator:v0.7.1",
+      "target_pool": "control-plane",
+      "image_pull_policy": "Never",
+      "build_policy": "Go -mod=vendor (GOPROXY=off) + --network=none",
+      "storage_class": "none",
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-capm3-controller",
+      "name": "metal3-io/cluster-api-provider-metal3:v1.8.0",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v1.8.0",
+      "arch": "amd64",
+      "size_display": "160 MB",
+      "size_bytes": 167772160,
+      "sha256": "b213c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8101",
+      "source_uri": "registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.8.0",
+      "target_pool": "control-plane",
+      "image_pull_policy": "Never",
+      "build_policy": "Go -mod=vendor (GOPROXY=off) + --network=none",
+      "storage_class": "none",
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-eph-ai-agent",
+      "name": "ai-agent-stack/eph-ai-agent:v2.4.0",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v2.4.0",
+      "arch": "amd64",
+      "size_display": "64 MB",
+      "size_bytes": 67108864,
+      "sha256": "c324d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f820202",
+      "source_uri": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0",
+      "target_pool": "eph-bootstrap",
+      "image_pull_policy": "Never",
+      "build_policy": "In-Repo Go Static (GOPROXY=off + scratch --network=none)",
+      "storage_class": "none",
+      "preheated_nodes": 1,
+      "total_target_nodes": 1,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-target-ai-agent",
+      "name": "ai-agent-stack/target-ai-agent:v2.4.0",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v2.4.0",
+      "arch": "amd64",
+      "size_display": "96 MB",
+      "size_bytes": 100663296,
+      "sha256": "d435e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f83030303",
+      "source_uri": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0",
+      "target_pool": "all-nodes",
+      "image_pull_policy": "Never",
+      "build_policy": "In-Repo Go Static (GOPROXY=off + scratch --network=none)",
+      "storage_class": "none",
+      "preheated_nodes": 15,
+      "total_target_nodes": 15,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-kubevirt-operator",
+      "name": "kubevirt/virt-operator:v1.4.0",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v1.4.0",
+      "arch": "amd64",
+      "size_display": "192 MB",
+      "size_bytes": 201326592,
+      "sha256": "e546f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8404040404",
+      "source_uri": "registry.metal3.local:5000/kubevirt/virt-operator:v1.4.0",
+      "target_pool": "pool1",
+      "image_pull_policy": "Never",
+      "build_policy": "Offline OCI Tar Mirror (ctr -n k8s.io import)",
+      "storage_class": "none",
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-5gc-amf-cnf",
+      "name": "telco-cnf/5gc-amf:v2.1.0",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v2.1.0",
+      "arch": "amd64",
+      "size_display": "312 MB",
+      "size_bytes": 327155712,
+      "sha256": "f65708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f850505050505",
+      "source_uri": "registry.metal3.local:5000/telco-cnf/5gc-amf:v2.1.0",
+      "target_pool": "pool2",
+      "image_pull_policy": "Never",
+      "build_policy": "Offline CNF Container Image (Pool 2 Multi-CNI)",
+      "storage_class": "rook-ceph-rbd-external",
+      "preheated_nodes": 8,
+      "total_target_nodes": 8,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": false,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "vm-3pp-upf-dpdk",
+      "name": "3pp-upf-dpdk-vnf-v4.2.qcow2",
+      "category": "VM_DISK",
+      "format": "qcow2",
+      "version": "v4.2.0",
+      "arch": "amd64",
+      "size_display": "14.8 GB (40G Virt)",
+      "size_bytes": 15891378995,
+      "sha256": "18a9f2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e01",
+      "source_uri": "http://10.240.10.20:6180/vm-images/3pp-upf-dpdk-vnf-v4.2.qcow2",
+      "target_pool": "pool1",
+      "image_pull_policy": "CDIDataVolume",
+      "build_policy": "KubeVirt CDI DataVolume · 1Gi HugePages · OVS-DPDK + SR-IOV",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume_template": "dv-golden-3pp-upf-v4",
+      "hugepages_required": true,
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Preheated",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "vm-3pp-sbc-ims",
+      "name": "3pp-sbc-ims-vnf-v7.1.qcow2",
+      "category": "VM_DISK",
+      "format": "qcow2",
+      "version": "v7.1.0",
+      "arch": "amd64",
+      "size_display": "11.2 GB (30G Virt)",
+      "size_bytes": 12025908428,
+      "sha256": "29b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f80902",
+      "source_uri": "http://10.240.10.20:6180/vm-images/3pp-sbc-ims-vnf-v7.1.qcow2",
+      "target_pool": "pool1",
+      "image_pull_policy": "CDIDataVolume",
+      "build_policy": "KubeVirt CDI DataVolume · Kube-OVN VLAN 200",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume_template": "dv-golden-3pp-sbc-v7",
+      "hugepages_required": true,
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": true,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "vm-3pp-ngfw-sec",
+      "name": "3pp-ngfw-security-v6.0.qcow2",
+      "category": "VM_DISK",
+      "format": "qcow2",
+      "version": "v6.0.0",
+      "arch": "amd64",
+      "size_display": "18.5 GB (50G Virt)",
+      "size_bytes": 19864223744,
+      "sha256": "3ac1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091003",
+      "source_uri": "http://10.240.10.20:6180/vm-images/3pp-ngfw-security-v6.0.qcow2",
+      "target_pool": "pool1",
+      "image_pull_policy": "CDIDataVolume",
+      "build_policy": "KubeVirt CDI DataVolume · PCIe SR-IOV Passthrough",
+      "storage_class": "rook-ceph-rbd-external",
+      "cdi_datavolume_template": "dv-golden-3pp-ngfw-v6",
+      "hugepages_required": false,
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": false,
+      "status": "Ready",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "vm-ubuntu-cloudimg",
+      "name": "ubuntu-24.04-cloudimg-vm.qcow2",
+      "category": "VM_DISK",
+      "format": "qcow2",
+      "version": "24.04.2",
+      "arch": "amd64",
+      "size_display": "2.4 GB (20G Virt)",
+      "size_bytes": 2576980377,
+      "sha256": "4bd2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f809101104",
+      "source_uri": "http://10.240.10.20:6180/vm-images/ubuntu-24.04-cloudimg-vm.qcow2",
+      "target_pool": "pool1",
+      "image_pull_policy": "CDIDataVolume",
+      "build_policy": "VirtIO-SCSI + Cloud-Init NoCloud Golden Base",
+      "storage_class": "rook-cephfs-external",
+      "cdi_datavolume_template": "dv-golden-ubuntu-2404",
+      "hugepages_required": false,
+      "preheated_nodes": 4,
+      "total_target_nodes": 4,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": false,
+      "status": "Verified",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "id": "pod-5gc-smf-edge-oci-0556",
+      "name": "5gc-smf-edge-oci",
+      "category": "POD_CONTAINER",
+      "format": "oci-tar",
+      "version": "v2.6.0",
+      "arch": "amd64",
+      "size_display": "322 MB",
+      "size_bytes": 337641472,
+      "sha256": "ab5da1691c5128222d7ef62a1c3f8df5d626a75b66d3d4c6b72717366807c3c1",
+      "source_uri": "registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0",
+      "target_pool": "pool2",
+      "image_pull_policy": "Never",
+      "build_policy": "Buildah Air-Gap Multi-Stage OCI (imagePullPolicy: Never)",
+      "storage_class": "none",
+      "hugepages_required": true,
+      "preheated_nodes": 0,
+      "total_target_nodes": 8,
+      "sync_progress_percent": 100,
+      "checksum_verified": true,
+      "protected": false,
+      "status": "Verified",
+      "updated_at": "2026-12-14T02:12:20.556Z",
+      "build_recipe": {
+        "kind": "POD_OCI",
+        "base_image": "registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04",
+        "dockerfile_content": "# Air-Gapped Multi-Stage Containerfile for 5gc-smf-edge (v2.6.0 · amd64)\nFROM registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04\nLABEL org.opencontainers.image.title=\"5gc-smf-edge\" \\\n      org.opencontainers.image.version=\"v2.6.0\" \\\n      metal3.io/airgap=\"true\" \\\n      metal3.io/target-pool=\"pool2\"\nRUN apt-get update -o Acquire::http::No-Cache=True --no-download || true && \\\n    dpkg -i /opt/offline-debs/*.deb || echo \"Using pre-staged packages: ca-certificates iproute2 ethtool\"\nEXPOSE 8080\nEXPOSE 9090\nENTRYPOINT [\"/usr/local/bin/5gc-smf-edge\"]",
+        "build_command": "buildah bud --isolation chroot --network=none --arch=amd64 \\\n    --tag \"registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0\" -f Containerfile . \\\n  && skopeo copy --dest-tls-verify=false \"containers-storage:registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0\" \"docker-archive:/opt/metal3-offline/images/5gc-smf-edge-v2.6.0-amd64.tar\" \\\n  && ctr -n k8s.io images import \"/opt/metal3-offline/images/5gc-smf-edge-v2.6.0-amd64.tar\"",
+        "packages": [
+          "ca-certificates",
+          "iproute2",
+          "ethtool"
+        ],
+        "ports": [
+          8080,
+          9090
+        ],
+        "entrypoint": "/usr/local/bin/5gc-smf-edge"
+      }
+    }
+  ],
+  "kubevirtVms": [
+    {
+      "name": "vnf-3pp-upf-01",
+      "namespace": "vnf-3pp-prod",
+      "vnf_vendor": "Nokia / 3PP UPF",
+      "vnf_role": "3PP_UPF",
+      "node_pool": "pool1",
+      "status": "Running",
+      "run_strategy": "Always",
+      "node_name": "bmh-compute-worker-01",
+      "cpu_cores": 16,
+      "cpu_pinning": true,
+      "memory_gi": 32,
+      "hugepages_1gi": 16,
+      "disk_gi": 120,
+      "data_volume": "dv-vnf-3pp-upf-root",
+      "pvc_name": "dv-vnf-3pp-upf-root",
+      "cloud_init_secret": "cloudinit-vnf-3pp-upf-01-nocloud",
+      "os_profile": "KUBEVIRT_WORKLOAD_VNF",
+      "os_distro": "ubuntu-24.04",
+      "eph_identity_isolated": true,
+      "boot_config": {
+        "instance_id": "iid-vnf-upf-01",
+        "hostname": "vnf-3pp-upf-01",
+        "ip_cidr": "10.250.10.41/24",
+        "dns_server": "10.240.10.20",
+        "ntp_server": "10.240.10.20",
+        "node_role": "vnf-workload"
+      },
+      "postflight_health": {
+        "checked_at": "2026-12-14T01:44:50.640Z",
+        "guest_agent_ready": true,
+        "pvc_bound": true,
+        "nic_link_up": true,
+        "containerd_active": false,
+        "kubelet_ready": false,
+        "chrony_synced": true,
+        "k8s_node_ready": false,
+        "eph_secret_clean": true
+      },
+      "vm_image_id": "vm-3pp-upf-dpdk",
+      "vm_image_uri": "http://10.240.10.20:6180/vm-images/3pp-upf-dpdk-vnf-v4.2.qcow2",
+      "storage_class": "rook-ceph-rbd-external",
+      "live_migration_ready": true,
+      "kube_ovn_subnet": "vnf-underlay-vlan200",
+      "nic_bindings": [
+        {
+          "name": "mgmt-calico",
+          "network": "default",
+          "interface_model": "virtio",
+          "multus_nad": "calico-mgmt-vlan100",
+          "vlan_id": 100,
+          "mtu": 1500,
+          "ip_address": "10.244.100.41"
+        },
+        {
+          "name": "n3-ovs-dpdk",
+          "network": "ovs-dpdk-net",
+          "interface_model": "ovs-dpdk",
+          "multus_nad": "vnf-3pp-prod/kube-ovn-underlay-vlan200",
+          "vlan_id": 200,
+          "mtu": 9000,
+          "ip_address": "10.250.10.41"
+        },
+        {
+          "name": "n6-sriov-vf0",
+          "network": "sriov-roce-net",
+          "interface_model": "sriov",
+          "multus_nad": "vnf-3pp-prod/sriov-mlx5-vlan201",
+          "vlan_id": 201,
+          "mtu": 9000,
+          "ip_address": "10.250.201.41"
+        }
+      ],
+      "created_at": "2026-12-11T01:44:50.640Z",
+      "updated_at": "2026-12-14T01:44:50.640Z"
+    },
+    {
+      "name": "vnf-3pp-sbc-02",
+      "namespace": "vnf-3pp-prod",
+      "vnf_vendor": "Ribbon / 3PP SBC",
+      "vnf_role": "3PP_SBC",
+      "node_pool": "pool1",
+      "status": "Running",
+      "run_strategy": "Always",
+      "node_name": "bmh-compute-worker-02",
+      "cpu_cores": 8,
+      "cpu_pinning": true,
+      "memory_gi": 16,
+      "hugepages_1gi": 8,
+      "disk_gi": 80,
+      "data_volume": "dv-vnf-3pp-sbc-root",
+      "vm_image_id": "vm-3pp-sbc-ims",
+      "vm_image_uri": "http://10.240.10.20:6180/vm-images/3pp-sbc-ims-vnf-v7.1.qcow2",
+      "storage_class": "rook-ceph-rbd-external",
+      "live_migration_ready": true,
+      "kube_ovn_subnet": "vnf-underlay-vlan200",
+      "nic_bindings": [
+        {
+          "name": "mgmt-calico",
+          "network": "default",
+          "interface_model": "virtio",
+          "multus_nad": "calico-mgmt-vlan100",
+          "vlan_id": 100,
+          "mtu": 1500,
+          "ip_address": "10.244.100.42"
+        },
+        {
+          "name": "sip-media-dpdk",
+          "network": "ovs-dpdk-net",
+          "interface_model": "ovs-dpdk",
+          "multus_nad": "vnf-3pp-prod/kube-ovn-underlay-vlan200",
+          "vlan_id": 200,
+          "mtu": 9000,
+          "ip_address": "10.250.10.42"
+        }
+      ],
+      "created_at": "2026-12-12T01:44:50.640Z",
+      "updated_at": "2026-12-14T01:44:50.640Z"
+    },
+    {
+      "name": "vnf-3pp-ngfw-03",
+      "namespace": "vnf-3pp-sec",
+      "vnf_vendor": "Palo Alto / 3PP VM-Series",
+      "vnf_role": "3PP_NGFW",
+      "node_pool": "pool1",
+      "status": "Stopped",
+      "run_strategy": "Halted",
+      "node_name": "bmh-compute-worker-03",
+      "kube_ovn_subnet": "vnf-sec-geneve-vpc",
+      "cpu_cores": 8,
+      "cpu_pinning": false,
+      "memory_gi": 16,
+      "hugepages_1gi": 0,
+      "disk_gi": 100,
+      "data_volume": "dv-vnf-3pp-ngfw-root",
+      "vm_image_id": "vm-3pp-ngfw-sec",
+      "vm_image_uri": "http://10.240.10.20:6180/vm-images/3pp-ngfw-security-v6.0.qcow2",
+      "storage_class": "rook-ceph-rbd-external",
+      "live_migration_ready": false,
+      "nic_bindings": [
+        {
+          "name": "mgmt-calico",
+          "network": "default",
+          "interface_model": "virtio",
+          "multus_nad": "calico-mgmt-vlan100",
+          "vlan_id": 100,
+          "mtu": 1500,
+          "ip_address": "10.244.100.43"
+        },
+        {
+          "name": "untrust-sriov",
+          "network": "sriov-roce-net",
+          "interface_model": "sriov",
+          "multus_nad": "vnf-3pp-sec/sriov-mlx5-vlan202",
+          "vlan_id": 202,
+          "mtu": 9000
+        }
+      ],
+      "created_at": "2026-12-13T01:44:50.640Z",
+      "updated_at": "2026-12-14T01:44:50.640Z"
+    }
+  ],
+  "cnfPods": [
+    {
+      "name": "cnf-5gc-amf-01",
+      "namespace": "cnf-5gc-core",
+      "cnf_vendor": "Cloud-Native 5GC AMF",
+      "cnf_role": "5GC_AMF",
+      "node_pool": "pool2",
+      "node_name": "bmh-gpu-supernode-01",
+      "replicas": 3,
+      "ready_replicas": 3,
+      "status": "Running",
+      "cpu_cores": 12,
+      "memory_gi": 24,
+      "hugepages_1gi": 4,
+      "kube_ovn_subnet": "vnf-underlay-vlan200",
+      "multus_nads": [
+        "calico-mgmt-vlan100",
+        "cnf-5gc-core/kube-ovn-underlay-vlan200"
+      ],
+      "pod_image_id": "pod-5gc-amf-cnf",
+      "image_uri": "registry.metal3.local:5000/telco-cnf/5gc-amf:v2.1.0",
+      "image_pull_policy": "Never",
+      "rook_ceph_pvc": {
+        "claim_name": "pvc-cnf-5gc-amf-state",
+        "storage_class": "rook-ceph-rbd-external",
+        "size_gi": 64,
+        "access_network": "10.241.10.0/24 (Rook-Ceph External)"
+      },
+      "created_at": "2026-12-11T01:44:50.641Z",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "name": "cnf-5gc-smf-01",
+      "namespace": "cnf-5gc-core",
+      "cnf_vendor": "Cloud-Native 5GC SMF",
+      "cnf_role": "5GC_SMF",
+      "node_pool": "pool2",
+      "node_name": "bmh-gpu-supernode-02",
+      "replicas": 2,
+      "ready_replicas": 2,
+      "status": "Running",
+      "cpu_cores": 8,
+      "memory_gi": 16,
+      "hugepages_1gi": 2,
+      "kube_ovn_subnet": "vnf-underlay-vlan200",
+      "multus_nads": [
+        "calico-mgmt-vlan100",
+        "cnf-5gc-core/kube-ovn-underlay-vlan200",
+        "cnf-5gc-core/sriov-mlx5-vlan201"
+      ],
+      "pod_image_id": "pod-5gc-amf-cnf",
+      "image_uri": "registry.metal3.local:5000/telco-cnf/5gc-smf:v2.1.0",
+      "image_pull_policy": "Never",
+      "rook_ceph_pvc": {
+        "claim_name": "pvc-cnf-5gc-smf-cdr",
+        "storage_class": "rook-cephfs-external",
+        "size_gi": 128,
+        "access_network": "10.241.10.0/24 (Rook-Ceph External)"
+      },
+      "created_at": "2026-12-12T01:44:50.641Z",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    },
+    {
+      "name": "cnf-5gc-upf-pod-01",
+      "namespace": "cnf-5gc-core",
+      "cnf_vendor": "Cloud-Native DPDK UPF Pod",
+      "cnf_role": "5GC_UPF",
+      "node_pool": "pool2",
+      "node_name": "bmh-gpu-supernode-03",
+      "replicas": 2,
+      "ready_replicas": 2,
+      "status": "Running",
+      "cpu_cores": 16,
+      "memory_gi": 32,
+      "hugepages_1gi": 16,
+      "kube_ovn_subnet": "vnf-underlay-vlan200",
+      "multus_nads": [
+        "calico-mgmt-vlan100",
+        "cnf-5gc-core/ovs-dpdk-vlan200",
+        "cnf-5gc-core/sriov-mlx5-vlan201"
+      ],
+      "pod_image_id": "pod-5gc-amf-cnf",
+      "image_uri": "registry.metal3.local:5000/telco-cnf/5gc-upf-dpdk:v2.1.0",
+      "image_pull_policy": "Never",
+      "rook_ceph_pvc": {
+        "claim_name": "pvc-cnf-5gc-upf-telemetry",
+        "storage_class": "rook-ceph-rbd-external",
+        "size_gi": 80,
+        "access_network": "10.241.10.0/24 (Rook-Ceph External)"
+      },
+      "created_at": "2026-12-13T01:44:50.641Z",
+      "updated_at": "2026-12-14T01:44:50.641Z"
+    }
+  ],
+  "kubeOvnVpcs": [
+    {
+      "name": "ovn-default",
+      "enable_external": true,
+      "enable_bfd": true,
+      "namespaces": [
+        "default",
+        "kube-system",
+        "metal3-system"
+      ],
+      "subnets": [
+        "ovn-default",
+        "join"
+      ],
+      "status": "Active",
+      "static_routes_count": 2
+    },
+    {
+      "name": "vpc-vnf-3pp-core",
+      "enable_external": true,
+      "enable_bfd": true,
+      "namespaces": [
+        "vnf-3pp-prod",
+        "vnf-3pp-sec"
+      ],
+      "subnets": [
+        "vnf-underlay-vlan200",
+        "vnf-sec-geneve-vpc"
+      ],
+      "status": "Active",
+      "static_routes_count": 6
+    }
+  ],
+  "kubeOvnSubnets": [
+    {
+      "name": "ovn-default",
+      "vpc": "ovn-default",
+      "protocol": "IPv4",
+      "cidr": "10.16.0.0/16",
+      "gateway": "10.16.0.1",
+      "network_type": "geneve",
+      "provider": "ovn",
+      "nat_outgoing": true,
+      "u2o_interconnection": false,
+      "enable_ecmp": true,
+      "namespaces": [
+        "default",
+        "metal3-system"
+      ],
+      "used_ips": 38,
+      "available_ips": 65496,
+      "status": "Active",
+      "created_at": "2026-12-09T01:44:50.640Z"
+    },
+    {
+      "name": "join",
+      "vpc": "ovn-default",
+      "protocol": "IPv4",
+      "cidr": "100.64.0.0/16",
+      "gateway": "100.64.0.1",
+      "network_type": "geneve",
+      "provider": "ovn",
+      "nat_outgoing": false,
+      "u2o_interconnection": false,
+      "enable_ecmp": false,
+      "namespaces": [
+        "kube-system"
+      ],
+      "used_ips": 15,
+      "available_ips": 65518,
+      "status": "Active",
+      "created_at": "2026-12-09T01:44:50.640Z"
+    },
+    {
+      "name": "vnf-underlay-vlan200",
+      "vpc": "vpc-vnf-3pp-core",
+      "protocol": "IPv4",
+      "cidr": "10.250.10.0/24",
+      "gateway": "10.250.10.1",
+      "network_type": "vlan",
+      "vlan_id": 200,
+      "provider": "kube-ovn-underlay-vlan200.vnf-3pp-prod",
+      "nat_outgoing": false,
+      "u2o_interconnection": true,
+      "enable_ecmp": true,
+      "namespaces": [
+        "vnf-3pp-prod"
+      ],
+      "used_ips": 24,
+      "available_ips": 229,
+      "status": "Active",
+      "created_at": "2026-12-11T01:44:50.640Z"
+    },
+    {
+      "name": "vnf-sec-geneve-vpc",
+      "vpc": "vpc-vnf-3pp-core",
+      "protocol": "IPv4",
+      "cidr": "10.251.20.0/24",
+      "gateway": "10.251.20.1",
+      "network_type": "geneve",
+      "provider": "ovn",
+      "nat_outgoing": true,
+      "u2o_interconnection": true,
+      "enable_ecmp": false,
+      "namespaces": [
+        "vnf-3pp-sec"
+      ],
+      "used_ips": 11,
+      "available_ips": 242,
+      "status": "Active",
+      "created_at": "2026-12-14T01:44:50.640Z"
+    }
+  ],
+  "alerts": [
+    {
+      "id": "alt_bmh_failed_08",
+      "host_name": "bmh-gpu-supernode-08",
+      "severity": "CRITICAL",
+      "status": "RESOLVED",
+      "rule": "PROVISIONING_FAILED",
+      "title": "裸机节点装机中断: UEFI iPXE TFTP 传输超时",
+      "title_en": "BareMetal Provisioning Failed: UEFI iPXE TFTP Stream Timeout",
+      "message": "节点 bmh-gpu-supernode-08 在 Ironic OS 镜像流下发阶段超时 (PXE-E32)。网卡未能自 TFTP 服务拉取 vmlinuz 内核。",
+      "message_en": "Host bmh-gpu-supernode-08 timed out during Ironic OS stream (PXE-E32). Boot NIC failed to load vmlinuz artifact.",
+      "error_code": "E_IRONIC_IPXE_TIMEOUT",
+      "previous_provisioning_status": "Available",
+      "previous_power_status": "OFF",
+      "diagnostics": {
+        "phase": "Provisioning Failed (Ironic Conductor Step 4)",
+        "bmc_ip": "192.168.100.28",
+        "temperature_c": 44,
+        "error_detail": "iPXE dhcp negotiation succeeded on VLAN 101, but TFTP read ack packet lost after 30000ms.",
+        "suggested_remediation": "Power cycle via Redfish, reset boot device order to UEFI PXE, and force-retry Ironic inspection."
+      },
+      "detected_at": "2026-12-14T01:38:50.640Z",
+      "dispatched_channels": [],
+      "resolved_at": "2026-12-14T02:10:53.353Z",
+      "remediation_report": {
+        "agent_id": "eph-node-metal3-orchestrator",
+        "agent_version": "v2.4.0",
+        "strategy": "IPXE_TFTP_REDFISH_PXE_RECOVERY",
+        "root_cause": "PXE-E32 TFTP timeout on 172.22.0.128 while pulling kernel stream from eph-node:69.",
+        "root_cause_zh": "节点网卡 (52:54:00:b2:00:08) 在 VLAN 101 拉取 TFTP 内核流时出现 30000ms ACK 超时。",
+        "started_at": "2026-12-14T02:10:53.353Z",
+        "completed_at": "2026-12-14T02:10:53.353Z",
+        "duration_ms": 1420,
+        "restored_status": "Available",
+        "verification_passed": true,
+        "actions_taken": [
+          "1. Inspected Redfish EthernetInterface & dnsmasq TFTP/HTTP stream health on 192.168.100.28",
+          "2. Flushed stale DHCP/PXE lease for MAC 52:54:00:b2:00:08 and enabled HTTP boot blocksize fallback (MTU 1500)",
+          "3. Set Redfish BootSourceOverrideTarget=Pxe (UEFI) & executed ForceRestart",
+          "4. Verified vmlinuz/initrd SHA-256 checksum delivery from eph-node artifact server and completed Ironic Inspect",
+          "5. Restored host 'bmh-gpu-supernode-08' to 'Available' (Temp 39°C, Health OK)"
+        ],
+        "steps": [
+          {
+            "step": 1,
+            "phase": "Root-Cause Triage",
+            "tool": "ironic.tftp_stream_probe",
+            "result": "PASS",
+            "detail": "Detected packet loss on TFTP port 69 for MAC 52:54:00:b2:00:08; switched boot path to HTTP chainload",
+            "detail_zh": "定位 MAC 52:54:00:b2:00:08 在 TFTP 69 端口丢包，切换为 iPXE HTTP 流式拉取"
+          },
+          {
+            "step": 2,
+            "phase": "Out-of-Band BMC Recovery",
+            "tool": "redfish.chassis_boot_pxe_reset",
+            "result": "PASS",
+            "detail": "Redfish BootSourceOverride=UEFI Pxe + ForceRestart accepted by 192.168.100.28",
+            "detail_zh": "已向 BMC (192.168.100.28) 下发 UEFI PXE 启动覆盖与带外热重启"
+          },
+          {
+            "step": 3,
+            "phase": "Post-Heal Verification",
+            "tool": "ironic.verify_kernel_sha256",
+            "result": "PASS",
+            "detail": "vmlinuz stream delivered in 1.8s; node transitioned to Available",
+            "detail_zh": "vmlinuz 内核 1.8 秒下发校验通过，节点已恢复为 Available"
+          }
+        ]
+      }
+    }
+  ],
+  "logs": [
+    {
+      "id": "log_1797214340557_340",
+      "timestamp": "2026-12-14T02:12:20.557Z",
+      "stream": "k8s-install",
+      "source": "image-center",
+      "message": "[ImageCenter] Registered offline POD_CONTAINER image '5gc-smf-edge-oci' (registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0)",
+      "level": "success",
+      "raw_output": "[K8S-INSTALL:image-center] [ImageCenter] Registered offline POD_CONTAINER image '5gc-smf-edge-oci' (registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0)"
+    },
+    {
+      "id": "log_1797214253353_425",
+      "timestamp": "2026-12-14T02:10:53.353Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "[AUTONOMOUS_HEALING] Self-healed bmh-gpu-supernode-08 (E_IRONIC_IPXE_TIMEOUT -> Available)",
+      "level": "success",
+      "raw_output": "1. Inspected Redfish EthernetInterface & dnsmasq TFTP/HTTP stream health on 192.168.100.28\n2. Flushed stale DHCP/PXE lease for MAC 52:54:00:b2:00:08 and enabled HTTP boot blocksize fallback (MTU 1500)\n3. Set Redfish BootSourceOverrideTarget=Pxe (UEFI) & executed ForceRestart\n4. Verified vmlinuz/initrd SHA-256 checksum delivery from eph-node artifact server and completed Ironic Inspect\n5. Restored host 'bmh-gpu-supernode-08' to 'Available' (Temp 39°C, Health OK)"
+    },
+    {
+      "id": "log_ag_01",
+      "timestamp": "2026-12-14T00:44:50.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Eph-Node AI Agent daemon v2.4.0 started inside bootstrap single-node K8s. mTLS established with Control Plane.",
+      "level": "info",
+      "raw_output": "[eph-agent:daemon] INFO: Verified bootstrap node identity eph-node.bootstrap.infra.local; mTLS cipher: TLS_AES_256_GCM_SHA384"
+    },
+    {
+      "id": "log_ag_02",
+      "timestamp": "2026-12-14T00:49:50.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Autonomous Hardware Discovery Loop: scanned 67 BareMetalHost definitions. Validated BMC credentials & Redfish endpoints.",
+      "level": "info",
+      "raw_output": "[eph-agent:hardware-scanner] OK: 67/67 Redfish chassis reachable via OOB VLAN 100 (192.168.100.0/24)"
+    },
+    {
+      "id": "log_ag_03",
+      "timestamp": "2026-12-14T00:58:10.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Autonomous Policy Evaluation: generated kubeadm init config with stacked etcd and VIP 10.200.0.100.",
+      "level": "success",
+      "raw_output": "[eph-agent:kubeadm-generator] Generated ClusterConfiguration v1beta3: controlPlaneEndpoint=\"10.200.0.100:6443\""
+    },
+    {
+      "id": "log_ag_04",
+      "timestamp": "2026-12-14T01:14:50.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Self-Healing Event: bmh-gpu-supernode-07 iPXE DHCP lease timed out; Agent triggered automated warm BMC power cycle.",
+      "level": "warn",
+      "target_host": "bmh-gpu-supernode-07",
+      "raw_output": "[eph-agent:remediation] WARN: DHCPDISCOVER timeout on bmh-gpu-supernode-07; dispatched Redfish ForceRestart -> recovered in 4.2s"
+    },
+    {
+      "id": "log_ag_05",
+      "timestamp": "2026-12-14T01:33:10.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Autonomous Network Orchestrator: Verified RoCEv2 PFC CoS 3 and Jumbo Frames 9000 across 8x ConnectX-7 NICs per supernode.",
+      "level": "success",
+      "raw_output": "[eph-agent:net-orchestrator] SUCCESS: 8x 400G ConnectX-7 link carrier 100% signal quality, PFC enabled on CoS 3"
+    },
+    {
+      "id": "log_ag_06",
+      "timestamp": "2026-12-14T01:42:50.640Z",
+      "stream": "agent",
+      "source": "eph-agent",
+      "message": "Agent Autonomous Decision: Target cluster control plane stable (3/3 masters Ready); proceeding with GPU Operator daemonset rollout.",
+      "level": "info",
+      "raw_output": "[eph-agent:reconciler] INFO: Master quorum healthy; dispatched helm upgrade --install gpu-operator nvidia/gpu-operator v24.6.0"
+    },
+    {
+      "id": "log_k8s_01",
+      "timestamp": "2026-12-14T00:54:50.640Z",
+      "stream": "k8s-install",
+      "source": "k8s-kubeadm",
+      "message": "kubeadm init: [init] Using Kubernetes version: v1.31.2, pulling images and generating PKI certificates.",
+      "level": "info",
+      "raw_output": "[kubeadm:certs] Generated ca, apiserver, front-proxy-ca, etcd-ca and service account key pair in /etc/kubernetes/pki"
+    },
+    {
+      "id": "log_k8s_02",
+      "timestamp": "2026-12-14T00:59:50.640Z",
+      "stream": "k8s-install",
+      "source": "k8s-kubeadm",
+      "message": "kubeadm init: [etcd] Creating static Pod manifest for local etcd instance on bmh-cp-master-01.",
+      "level": "info",
+      "target_host": "bmh-cp-master-01",
+      "raw_output": "[kubeadm:etcd] Stacked etcd member bmh-cp-master-01 initialized listening on 10.200.0.11:2379"
+    },
+    {
+      "id": "log_k8s_03",
+      "timestamp": "2026-12-14T01:04:50.640Z",
+      "stream": "k8s-install",
+      "source": "k8s-kubeadm",
+      "message": "kubeadm join: bmh-cp-master-02 and bmh-cp-master-03 joined control plane; 3-node HA quorum achieved.",
+      "level": "success",
+      "raw_output": "[kubeadm:control-plane] Multi-master stacked etcd quorum 3/3 active. VIP 10.200.0.100 elected via Keepalived VRRP"
+    },
+    {
+      "id": "log_k8s_04",
+      "timestamp": "2026-12-14T01:19:50.640Z",
+      "stream": "k8s-install",
+      "source": "k8s-kubeadm",
+      "message": "Massive Worker Join: 60/64 GPU supernodes successfully executed kubeadm join and registered with API server.",
+      "level": "success",
+      "raw_output": "[kubeadm:join] Tokens distributed; 60 nodes transition to Ready; TLS bootstrap client certificates signed by Kubelet CA"
+    },
+    {
+      "id": "log_k8s_05",
+      "timestamp": "2026-12-14T01:29:50.640Z",
+      "stream": "k8s-install",
+      "source": "calico-multus-cni",
+      "message": "Multus + Calico + OVS-DPDK + Multi-DPDK/SR-IOV installed: eth0 Calico BGP, net1 OVS-DPDK br-data, net2 vfio-pci PMD, net3 CX-7 RoCEv2.",
+      "level": "info",
+      "raw_output": "[multus-calico-ovs:daemon] Calico 3.28 BGP + OVS-DPDK 2.17 + DPDK 24.11 vfio-pci & mlx5_core initialized across 63 nodes MTU 9000"
+    },
+    {
+      "id": "log_k8s_06",
+      "timestamp": "2026-12-14T01:39:50.640Z",
+      "stream": "k8s-install",
+      "source": "nvidia-operator",
+      "message": "NVIDIA GPU Operator v24.6.0: Initialized NVIDIA Driver 550.90.07, CUDA 12.4 and FabricManager across 480x H100 GPUs.",
+      "level": "success",
+      "raw_output": "[nvidia-operator:fabricmanager] All 60 GPU supernodes reported FabricManager NVLink full-mesh topology HEALTHY"
+    },
+    {
+      "id": "log_iro_01",
+      "timestamp": "2026-12-14T00:46:30.640Z",
+      "stream": "ironic-redirect",
+      "source": "ironic-conductor",
+      "message": "Ironic Conductor [worker 0] initialized Redfish VirtualMedia driver and IPMI hardware manager.",
+      "level": "info",
+      "raw_output": "[ironic-conductor:redfish] Registered 67 target nodes; Redfish session token cached; OOB network ready"
+    },
+    {
+      "id": "log_iro_02",
+      "timestamp": "2026-12-14T00:51:30.640Z",
+      "stream": "ironic-redirect",
+      "source": "ironic-api",
+      "message": "Ironic Inspector D-Bus: Hardware LLDP and PCIe introspection received from bmh-gpu-supernode-01..08.",
+      "level": "info",
+      "raw_output": "[ironic-inspector:lldp] Node bmh-gpu-supernode-01 connected to TOR-Switch-A01 Port Eth1/1-8 (Speed 400G)"
+    },
+    {
+      "id": "log_iro_03",
+      "timestamp": "2026-12-14T01:01:30.640Z",
+      "stream": "ironic-redirect",
+      "source": "sol-console",
+      "message": "[SOL ttyS0 Redirection] Supermicro HGX H100 UEFI BIOS POST completed; PXE bootloader chain started.",
+      "level": "info",
+      "target_host": "bmh-gpu-supernode-01",
+      "raw_output": "[SOL ttyS0] UEFI POST Stage 4: PCIe device enumeration finished: 8x NVLink HGX SXM5 80GB devices Ready"
+    },
+    {
+      "id": "log_iro_04",
+      "timestamp": "2026-12-14T01:09:50.640Z",
+      "stream": "ironic-redirect",
+      "source": "sol-console",
+      "message": "[SOL ttyS0 Redirection] iPXE snp.efi downloaded http://172.22.0.10/images/ubuntu-24.04-metal3.qcow2; streaming disk.",
+      "level": "info",
+      "target_host": "bmh-gpu-supernode-01",
+      "raw_output": "[SOL ttyS0] iPXE 1.21.1+ HTTP GET /images/ubuntu-24.04-metal3.qcow2 -> 100% [38.2GB streamed at 2.4GB/s]"
+    },
+    {
+      "id": "log_iro_05",
+      "timestamp": "2026-12-14T01:26:30.640Z",
+      "stream": "ironic-redirect",
+      "source": "sol-console",
+      "message": "[SOL ttyS0 Redirection] Linux Kernel 6.8.0 booted on baremetal; Ironic Python Agent (IPA) executed clean-steps.",
+      "level": "success",
+      "target_host": "bmh-gpu-supernode-01",
+      "raw_output": "[SOL ttyS0] kernel: [ 4.218091] nvme nvme0: 4/0/0 default/read/poll queues; NVMe hardware RAID0 striping applied"
+    },
+    {
+      "id": "log_iro_06",
+      "timestamp": "2026-12-14T01:44:00.640Z",
+      "stream": "ironic-redirect",
+      "source": "ironic-conductor",
+      "message": "Ironic node-power state: 63/67 nodes powered ON and locked in provisioned state.",
+      "level": "info",
+      "raw_output": "[ironic-conductor:power_sync] Periodic power task: 63 ON, 4 OFF, 0 in ERROR state"
+    }
+  ],
+  "cniDesiredGeneration": 7,
+  "cniReconcileCycles": 42,
+  "cniHostDriftOverrides": []
+}

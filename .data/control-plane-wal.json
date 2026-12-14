@@ -1,0 +1,1525 @@
+{
+  "saved_at": "2026-12-14T02:14:05.995Z",
+  "tenants": [
+    {
+      "id": "tenant_acme_corp",
+      "name": "Acme Enterprise Global",
+      "plan": "ENTERPRISE_PREMIUM",
+      "quota": {
+        "max_concurrent_runs": 50,
+        "monthly_budget_usd": 5000,
+        "used_budget_usd": 142.85
+      }
+    },
+    {
+      "id": "tenant_fintech_labs",
+      "name": "FinTech Secure Labs",
+      "plan": "ENTERPRISE_PREMIUM",
+      "quota": {
+        "max_concurrent_runs": 20,
+        "monthly_budget_usd": 2000,
+        "used_budget_usd": 48.2
+      }
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj_infra_ops",
+      "tenant_id": "tenant_acme_corp",
+      "name": "Cloud Infrastructure & SRE",
+      "description": "Production cluster management and automated incident remediation."
+    },
+    {
+      "id": "proj_sec_compliance",
+      "tenant_id": "tenant_acme_corp",
+      "name": "Security & Zero-Trust Audit",
+      "description": "Continuous compliance monitoring and privilege validation."
+    },
+    {
+      "id": "proj_prod_infra",
+      "tenant_id": "tenant_acme_corp",
+      "name": "BareMetal & Cloud Native Infra",
+      "description": "Production Metal3 Ironic fleet and large-scale GPU Kubernetes clusters."
+    },
+    {
+      "id": "proj_ai_analytics",
+      "tenant_id": "tenant_acme_corp",
+      "name": "Enterprise Data & AI Connectors",
+      "description": "Workspace, Maps, Weather, and Enterprise connector integrations."
+    }
+  ],
+  "members": [
+    {
+      "id": "usr_app_dev",
+      "email": "alex.chen@acme-corp.internal",
+      "name": "Alex Chen (App Developer)",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops",
+        "proj_sec_compliance",
+        "proj_ai_analytics"
+      ],
+      "role": "APP_DEVELOPER",
+      "grants": [
+        "TOOL_CALC",
+        "TOOL_READ",
+        "DB_QUERY",
+        "NOTIFY_SEND",
+        "AGENT_DRAFT",
+        "WORKFLOW_DRAFT",
+        "MAPS_GEOCODE",
+        "MAPS_PLACES",
+        "WEATHER_READ",
+        "FEISHU_DISPATCH",
+        "DINGTALK_DISPATCH",
+        "WECOM_DISPATCH",
+        "AMAP_GEOCODE",
+        "PAYMENT_READ",
+        "PAYMENT_EXECUTE",
+        "EXECUTE_PLUGIN_TOOL"
+      ],
+      "status": "ACTIVE",
+      "created_at": "2026-11-11T14:14:33.843Z"
+    },
+    {
+      "id": "usr_platform_admin",
+      "email": "elena.rostova@acme-corp.internal",
+      "name": "Elena Rostova (Platform Admin)",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops",
+        "proj_sec_compliance",
+        "proj_prod_infra",
+        "proj_ai_analytics"
+      ],
+      "role": "PLATFORM_ADMIN",
+      "grants": [
+        "*"
+      ],
+      "status": "ACTIVE",
+      "created_at": "2026-10-12T14:14:33.843Z"
+    },
+    {
+      "id": "usr_security_approver",
+      "email": "marcus.vance@acme-corp.internal",
+      "name": "Marcus Vance (SecOps Approver)",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops",
+        "proj_sec_compliance"
+      ],
+      "role": "APPROVER",
+      "grants": [
+        "APPROVE_HIGH_RISK",
+        "AUDIT_READ"
+      ],
+      "status": "ACTIVE",
+      "created_at": "2026-11-21T14:14:33.843Z"
+    },
+    {
+      "id": "usr_revoked_contractor",
+      "email": "temp.contractor@external-agency.com",
+      "name": "Devon Lee (Revoked Contractor)",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops"
+      ],
+      "role": "APP_DEVELOPER",
+      "grants": [
+        "TOOL_READ"
+      ],
+      "status": "REVOKED",
+      "created_at": "2026-12-01T14:14:33.843Z"
+    }
+  ],
+  "roleBindings": [
+    {
+      "id": "rb_1",
+      "user_id": "usr_app_dev",
+      "tenant_id": "tenant_acme_corp",
+      "role": "APP_DEVELOPER",
+      "grants": [
+        "TOOL_CALC",
+        "TOOL_READ",
+        "DB_QUERY",
+        "NOTIFY_SEND",
+        "AGENT_DRAFT",
+        "WORKFLOW_DRAFT",
+        "MAPS_GEOCODE",
+        "MAPS_PLACES",
+        "WEATHER_READ",
+        "FEISHU_DISPATCH",
+        "DINGTALK_DISPATCH",
+        "WECOM_DISPATCH",
+        "AMAP_GEOCODE",
+        "PAYMENT_READ",
+        "PAYMENT_EXECUTE",
+        "EXECUTE_PLUGIN_TOOL"
+      ],
+      "assigned_at": "2026-11-11T14:14:33.843Z",
+      "assigned_by": "usr_platform_admin",
+      "is_active": true
+    },
+    {
+      "id": "rb_2",
+      "user_id": "usr_platform_admin",
+      "tenant_id": "tenant_acme_corp",
+      "role": "PLATFORM_ADMIN",
+      "grants": [
+        "*"
+      ],
+      "assigned_at": "2026-10-12T14:14:33.843Z",
+      "assigned_by": "ROOT_PROVISIONER",
+      "is_active": true
+    },
+    {
+      "id": "rb_3",
+      "user_id": "usr_security_approver",
+      "tenant_id": "tenant_acme_corp",
+      "role": "APPROVER",
+      "grants": [
+        "APPROVE_HIGH_RISK",
+        "AUDIT_READ"
+      ],
+      "assigned_at": "2026-11-21T14:14:33.843Z",
+      "assigned_by": "usr_platform_admin",
+      "is_active": true
+    },
+    {
+      "id": "rb_4",
+      "user_id": "usr_revoked_contractor",
+      "tenant_id": "tenant_acme_corp",
+      "role": "APP_DEVELOPER",
+      "grants": [
+        "TOOL_READ"
+      ],
+      "assigned_at": "2026-12-01T14:14:33.843Z",
+      "assigned_by": "usr_platform_admin",
+      "revoked_at": "2026-12-09T14:14:33.843Z",
+      "revoked_by": "usr_platform_admin",
+      "is_active": false
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent_infra_sentinel",
+      "name": "SRE Sentinel Agent",
+      "description": "Monitors cluster workloads, verifies query health, and alerts on anomalies.",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "current_draft": {
+        "system_prompt": "You are the Acme SRE Sentinel Agent. Diagnose system anomalies and calculate resource metrics.",
+        "model_id": "fake_fast_model",
+        "temperature": 0.2,
+        "max_steps": 6,
+        "timeout_seconds": 60,
+        "budget_limit_usd": 1,
+        "tool_whitelist": [
+          "fake_calculator",
+          "fake_db_query",
+          "fake_send_notification",
+          "fake_cloud_deploy"
+        ],
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "memory_mode": "BUFFER_WINDOW"
+      },
+      "published_versions": [
+        {
+          "version": "v1.0.0",
+          "published_at": "2026-12-11T13:14:33.844Z",
+          "published_by": "Alex Chen",
+          "snapshot": {
+            "definition_id": "agent_infra_sentinel",
+            "definition_version": "v1.0.0",
+            "definition_name": "SRE Sentinel Agent",
+            "model_id": "fake_fast_model",
+            "model_version": "2026.11",
+            "tool_versions": {
+              "fake_calculator": "1.2.0",
+              "fake_db_query": "1.0.0",
+              "fake_send_notification": "2.1.0"
+            },
+            "skill_versions": {},
+            "policy_version": "v1.4.0-strict",
+            "created_at": "2026-12-11T13:14:33.844Z",
+            "snapshot_hash": "snap_hash_sentinel_v1_immutable"
+          },
+          "system_prompt": "You are the Acme SRE Sentinel Agent.",
+          "tool_whitelist": [
+            "fake_calculator",
+            "fake_db_query"
+          ]
+        }
+      ],
+      "active_version": "v1.0.0",
+      "created_at": "2026-12-10T14:14:33.844Z",
+      "updated_at": "2026-12-11T14:14:33.844Z"
+    },
+    {
+      "id": "agent_quantum_architect",
+      "name": "Qubit Quantum Computing Agent",
+      "description": "Synthesizes quantum circuits, runs state-vector & VQE ground-state simulations, and exports OpenQASM 2.0 / Qiskit programs.",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "current_draft": {
+        "system_prompt": "You are Qubit, the Quantum Computing AI Architect. Design gate sequences, verify entanglement entropy, run VQE sweeps, and emit OpenQASM 2.0.",
+        "model_id": "fake_fast_model",
+        "temperature": 0.1,
+        "max_steps": 6,
+        "timeout_seconds": 60,
+        "budget_limit_usd": 1,
+        "tool_whitelist": [
+          "quantum_circuit_simulate",
+          "quantum_vqe_optimize",
+          "fake_calculator"
+        ],
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "circuit_name": {
+              "type": "string"
+            },
+            "entanglement_entropy_bits": {
+              "type": "number"
+            }
+          }
+        },
+        "memory_mode": "BUFFER_WINDOW"
+      },
+      "published_versions": [
+        {
+          "version": "v1.0.0",
+          "published_at": "2026-12-11T13:44:33.844Z",
+          "published_by": "Alex Chen",
+          "snapshot": {
+            "definition_id": "agent_quantum_architect",
+            "definition_version": "v1.0.0",
+            "definition_name": "Qubit Quantum Computing Agent",
+            "model_id": "fake_fast_model",
+            "model_version": "2026.12",
+            "tool_versions": {
+              "quantum_circuit_simulate": "1.0.0",
+              "quantum_vqe_optimize": "1.0.0"
+            },
+            "skill_versions": {},
+            "policy_version": "v1.4.0-strict",
+            "created_at": "2026-12-11T13:44:33.844Z",
+            "snapshot_hash": "snap_hash_quantum_v1_immutable"
+          },
+          "system_prompt": "You are Qubit, the Quantum Computing AI Architect.",
+          "tool_whitelist": [
+            "quantum_circuit_simulate",
+            "quantum_vqe_optimize"
+          ]
+        }
+      ],
+      "active_version": "v1.0.0",
+      "created_at": "2026-12-11T02:14:33.844Z",
+      "updated_at": "2026-12-11T14:14:33.844Z"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf_cluster_incident_response",
+      "name": "Cluster Incident Auto-Triage & Remediation",
+      "description": "End-to-end incident ingestion, diagnosis, human approval for patch, and post-action notification.",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "current_draft": {
+        "nodes": [
+          {
+            "id": "start_node",
+            "name": "Incident Webhook",
+            "type": "START",
+            "config": {},
+            "position": {
+              "x": 50,
+              "y": 150
+            }
+          },
+          {
+            "id": "diagnose_llm",
+            "name": "LLM Triage & Diagnostic",
+            "type": "LLM",
+            "config": {
+              "model_id": "fake_fast_model"
+            },
+            "position": {
+              "x": 260,
+              "y": 150
+            }
+          },
+          {
+            "id": "calc_capacity",
+            "name": "Compute Deficit",
+            "type": "TOOL",
+            "config": {
+              "tool_id": "fake_calculator"
+            },
+            "position": {
+              "x": 480,
+              "y": 150
+            }
+          },
+          {
+            "id": "human_gate",
+            "name": "SecOps Human Approval",
+            "type": "HUMAN_APPROVAL",
+            "config": {
+              "risk": "HIGH",
+              "tool_id": "fake_cloud_deploy"
+            },
+            "position": {
+              "x": 700,
+              "y": 150
+            }
+          },
+          {
+            "id": "end_node",
+            "name": "Remediation Finished",
+            "type": "END",
+            "config": {},
+            "position": {
+              "x": 920,
+              "y": 150
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start_node",
+            "target": "diagnose_llm"
+          },
+          {
+            "id": "e2",
+            "source": "diagnose_llm",
+            "target": "calc_capacity"
+          },
+          {
+            "id": "e3",
+            "source": "calc_capacity",
+            "target": "human_gate"
+          },
+          {
+            "id": "e4",
+            "source": "human_gate",
+            "target": "end_node"
+          }
+        ],
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "incident_id": {
+              "type": "string"
+            }
+          }
+        },
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          }
+        },
+        "timeout_seconds": 120
+      },
+      "published_versions": [
+        {
+          "version": "v1.0.0",
+          "published_at": "2026-12-11T12:14:33.844Z",
+          "published_by": "Alex Chen",
+          "nodes": [
+            {
+              "id": "start_node",
+              "name": "Incident Webhook",
+              "type": "START",
+              "config": {},
+              "position": {
+                "x": 50,
+                "y": 150
+              }
+            },
+            {
+              "id": "diagnose_llm",
+              "name": "LLM Triage & Diagnostic",
+              "type": "LLM",
+              "config": {
+                "model_id": "fake_fast_model"
+              },
+              "position": {
+                "x": 260,
+                "y": 150
+              }
+            },
+            {
+              "id": "calc_capacity",
+              "name": "Compute Deficit",
+              "type": "TOOL",
+              "config": {
+                "tool_id": "fake_calculator"
+              },
+              "position": {
+                "x": 480,
+                "y": 150
+              }
+            },
+            {
+              "id": "end_node",
+              "name": "Remediation Finished",
+              "type": "END",
+              "config": {},
+              "position": {
+                "x": 700,
+                "y": 150
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "source": "start_node",
+              "target": "diagnose_llm"
+            },
+            {
+              "id": "e2",
+              "source": "diagnose_llm",
+              "target": "calc_capacity"
+            },
+            {
+              "id": "e3",
+              "source": "calc_capacity",
+              "target": "end_node"
+            }
+          ],
+          "snapshot": {
+            "definition_id": "wf_cluster_incident_response",
+            "definition_version": "v1.0.0",
+            "definition_name": "Cluster Incident Auto-Triage",
+            "model_id": "fake_fast_model",
+            "model_version": "2026.11",
+            "tool_versions": {
+              "fake_calculator": "1.2.0"
+            },
+            "skill_versions": {},
+            "policy_version": "v1.4.0-strict",
+            "created_at": "2026-12-11T12:14:33.844Z",
+            "snapshot_hash": "snap_hash_wf_v1_immutable"
+          }
+        }
+      ],
+      "active_version": "v1.0.0",
+      "created_at": "2026-12-10T14:14:33.844Z",
+      "updated_at": "2026-12-11T14:14:33.844Z"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run_baseline_101",
+      "target_type": "AGENT",
+      "target_id": "agent_infra_sentinel",
+      "target_version": "v1.0.0",
+      "target_name": "SRE Sentinel Agent",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "state": "SUCCEEDED",
+      "created_at": "2026-12-11T13:54:33.844Z",
+      "updated_at": "2026-12-11T13:54:53.844Z",
+      "started_at": "2026-12-11T13:54:35.844Z",
+      "completed_at": "2026-12-11T13:54:53.844Z",
+      "initiator": {
+        "actor_id": "usr_app_dev",
+        "actor_name": "Alex Chen (App Developer)",
+        "actor_type": "USER",
+        "tenant_id": "tenant_acme_corp",
+        "tenant_name": "Acme Enterprise Global",
+        "project_ids": [
+          "proj_infra_ops",
+          "proj_sec_compliance",
+          "proj_ai_analytics"
+        ],
+        "active_project_id": "proj_infra_ops",
+        "role": "APP_DEVELOPER",
+        "grants": [
+          "TOOL_CALC",
+          "TOOL_READ",
+          "DB_QUERY",
+          "NOTIFY_SEND",
+          "AGENT_DRAFT",
+          "WORKFLOW_DRAFT",
+          "MAPS_GEOCODE",
+          "MAPS_PLACES",
+          "WEATHER_READ",
+          "FEISHU_DISPATCH",
+          "DINGTALK_DISPATCH",
+          "WECOM_DISPATCH",
+          "AMAP_GEOCODE",
+          "PAYMENT_READ",
+          "PAYMENT_EXECUTE",
+          "EXECUTE_PLUGIN_TOOL"
+        ],
+        "auth_context": {
+          "authenticated_at": "2026-12-11T14:14:33.843Z",
+          "auth_method": "LOCAL_DEV_IDENTITY",
+          "ip_address": "127.0.0.1",
+          "session_id": "sess_dev_991"
+        }
+      },
+      "snapshot": {
+        "definition_id": "agent_infra_sentinel",
+        "definition_version": "v1.0.0",
+        "definition_name": "SRE Sentinel Agent",
+        "model_id": "fake_fast_model",
+        "model_version": "2026.11",
+        "tool_versions": {
+          "fake_calculator": "1.2.0",
+          "fake_db_query": "1.0.0",
+          "fake_send_notification": "2.1.0"
+        },
+        "skill_versions": {},
+        "policy_version": "v1.4.0-strict",
+        "created_at": "2026-12-11T13:14:33.844Z",
+        "snapshot_hash": "snap_hash_sentinel_v1_immutable"
+      },
+      "steps": [
+        {
+          "step_id": "st_1",
+          "step_name": "Analyze telemetry",
+          "node_type": "LLM",
+          "state": "SUCCEEDED",
+          "input": {
+            "query": "Check cluster memory deficit"
+          },
+          "output": {
+            "action": "PROCEED",
+            "diagnosis": "Memory buffer safe, running calculation"
+          },
+          "duration_ms": 120,
+          "token_usage": {
+            "prompt_tokens": 42,
+            "completion_tokens": 38,
+            "total_tokens": 80,
+            "estimated_cost_usd": 0.000177
+          }
+        },
+        {
+          "step_id": "st_2",
+          "step_name": "Perform safe math",
+          "node_type": "TOOL",
+          "state": "SUCCEEDED",
+          "input": {
+            "a": 16,
+            "b": 4,
+            "operation": "multiply"
+          },
+          "output": {
+            "result": 64,
+            "operation": "multiply"
+          },
+          "duration_ms": 18
+        }
+      ],
+      "input_data": {
+        "query": "Check cluster memory deficit"
+      },
+      "final_output": {
+        "status": "NORMAL",
+        "cluster_status": "Healthy",
+        "computed_reserve_gb": 64
+      },
+      "trace_id": "tr_seed_98a71b",
+      "total_tokens": 80,
+      "total_cost_usd": 0.000177
+    },
+    {
+      "id": "run_1797214238981_fwdo",
+      "target_type": "AGENT",
+      "target_id": "agent_infra_sentinel",
+      "target_version": "v1.0.0",
+      "target_name": "SRE Sentinel Agent",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "state": "SUCCEEDED",
+      "created_at": "2026-12-14T02:10:38.981Z",
+      "updated_at": "2026-12-14T02:10:38.983Z",
+      "initiator": {
+        "actor_id": "usr_platform_admin",
+        "actor_name": "Elena Rostova (Platform Admin)",
+        "actor_type": "USER",
+        "tenant_id": "tenant_acme_corp",
+        "tenant_name": "Acme Enterprise Global",
+        "project_ids": [
+          "proj_infra_ops",
+          "proj_sec_compliance",
+          "proj_prod_infra",
+          "proj_ai_analytics"
+        ],
+        "active_project_id": "proj_infra_ops",
+        "role": "PLATFORM_ADMIN",
+        "grants": [
+          "*"
+        ],
+        "auth_context": {
+          "authenticated_at": "2026-12-14T02:01:49.211Z",
+          "auth_method": "LOCAL_DEV_IDENTITY",
+          "ip_address": "127.0.0.1",
+          "session_id": "sess_admin_001"
+        }
+      },
+      "snapshot": {
+        "definition_id": "agent_infra_sentinel",
+        "definition_version": "v1.0.0",
+        "definition_name": "SRE Sentinel Agent",
+        "model_id": "fake_fast_model",
+        "model_version": "2026.11",
+        "tool_versions": {
+          "fake_calculator": "1.2.0",
+          "fake_db_query": "1.0.0",
+          "fake_send_notification": "2.1.0"
+        },
+        "skill_versions": {},
+        "policy_version": "v1.4.0-strict",
+        "created_at": "2026-12-11T13:14:33.844Z",
+        "snapshot_hash": "snap_hash_sentinel_v1_immutable"
+      },
+      "steps": [
+        {
+          "step_id": "st_1797214238982_1",
+          "step_name": "Formulate Execution Plan (Deterministic Sandbox)",
+          "node_type": "LLM",
+          "state": "SUCCEEDED",
+          "execution_mode": "mock_sandbox",
+          "input": {
+            "query": "Calculate memory shortfall for 16 nodes and check diagnostic database",
+            "model_id": "fake_fast_model"
+          },
+          "output": {
+            "action": "PROCEED",
+            "summary": "Deterministic FakeModel analysis for: \"Calculate memory shortfall for 16 nodes \"",
+            "confidence": 0.98,
+            "plan_steps": [
+              "Verify tenant authentication",
+              "Evaluate tool policy constraints",
+              "Execute sandboxed operation",
+              "Record immutable audit log"
+            ],
+            "timestamp": "2026-12-14T02:10:38.982Z",
+            "execution_mode": "mock_sandbox",
+            "provider": "FAKE_SANDBOX",
+            "model_used": "fake-deterministic-v1",
+            "routing_reason": "用户选择本地确定性策略沙箱 (fake-deterministic-v1)。"
+          },
+          "duration_ms": 1,
+          "token_usage": {
+            "prompt_tokens": 27,
+            "completion_tokens": 89,
+            "total_tokens": 116,
+            "estimated_cost_usd": 0
+          }
+        },
+        {
+          "step_id": "st_1797214238982_2",
+          "step_name": "Tool Execution: Deterministic Math Calculator",
+          "node_type": "TOOL",
+          "state": "SUCCEEDED",
+          "input": {
+            "a": 42,
+            "b": 8,
+            "operation": "add"
+          },
+          "output": {
+            "result": 50,
+            "operation": "add",
+            "a": 42,
+            "b": 8
+          },
+          "duration_ms": 0,
+          "policy_decision": {
+            "decision": "ALLOW",
+            "reason": "Tool execution permitted under v1.4.0-strict.",
+            "policy_version": "v1.4.0-strict",
+            "risk_level": "LOW",
+            "effective_grants": [
+              "TOOL_CALC"
+            ]
+          }
+        }
+      ],
+      "input_data": {
+        "input_query": "Calculate memory shortfall for 16 nodes and check diagnostic database"
+      },
+      "trace_id": "tr_run_1797214238981_0yb0",
+      "total_tokens": 116,
+      "total_cost_usd": 0,
+      "started_at": "2026-12-14T02:10:38.981Z",
+      "execution_mode": "mock_sandbox",
+      "final_output": {
+        "status": "COMPLETE",
+        "summary": "Agent execution finalized with 2 steps. Safe tool calculation output: {\"result\":50,\"operation\":\"add\",\"a\":42,\"b\":8}"
+      },
+      "completed_at": "2026-12-14T02:10:38.983Z"
+    }
+  ],
+  "approvals": [
+    {
+      "id": "appr_pending_01",
+      "run_id": "run_awaiting_deploy_02",
+      "step_id": "st_deploy_step",
+      "target_name": "Cluster Ingress Controller Upgrade",
+      "tool_id": "fake_cloud_deploy",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "risk_level": "HIGH",
+      "plan_hash": "plan_hash_24307c23_len146",
+      "args_summary": {
+        "cluster": "prod-us-east-1",
+        "manifest_name": "ingress-controller-v3",
+        "replicas": 4
+      },
+      "status": "PENDING",
+      "requested_at": "2026-12-11T14:04:33.844Z",
+      "requested_by": "Alex Chen (App Developer)",
+      "expires_at": "2026-12-12T14:14:33.844Z"
+    }
+  ],
+  "audits": [
+    {
+      "trace_id": "tr_m3_bundle_1797214445995",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "CONFIG_UPDATED",
+      "target_resource": "Metal3/OfflineDeployBundle/bundle-metal3-v2.4.0-offline-b5095191",
+      "summary": "Built offline bundle 'bundle-metal3-v2.4.0-offline-b5095191' (58 files, /node_files SHA256 matched=true)",
+      "payload_redacted": {
+        "bundle_id": "bundle-metal3-v2.4.0-offline-b5095191",
+        "bundle_sha256": "b50951912fc16fcd27063d509690b0dfc0545835ebba5df58fa00b46ed57a5b3",
+        "total_files": 58,
+        "node_files_matched": true
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214445995_u5kdj",
+      "timestamp": "2026-12-14T02:14:05.995Z"
+    },
+    {
+      "trace_id": "tr_pod_build_1797214340561",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "CONFIG_UPDATED",
+      "target_resource": "ImageCenter/pod-5gc-smf-edge-oci-0556",
+      "summary": "Built & preheated air-gapped Pod OCI '5gc-smf-edge-oci' -> registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0",
+      "payload_redacted": {
+        "id": "pod-5gc-smf-edge-oci-0556",
+        "build_job_id": "job-pod-mxmn0kb4-ex0a",
+        "source_uri": "registry.metal3.local:5000/telco-cnf/5gc-smf-edge:v2.6.0",
+        "target_pool": "pool2",
+        "base_image": "registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214340561_qzl8p",
+      "timestamp": "2026-12-14T02:12:20.561Z"
+    },
+    {
+      "trace_id": "tr_qai_1797214290012",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_0136545fd2",
+      "summary": "Quantum AI (deterministic_compiler) synthesized 'QAOA Max-Cut Graph Ansatz (p=1)'",
+      "payload_redacted": {
+        "experiment_id": "qexp_0136545fd2",
+        "synthesis_mode": "deterministic_compiler",
+        "model_used": "quantum_symbolic_compiler_v1",
+        "num_qubits": 2,
+        "entanglement_entropy_bits": 1
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214290012_trl3q",
+      "timestamp": "2026-12-14T02:11:30.012Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797214288861",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/Quantum State Teleportation (3q)",
+      "summary": "Simulated 3-qubit circuit 'Quantum State Teleportation (3q)' (1024 shots, S=0.6882)",
+      "payload_redacted": {
+        "run_id": "qrun_626b8eae94",
+        "num_qubits": 3,
+        "shots": 1024,
+        "noise_depolarizing": 0.15,
+        "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214288861_7jbox",
+      "timestamp": "2026-12-14T02:11:28.861Z"
+    },
+    {
+      "trace_id": "tr_qai_1797214276005",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_7fc17186b8",
+      "summary": "Quantum AI (deterministic_compiler) synthesized 'Quantum State Teleportation (3q)'",
+      "payload_redacted": {
+        "experiment_id": "qexp_7fc17186b8",
+        "synthesis_mode": "deterministic_compiler",
+        "model_used": "quantum_symbolic_compiler_v1",
+        "num_qubits": 3,
+        "entanglement_entropy_bits": 0.6882
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214276005_826kh",
+      "timestamp": "2026-12-14T02:11:16.005Z"
+    },
+    {
+      "trace_id": "tr_qai_1797214273459",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_56decee485",
+      "summary": "Quantum AI (deterministic_compiler) synthesized '4-Qubit GHZ Synthesized Circuit'",
+      "payload_redacted": {
+        "experiment_id": "qexp_56decee485",
+        "synthesis_mode": "deterministic_compiler",
+        "model_used": "quantum_symbolic_compiler_v1",
+        "num_qubits": 4,
+        "entanglement_entropy_bits": 1
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214273459_ndkdu",
+      "timestamp": "2026-12-14T02:11:13.459Z"
+    },
+    {
+      "trace_id": "tr_qai_1797214271531",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_4b4753a464",
+      "summary": "Quantum AI (deterministic_compiler) synthesized 'Bell State |Φ⁺⟩ EPR Pair'",
+      "payload_redacted": {
+        "experiment_id": "qexp_4b4753a464",
+        "synthesis_mode": "deterministic_compiler",
+        "model_used": "quantum_symbolic_compiler_v1",
+        "num_qubits": 2,
+        "entanglement_entropy_bits": 1
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214271531_2p8es",
+      "timestamp": "2026-12-14T02:11:11.531Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797214268322",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/Bell State |Φ⁺⟩",
+      "summary": "Simulated 5-qubit circuit 'Bell State |Φ⁺⟩' (1024 shots, S=1)",
+      "payload_redacted": {
+        "run_id": "qrun_71b37201c2",
+        "num_qubits": 5,
+        "shots": 1024,
+        "noise_depolarizing": 0.15,
+        "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214268322_sqr2l",
+      "timestamp": "2026-12-14T02:11:08.322Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797214264876",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/Bell State |Φ⁺⟩",
+      "summary": "Simulated 2-qubit circuit 'Bell State |Φ⁺⟩' (1024 shots, S=1)",
+      "payload_redacted": {
+        "run_id": "qrun_a0804d6ae8",
+        "num_qubits": 2,
+        "shots": 1024,
+        "noise_depolarizing": 0.15,
+        "execution_backend": "STATEVECTOR_DEPOLARIZING_NOISE"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214264876_sf9xl",
+      "timestamp": "2026-12-14T02:11:04.876Z"
+    },
+    {
+      "trace_id": "tr_alt_rem_1797214253355",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "WORKFLOW_PUBLISHED",
+      "target_resource": "HostAlert/alt_bmh_failed_08",
+      "summary": "Autonomous AI Agent executed self-healing remediation (IPXE_TFTP_REDFISH_PXE_RECOVERY) on host 'bmh-gpu-supernode-08'",
+      "payload_redacted": {
+        "alert_id": "alt_bmh_failed_08",
+        "host_name": "bmh-gpu-supernode-08",
+        "restored_status": "Available",
+        "actions_taken": [
+          "1. Inspected Redfish EthernetInterface & dnsmasq TFTP/HTTP stream health on 192.168.100.28",
+          "2. Flushed stale DHCP/PXE lease for MAC 52:54:00:b2:00:08 and enabled HTTP boot blocksize fallback (MTU 1500)",
+          "3. Set Redfish BootSourceOverrideTarget=Pxe (UEFI) & executed ForceRestart",
+          "4. Verified vmlinuz/initrd SHA-256 checksum delivery from eph-node artifact server and completed Ironic Inspect",
+          "5. Restored host 'bmh-gpu-supernode-08' to 'Available' (Temp 39°C, Health OK)"
+        ]
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214253355_lev1k",
+      "timestamp": "2026-12-14T02:10:53.355Z"
+    },
+    {
+      "trace_id": "tr_run_1797214238981_0yb0",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "Run/run_1797214238981_fwdo",
+      "summary": "Triggered Agent 'SRE Sentinel Agent' (v1.0.0), final status: SUCCEEDED",
+      "payload_redacted": {
+        "run_id": "run_1797214238981_fwdo",
+        "state": "SUCCEEDED",
+        "trace_id": "tr_run_1797214238981_0yb0"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214238983_46rju",
+      "timestamp": "2026-12-14T02:10:38.983Z"
+    },
+    {
+      "trace_id": "req_e16f55e3da6f",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "CONFIG_UPDATED",
+      "target_resource": "Conversation/conv_b1bff59688",
+      "summary": "Created task conversation 'Atlas · 自主委派'",
+      "payload_redacted": {
+        "conversation_id": "conv_b1bff59688",
+        "mode": "task",
+        "project_id": "proj_infra_ops"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214149008_7dwm9",
+      "timestamp": "2026-12-14T02:09:09.008Z"
+    },
+    {
+      "trace_id": "req_df44f4c0ce7c",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "Schedule/sched_bmh_health",
+      "summary": "Triggered scheduled task 'BMH Thermal & chronyd Drift Audit' immediately -> conversation conv_86192b4fbf",
+      "payload_redacted": {
+        "schedule_id": "sched_bmh_health",
+        "conversation_id": "conv_86192b4fbf",
+        "run_id": "run_chat_455cd7df02",
+        "execution_target": "target-control-plane"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797214008250_8lram",
+      "timestamp": "2026-12-14T02:06:48.250Z"
+    },
+    {
+      "trace_id": "req_817a1209319c",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "Run/run_chat_0c04793fbf",
+      "summary": "Submitted chat workspace turn in conv_da0f3e101a (target=target-control-plane)",
+      "payload_redacted": {
+        "conversation_id": "conv_da0f3e101a",
+        "skills": [
+          "skill_metal3_triage",
+          "skill_cni_mesh_audit"
+        ],
+        "tools": [
+          "cni_verify_sriov_vfs",
+          "metal3_inspect_pools_and_ceph"
+        ],
+        "execution_target": "target-control-plane"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213975366_z2ifb",
+      "timestamp": "2026-12-14T02:06:15.366Z"
+    },
+    {
+      "trace_id": "req_249e40c3b218",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "CONFIG_UPDATED",
+      "target_resource": "Conversation/conv_da0f3e101a",
+      "summary": "Created task conversation 'Atlas · 自主委派'",
+      "payload_redacted": {
+        "conversation_id": "conv_da0f3e101a",
+        "mode": "task",
+        "project_id": "proj_infra_ops"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213965259_iulln",
+      "timestamp": "2026-12-14T02:06:05.259Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797213916569",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/Grover 2-Qubit Search (|11⟩)",
+      "summary": "Simulated 2-qubit circuit 'Grover 2-Qubit Search (|11⟩)' (1024 shots, S=0)",
+      "payload_redacted": {
+        "run_id": "qrun_3c2091614d",
+        "num_qubits": 2,
+        "shots": 1024,
+        "noise_depolarizing": 0,
+        "execution_backend": "STATEVECTOR_EXACT"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213916569_78e95",
+      "timestamp": "2026-12-14T02:05:16.569Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797213911294",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/QAOA Max-Cut Graph Ansatz (p=1)",
+      "summary": "Simulated 2-qubit circuit 'QAOA Max-Cut Graph Ansatz (p=1)' (1024 shots, S=1)",
+      "payload_redacted": {
+        "run_id": "qrun_c436bc3d2d",
+        "num_qubits": 2,
+        "shots": 1024,
+        "noise_depolarizing": 0,
+        "execution_backend": "STATEVECTOR_EXACT"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213911294_5buac",
+      "timestamp": "2026-12-14T02:05:11.294Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797213909610",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/Deutsch–Jozsa Balanced Oracle",
+      "summary": "Simulated 3-qubit circuit 'Deutsch–Jozsa Balanced Oracle' (1024 shots, S=0)",
+      "payload_redacted": {
+        "run_id": "qrun_05078e1a6f",
+        "num_qubits": 3,
+        "shots": 1024,
+        "noise_depolarizing": 0,
+        "execution_backend": "STATEVECTOR_EXACT"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213909610_ow4d0",
+      "timestamp": "2026-12-14T02:05:09.610Z"
+    },
+    {
+      "trace_id": "tr_qsim_1797213908689",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumSimulator/3-Qubit Quantum Fourier Transform",
+      "summary": "Simulated 3-qubit circuit '3-Qubit Quantum Fourier Transform' (1024 shots, S=0)",
+      "payload_redacted": {
+        "run_id": "qrun_55d2a446c5",
+        "num_qubits": 3,
+        "shots": 1024,
+        "noise_depolarizing": 0,
+        "execution_backend": "STATEVECTOR_EXACT"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797213908689_70yti",
+      "timestamp": "2026-12-14T02:05:08.689Z"
+    },
+    {
+      "trace_id": "tr_qsave_1797154266569",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumAgent/qexp_d7211a1582",
+      "summary": "Saved quantum circuit experiment 'Bell State |Φ⁺⟩ EPR Pair' (2q, 2 gates)",
+      "payload_redacted": {
+        "experiment_id": "qexp_d7211a1582",
+        "num_qubits": 2,
+        "entanglement_entropy_bits": 1
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797154266569_o0yke",
+      "timestamp": "2026-12-13T09:31:06.569Z"
+    },
+    {
+      "trace_id": "tr_qai_1797153130161",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_76825bdd6e",
+      "summary": "Quantum AI (live_llm) synthesized '4量子比特环形图 QAOA Max-Cut 线路 (p=1)'",
+      "payload_redacted": {
+        "experiment_id": "qexp_76825bdd6e",
+        "synthesis_mode": "live_llm",
+        "model_used": "GOOGLE_GEMINI/gemini-4-hydrogen",
+        "num_qubits": 4,
+        "entanglement_entropy_bits": 0.8113
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797153130161_8n0o8",
+      "timestamp": "2026-12-13T09:12:10.161Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000275139",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=1.5 Å): E_min=-1.014044 Ha at θ*=2.618 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 1.500 Å)",
+        "bond_length_angstrom": 1.5,
+        "optimal_theta": 2.618,
+        "ground_energy_hartree": -1.014044,
+        "chemical_accuracy_delta_ha": 0.0012
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000275139_sydgh",
+      "timestamp": "2026-12-11T14:44:35.140Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000274999",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=0.735 Å): E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "bond_length_angstrom": 0.735,
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000274999_kmyww",
+      "timestamp": "2026-12-11T14:44:34.999Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000165865",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=1.5 Å): E_min=-1.014044 Ha at θ*=2.618 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 1.500 Å)",
+        "bond_length_angstrom": 1.5,
+        "optimal_theta": 2.618,
+        "ground_energy_hartree": -1.014044,
+        "chemical_accuracy_delta_ha": 0.0012
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000165865_xnf3v",
+      "timestamp": "2026-12-11T14:42:45.865Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000165353",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=0.735 Å): E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "bond_length_angstrom": 0.735,
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000165353_6npol",
+      "timestamp": "2026-12-11T14:42:45.353Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000106036",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=1.5 Å): E_min=-1.014044 Ha at θ*=2.618 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 1.500 Å)",
+        "bond_length_angstrom": 1.5,
+        "optimal_theta": 2.618,
+        "ground_energy_hartree": -1.014044,
+        "chemical_accuracy_delta_ha": 0.0012
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000106036_c9pc8",
+      "timestamp": "2026-12-11T14:41:46.036Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797000105527",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=0.735 Å): E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "bond_length_angstrom": 0.735,
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797000105527_ha087",
+      "timestamp": "2026-12-11T14:41:45.527Z"
+    },
+    {
+      "trace_id": "tr_qai_1796998643802",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "RUN_CREATED",
+      "target_resource": "QuantumAgent/qexp_5e7b9372f7",
+      "summary": "Quantum AI (live_llm) synthesized 'Grover Search for |10>'",
+      "payload_redacted": {
+        "experiment_id": "qexp_5e7b9372f7",
+        "synthesis_mode": "live_llm",
+        "model_used": "GOOGLE_GEMINI/gemini-4-hydrogen",
+        "num_qubits": 2,
+        "entanglement_entropy_bits": 0
+      },
+      "status": "SUCCESS",
+      "id": "audit_1796998643802_f3tsc",
+      "timestamp": "2026-12-11T14:17:23.802Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1796998629220",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep: E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1796998629220_4dk5z",
+      "timestamp": "2026-12-11T14:17:09.220Z"
+    },
+    {
+      "trace_id": "tr_sys_boot_001",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "SYSTEM",
+      "actor_name": "System Bootloader",
+      "actor_role": "SYSTEM",
+      "event_type": "CONFIG_UPDATED",
+      "target_resource": "PolicyEngine",
+      "summary": "Policy v1.4.0-strict initialized. Zero-trust defaults loaded.",
+      "payload_redacted": {
+        "policy_version": "v1.4.0-strict"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1796998473844_rj3zl",
+      "timestamp": "2026-12-11T14:14:33.844Z"
+    }
+  ],
+  "toolStates": [
+    {
+      "id": "fake_calculator",
+      "is_active": true
+    },
+    {
+      "id": "fake_db_query",
+      "is_active": true
+    },
+    {
+      "id": "fake_send_notification",
+      "is_active": true
+    },
+    {
+      "id": "fake_cloud_deploy",
+      "is_active": true
+    },
+    {
+      "id": "quantum_circuit_simulate",
+      "is_active": true
+    },
+    {
+      "id": "quantum_vqe_optimize",
+      "is_active": true
+    },
+    {
+      "id": "mcp_filesystem_read",
+      "is_active": true
+    },
+    {
+      "id": "mcp_git_inspect",
+      "is_active": true
+    },
+    {
+      "id": "maps_geocode",
+      "is_active": true
+    },
+    {
+      "id": "maps_places_search",
+      "is_active": true
+    },
+    {
+      "id": "weather_current",
+      "is_active": true
+    },
+    {
+      "id": "weather_forecast",
+      "is_active": true
+    },
+    {
+      "id": "feishu_bot_notify",
+      "is_active": true
+    },
+    {
+      "id": "dingtalk_bot_notify",
+      "is_active": true
+    },
+    {
+      "id": "wecom_bot_notify",
+      "is_active": true
+    },
+    {
+      "id": "amap_geocode",
+      "is_active": true
+    },
+    {
+      "id": "alipay_create_trade",
+      "is_active": true
+    },
+    {
+      "id": "alipay_query_trade",
+      "is_active": true
+    },
+    {
+      "id": "alipay_refund_trade",
+      "is_active": true
+    },
+    {
+      "id": "wechat_pay_create_order",
+      "is_active": true
+    },
+    {
+      "id": "wechat_pay_refund",
+      "is_active": true
+    },
+    {
+      "id": "stripe_create_payment_intent",
+      "is_active": true
+    },
+    {
+      "id": "stripe_refund_payment",
+      "is_active": true
+    },
+    {
+      "id": "github_list_prs",
+      "is_active": true
+    },
+    {
+      "id": "slack_post_message",
+      "is_active": true
+    }
+  ]
+}

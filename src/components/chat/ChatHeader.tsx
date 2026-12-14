@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Menu, PanelRightOpen, Pencil, Check, AlertTriangle, RefreshCw } from 'lucide-react';
-import { ChatRunDetails, ConversationRecord } from '../../contracts/chat';
+import { ChatRunDetails, ConversationRecord, PersonalAgentProfile } from '../../contracts/chat';
 import { useLanguage } from '../../context/LanguageContext';
 
 interface ChatHeaderProps {
   conversation: ConversationRecord | null;
+  activePersonalAgent?: PersonalAgentProfile | null;
+  sectionLabel?: string;
   activeRun: ChatRunDetails | null;
   projectName?: string;
   onToggleMobileNav: () => void;
@@ -16,6 +18,8 @@ interface ChatHeaderProps {
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
   conversation,
+  activePersonalAgent,
+  sectionLabel,
   activeRun,
   projectName,
   onToggleMobileNav,
@@ -44,6 +48,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
     }
   };
 
+  const defaultHeaderTitle =
+    sectionLabel ||
+    (activePersonalAgent
+      ? `${activePersonalAgent.name} Agent`
+      : 'Nova Agent');
+
   return (
     <header className="shrink-0 border-b border-slate-200 bg-white">
       <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4">
@@ -68,13 +78,13 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   if (e.key === 'Escape') setEditing(false);
                 }}
                 autoFocus
-                className="px-2.5 py-1 rounded-lg border border-[#00A971] bg-white text-sm text-slate-900 focus:outline-none w-64 max-w-full"
+                className="px-2.5 py-1 rounded-lg border border-[#2563EB] bg-white text-sm text-slate-900 focus:outline-none w-64 max-w-full"
               />
               <button
                 type="button"
                 onClick={() => void commitEdit()}
                 aria-label={isZh ? '保存标题' : 'Save title'}
-                className="p-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white"
+                className="p-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
               >
                 <Check className="w-3.5 h-3.5" />
               </button>
@@ -82,14 +92,14 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           ) : (
             <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
-                {conversation?.title || 'AI-Agent-Stack Chat Workspace'}
+                {conversation?.title || defaultHeaderTitle}
               </h1>
               {conversation && (
                 <button
                   type="button"
                   onClick={startEdit}
                   aria-label={isZh ? '重命名当前会话' : 'Rename conversation'}
-                  className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0"
+                  className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
@@ -97,14 +107,18 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               {conversation && (
                 <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 shrink-0">
                   <span aria-hidden="true">·</span>
+                  <span className="font-medium text-slate-700">
+                    {conversation.personal_agent_name || activePersonalAgent?.name || 'Nova'}
+                  </span>
+                  <span aria-hidden="true">·</span>
                   <span>
                     {conversation.mode === 'task'
                       ? isZh
-                        ? '工作任务'
-                        : 'Work Task'
+                        ? '自主委派'
+                        : 'Agent Delegation'
                       : isZh
-                        ? '对话'
-                        : 'Chat'}
+                        ? '智能对话'
+                        : 'Agent Chat'}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate max-w-[160px]">{projectName || conversation.project_id}</span>
@@ -119,10 +133,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             <button
               type="button"
               onClick={() => onOpenTaskDetails(activeRun)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700 transition-colors whitespace-nowrap shadow-2xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700 transition-colors whitespace-nowrap shadow-2xs cursor-pointer"
             >
-              <PanelRightOpen className="w-3.5 h-3.5 text-[#00A971]" />
-              <span>{isZh ? '任务详情' : 'Task Details'}</span>
+              <PanelRightOpen className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>{isZh ? '执行追踪' : 'Run Trace'}</span>
             </button>
           )}
         </div>

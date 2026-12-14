@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Principal } from '../contracts/types';
 import { PolicyEngine } from './policyEngine';
 import { validateExternalHttpsUrl } from './pluginOAuth';
@@ -172,9 +174,86 @@ export class PaymentGatewayService {
   private orders = new Map<string, PaymentOrderRecord>(); // key = `${tenant_id}:${out_trade_no}`
   private idempotencyIndex = new Map<string, string>(); // key = `${tenant_id}:${idempotency_key}` -> orderKey
   private processedWebhookNonces = new Set<string>();
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
 
-  constructor() {
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    this.persistFilePath = null;
     this.seedDefaults();
+    if (!(persistFilePath === null || (persistFilePath === undefined && isTestProcess))) {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'payment-gateway-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      orders_count: this.orders.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.configs)) {
+        for (const c of data.configs as PaymentGatewayConfigRecord[]) {
+          if (c?.provider_id) this.configs.set(c.provider_id, c);
+        }
+      }
+      if (data.vault && typeof data.vault === 'object') {
+        for (const [k, v] of Object.entries(data.vault)) {
+          if (v && typeof v === 'object') this.vault.set(k as PaymentProviderId, v as PaymentVaultEntry);
+        }
+      }
+      if (Array.isArray(data.orders)) {
+        for (const o of data.orders as PaymentOrderRecord[]) {
+          if (o?.tenant_id && o?.out_trade_no) {
+            const key = `${o.tenant_id}:${o.out_trade_no}`;
+            this.orders.set(key, o);
+            if (o.idempotency_key) {
+              this.idempotencyIndex.set(`${o.tenant_id}:${o.idempotency_key}`, key);
+            }
+          }
+        }
+      }
+      if (Array.isArray(data.nonces)) {
+        for (const n of data.nonces) if (typeof n === 'string') this.processedWebhookNonces.add(n);
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const nowIso = new Date().toISOString();
+      const vaultObj: Record<string, PaymentVaultEntry> = {};
+      for (const [k, v] of this.vault.entries()) vaultObj[k] = v;
+      const payload = {
+        saved_at: nowIso,
+        configs: Array.from(this.configs.values()),
+        vault: vaultObj,
+        orders: Array.from(this.orders.values()),
+        nonces: Array.from(this.processedWebhookNonces.values()).slice(-1000),
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = nowIso;
+    } catch {
+      // Non-fatal WAL write failure
+    }
   }
 
   private seedDefaults(): void {
@@ -404,6 +483,7 @@ export class PaymentGatewayService {
 
     cfg.updated_by = principal.actor_id;
     cfg.updated_at = new Date().toISOString();
+    this.saveToDisk();
 
     return { ok: true, gateway: this.toPublicConfig(cfg) };
   }
@@ -601,6 +681,7 @@ export class PaymentGatewayService {
     if (idempotencyKey) {
       this.idempotencyIndex.set(`${principal.tenant_id}:${idempotencyKey}`, orderKey);
     }
+    this.saveToDisk();
 
     return { ok: true, order: record, idempotent_replay: false };
   }
@@ -711,6 +792,7 @@ export class PaymentGatewayService {
     order.refunded_amount = formatCents(order.refunded_cents);
     order.status = order.refunded_cents >= order.amount_cents ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
     order.updated_at = now;
+    this.saveToDisk();
 
     return { ok: true, order, refund: refundRecord, idempotent_replay: false };
   }
@@ -861,8 +943,10 @@ export class PaymentGatewayService {
         order.paid_at = now;
       }
       order.updated_at = now;
+      this.saveToDisk();
       return { ok: true, verified: true, order, status: order.status };
     }
+    this.saveToDisk();
 
     return { ok: true, verified: true, status: 'VERIFIED_NO_MATCHING_ORDER' };
   }

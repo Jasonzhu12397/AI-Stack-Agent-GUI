@@ -146,8 +146,91 @@ export class Day2LifecycleEngine {
     dpdk: '23.11.0',
   };
 
-  constructor() {
+  private readonly persistFilePath: string | null;
+  private walLastSavedAt: string | null = null;
+
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      typeof process !== 'undefined' &&
+      (process.env?.NODE_ENV === 'test' ||
+        (Array.isArray(process.argv) && process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test')));
     this.seedDefaults();
+    if (persistFilePath === null || (persistFilePath === undefined && isTestProcess)) {
+      this.persistFilePath = null;
+    } else {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'day2-lifecycle-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    let totalSnapshots = 0;
+    for (const list of this.etcdSnapshots.values()) {
+      totalSnapshots += list.length;
+    }
+    return {
+      backend: this.persistFilePath ? ('file_wal' as const) : ('memory' as const),
+      file_path: this.persistFilePath,
+      last_saved_at: this.walLastSavedAt,
+      etcd_snapshots_count: totalSnapshots,
+      cni_revisions_count: this.cniRevisions.length,
+      tracked_addons_count: this.addonStatus.size,
+    };
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        saved_at?: string;
+        etcdSnapshots?: Record<string, EtcdSnapshotEntry[]>;
+        addonStatus?: Record<string, { status: 'PACKAGED' | 'DRY_RUN_VERIFIED' | 'RECONCILED'; last_action_at: string; last_action_mode: 'dry-run' | 'apply' }>;
+        cniRevisions?: CniPluginRevisionRecord[];
+        activeCniVersions?: Record<'calico' | 'multus' | 'ovs' | 'sriov' | 'dpdk', string>;
+      };
+      if (!parsed || typeof parsed !== 'object') return;
+      if (parsed.etcdSnapshots && typeof parsed.etcdSnapshots === 'object') {
+        this.etcdSnapshots = new Map(Object.entries(parsed.etcdSnapshots));
+      }
+      if (parsed.addonStatus && typeof parsed.addonStatus === 'object') {
+        this.addonStatus = new Map(Object.entries(parsed.addonStatus));
+      }
+      if (Array.isArray(parsed.cniRevisions) && parsed.cniRevisions.length > 0) {
+        this.cniRevisions = parsed.cniRevisions;
+      }
+      if (parsed.activeCniVersions && typeof parsed.activeCniVersions === 'object') {
+        this.activeCniVersions = { ...this.activeCniVersions, ...parsed.activeCniVersions };
+      }
+      this.walLastSavedAt = parsed.saved_at || null;
+    } catch {
+      // keep defaults on unreadable WAL
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      const dir = path.dirname(this.persistFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const savedAt = new Date().toISOString();
+      const snapshot = {
+        version: 1,
+        saved_at: savedAt,
+        etcdSnapshots: Object.fromEntries(this.etcdSnapshots.entries()),
+        addonStatus: Object.fromEntries(this.addonStatus.entries()),
+        cniRevisions: this.cniRevisions.slice(0, 100),
+        activeCniVersions: this.activeCniVersions,
+      };
+      const tmpPath = `${this.persistFilePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf8');
+      fs.renameSync(tmpPath, this.persistFilePath);
+      this.walLastSavedAt = savedAt;
+    } catch {
+      // non-fatal WAL flush warning
+    }
   }
 
   public reset(): void {
@@ -162,6 +245,13 @@ export class Day2LifecycleEngine {
       dpdk: '23.11.0',
     };
     this.seedDefaults();
+    if (this.persistFilePath && fs.existsSync(this.persistFilePath)) {
+      try {
+        fs.unlinkSync(this.persistFilePath);
+      } catch {
+        // non-fatal cleanup error
+      }
+    }
   }
 
   private seedDefaults(): void {
@@ -391,6 +481,7 @@ export class Day2LifecycleEngine {
         `[target-agent:etcd_backup] etcdctl snapshot status verified (hash OK); keep_count=${pyOut.request.keep_count}`,
       );
       globalMetal3Engine.agentTelemetry.autonomous_decisions_count += 1;
+      this.saveToDisk();
     }
 
     const updated = this.listEtcdBackups(cluster.id);
@@ -818,6 +909,7 @@ export class Day2LifecycleEngine {
       last_action_at: nowIso,
       last_action_mode: mode,
     });
+    this.saveToDisk();
 
     globalMetal3Engine.addLog(
       'k8s-install',
@@ -923,11 +1015,12 @@ export class Day2LifecycleEngine {
       globalMetal3Engine.reconcileCniFleet(true);
       globalMetal3Engine.addLog(
         'k8s-install',
-        'calico-cni',
+        'calico-multus-cni',
         `Multi-CNI Upgrade (${plugin}): ${previousVersion} -> ${payload.target_version} captured revision ${revId}`,
         'success',
         `[target.network.upgrade] ConfigMap revision ${revId} stored; fleet reconciled READY`,
       );
+      this.saveToDisk();
     }
 
     return {
@@ -1020,11 +1113,12 @@ export class Day2LifecycleEngine {
       globalMetal3Engine.reconcileCniFleet(true);
       globalMetal3Engine.addLog(
         'k8s-install',
-        'calico-cni',
+        'calico-multus-cni',
         `Multi-CNI Rollback (${plugin}): restored ${restoreTo} from ConfigMap revision ${matchedRev.revision}`,
         'success',
         `[target.network.rollback] Replayed captured revision ${matchedRev.revision}; fleet converged`,
       );
+      this.saveToDisk();
     }
 
     return {
@@ -1050,7 +1144,8 @@ export class Day2LifecycleEngine {
       .filter((a) => a.status !== 'RESOLVED' && a.severity === 'CRITICAL');
 
     const lld = globalMetal3Engine.getSiteNetworkLld();
-    const lldPlanes = Object.values(lld.planes || {});
+    const lldEntries = Object.entries(lld.planes || {});
+    const lldPlanes = lldEntries.map(([, p]) => p);
     const lldOk = lldPlanes.length >= 6 && lldPlanes.every((p) => p.vlan_id > 0 && Boolean(p.cidr));
 
     const ephBundle = auditNodeFilesBundle('eph', repoRoot);
@@ -1088,7 +1183,7 @@ export class Day2LifecycleEngine {
         name_zh: '6 平面现场网络 LLD / 系统默认 VLAN 隔离配置',
         passed: lldOk,
         detail: `Mode=${lld.mode} (${lld.site_name}) · ${lldPlanes.length} isolated network planes`,
-        evidence: lldPlanes.map((p) => `${p.plane}:VLAN${p.vlan_id}`).join(', '),
+        evidence: lldEntries.map(([planeKey, p]) => `${planeKey}:VLAN${p.vlan_id}`).join(', '),
       },
       {
         id: 'node_files_sha256',

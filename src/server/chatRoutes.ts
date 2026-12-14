@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { Principal } from '../contracts/types';
 import { createRequestId, globalChatWorkspace } from '../domain/chatWorkspace';
+import { globalPersonalAgentEngine } from '../domain/personalAgent';
 import { globalStore } from './store';
 import { DataSanitizer } from '../domain/sanitizer';
 
@@ -64,13 +65,14 @@ chatRouter.get('/conversations', (req: Request, res: Response) => {
 chatRouter.post('/conversations', (req: Request, res: Response) => {
   const requestId = createRequestId();
   const principal = getPrincipal(req);
-  const { title, mode, project_id, execution_target } = req.body || {};
+  const { title, mode, project_id, execution_target, personal_agent_id } = req.body || {};
 
   const conv = globalChatWorkspace.createConversation(principal, {
     title,
     mode,
     project_id,
     execution_target,
+    personal_agent_id,
   });
 
   globalStore.recordAudit({
@@ -172,6 +174,7 @@ chatRouter.post('/conversations/:id/messages', (req: Request, res: Response) => 
     skills: Array.isArray(body.skills) ? body.skills : [],
     tools: Array.isArray(body.tools) ? body.tools : [],
     execution_target: body.execution_target,
+    personal_agent_id: body.personal_agent_id,
     confirmed_plan_hash: body.confirmed_plan_hash,
     request_id: requestId,
   });
@@ -453,6 +456,66 @@ chatRouter.post('/knowledge/documents', (req: Request, res: Response) => {
   }
 });
 
+chatRouter.get('/knowledge/documents/:collectionId/:docId', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const found = globalChatWorkspace.getKnowledgeDocumentContent(
+    principal,
+    req.params.collectionId,
+    req.params.docId,
+  );
+  if (!found) {
+    return sendError(res, 404, 'DOCUMENT_NOT_FOUND', 'Knowledge document not found or access denied.', requestId);
+  }
+  res.json({ success: true, request_id: requestId, data: found });
+});
+
+chatRouter.patch('/knowledge/documents/:collectionId/:docId', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  try {
+    const tags = Array.isArray(req.body?.tags)
+      ? req.body.tags
+      : typeof req.body?.tags === 'string'
+        ? req.body.tags.split(',').map((s: string) => s.trim()).filter(Boolean)
+        : undefined;
+    const updated = globalChatWorkspace.updateKnowledgeDocument(
+      principal,
+      req.params.collectionId,
+      req.params.docId,
+      {
+        title: req.body?.title,
+        content: req.body?.content,
+        tags,
+      },
+    );
+    if (!updated) {
+      return sendError(res, 404, 'DOCUMENT_NOT_FOUND', 'Knowledge document not found or access denied.', requestId);
+    }
+
+    globalStore.recordAudit({
+      trace_id: requestId,
+      tenant_id: principal.tenant_id,
+      project_id: updated.collection.project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `KnowledgeDocument/${updated.document.id}`,
+      summary: `Updated knowledge document '${updated.document.title}' in ${updated.collection.id}`,
+      payload_redacted: {
+        collection_id: updated.collection.id,
+        document_id: updated.document.id,
+      },
+      status: 'SUCCESS',
+    });
+
+    res.json({ success: true, request_id: requestId, data: updated });
+  } catch (err: any) {
+    return sendError(res, 400, 'UPDATE_DOCUMENT_ERROR', err?.message || 'Failed to update knowledge document.', requestId);
+  }
+});
+
 chatRouter.delete('/knowledge/documents/:collectionId/:docId', (req: Request, res: Response) => {
   const requestId = createRequestId();
   const principal = getPrincipal(req);
@@ -509,6 +572,39 @@ chatRouter.post('/schedules', (req: Request, res: Response) => {
   });
 
   res.status(201).json({ success: true, request_id: requestId, data: created });
+});
+
+chatRouter.patch('/schedules/:id', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  try {
+    const updated = globalChatWorkspace.updateSchedule(principal, req.params.id, {
+      name: req.body?.name,
+      prompt: req.body?.prompt,
+      cron: req.body?.cron,
+      timezone: req.body?.timezone,
+      execution_target: req.body?.execution_target,
+    });
+    if (!updated) {
+      return sendError(res, 404, 'SCHEDULE_NOT_FOUND', 'Scheduled task not found.', requestId);
+    }
+    globalStore.recordAudit({
+      trace_id: requestId,
+      tenant_id: principal.tenant_id,
+      project_id: updated.project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `Schedule/${updated.id}`,
+      summary: `Updated scheduled task '${updated.name}' (${updated.cron} ${updated.timezone})`,
+      payload_redacted: { schedule_id: updated.id, cron: updated.cron, timezone: updated.timezone },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, request_id: requestId, data: updated });
+  } catch (err: any) {
+    return sendError(res, 400, 'INVALID_SCHEDULE_UPDATE', err?.message || 'Failed to update schedule.', requestId);
+  }
 });
 
 chatRouter.post('/schedules/:id/pause', (req: Request, res: Response) => {
@@ -577,4 +673,104 @@ chatRouter.delete('/schedules/:id', (req: Request, res: Response) => {
     return sendError(res, 404, 'SCHEDULE_NOT_FOUND', 'Scheduled task not found.', requestId);
   }
   res.json({ success: true, request_id: requestId, deleted_id: req.params.id });
+});
+
+// 8. Personal Agent Hub & Long-Term Memory
+chatRouter.get('/personal-agent', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const state = globalPersonalAgentEngine.getState(principal);
+  res.json({ success: true, request_id: requestId, data: state });
+});
+
+chatRouter.post('/personal-agent/profiles', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  try {
+    const profile = globalPersonalAgentEngine.createProfile(principal, req.body || {});
+    globalStore.recordAudit({
+      trace_id: requestId,
+      tenant_id: principal.tenant_id,
+      project_id: profile.preferred_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `PersonalAgent/${profile.id}`,
+      summary: `Created Personal Agent '${profile.name}' (autonomy=${profile.autonomy_level})`,
+      payload_redacted: { id: profile.id, name: profile.name, target: profile.default_target_id },
+      status: 'SUCCESS',
+    });
+    res.status(201).json({ success: true, request_id: requestId, data: profile });
+  } catch (err: any) {
+    return sendError(res, 400, 'PERSONAL_AGENT_CREATE_ERROR', err?.message || 'Failed to create Personal Agent.', requestId);
+  }
+});
+
+chatRouter.put('/personal-agent/profiles/:id', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const updated = globalPersonalAgentEngine.updateProfile(principal, req.params.id, req.body || {});
+  if (!updated) {
+    return sendError(res, 404, 'PERSONAL_AGENT_NOT_FOUND', 'Personal Agent profile not found.', requestId);
+  }
+  res.json({ success: true, request_id: requestId, data: updated });
+});
+
+chatRouter.post('/personal-agent/profiles/:id/activate', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const activated = globalPersonalAgentEngine.activateProfile(principal, req.params.id);
+  if (!activated) {
+    return sendError(res, 404, 'PERSONAL_AGENT_NOT_FOUND', 'Personal Agent profile not found.', requestId);
+  }
+  res.json({ success: true, request_id: requestId, data: activated });
+});
+
+chatRouter.delete('/personal-agent/profiles/:id', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const resDel = globalPersonalAgentEngine.deleteProfile(principal, req.params.id);
+  if (!resDel.deleted) {
+    const isNotFound = resDel.error?.includes('not found');
+    return sendError(
+      res,
+      isNotFound ? 404 : 400,
+      isNotFound ? 'PERSONAL_AGENT_NOT_FOUND' : 'PERSONAL_AGENT_PROTECTED',
+      resDel.error || 'Unable to delete Personal Agent.',
+      requestId,
+    );
+  }
+  res.json({ success: true, request_id: requestId, data: { deleted: true, id: req.params.id } });
+});
+
+chatRouter.post('/personal-agent/memories', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  try {
+    const item = globalPersonalAgentEngine.addMemory(principal, req.body || {});
+    res.status(201).json({ success: true, request_id: requestId, data: item });
+  } catch (err: any) {
+    return sendError(res, 400, 'PERSONAL_MEMORY_ERROR', err?.message || 'Failed to save memory.', requestId);
+  }
+});
+
+chatRouter.patch('/personal-agent/memories/:id', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const updated = globalPersonalAgentEngine.updateMemory(principal, req.params.id, req.body || {});
+  if (!updated) {
+    return sendError(res, 404, 'PERSONAL_MEMORY_NOT_FOUND', 'Personal memory item not found.', requestId);
+  }
+  res.json({ success: true, request_id: requestId, data: updated });
+});
+
+chatRouter.delete('/personal-agent/memories/:id', (req: Request, res: Response) => {
+  const requestId = createRequestId();
+  const principal = getPrincipal(req);
+  const deleted = globalPersonalAgentEngine.deleteMemory(principal, req.params.id);
+  if (!deleted) {
+    return sendError(res, 404, 'PERSONAL_MEMORY_NOT_FOUND', 'Personal memory item not found.', requestId);
+  }
+  res.json({ success: true, request_id: requestId, data: { deleted: true, id: req.params.id } });
 });

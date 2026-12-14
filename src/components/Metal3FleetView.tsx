@@ -10,6 +10,9 @@ import { HybridPoolCnfSection } from './metal3/HybridPoolCnfSection';
 import { AirgapAgentCephSection } from './metal3/AirgapAgentCephSection';
 import { ImageCenterSection } from './metal3/ImageCenterSection';
 import { SiteNetworkLldPanel, type SiteNetworkLldPayload } from './metal3/SiteNetworkLldPanel';
+import { Day2ResiliencePanel } from './metal3/Day2ResiliencePanel';
+import { AgentMemoryAndAcceptancePanel } from './metal3/AgentMemoryAndAcceptancePanel';
+import { CniUpgradeRevisionPanel } from './metal3/CniUpgradeRevisionPanel';
 import { getActiveActorHeader, getAuthSessionToken } from '../utils/apiClient';
 import {
   Server,
@@ -59,7 +62,7 @@ import {
   Wrench,
   Plus,
 } from 'lucide-react';
-import {
+import type {
   BareMetalHost,
   EphemeralBootstrapNode,
   TargetCluster,
@@ -71,7 +74,6 @@ import {
   HostAlert,
   HostAlertRemediationReport,
   SupportedK8sVersion,
-  SUPPORTED_K8S_VERSIONS,
   KubeVirtOverview,
   KubeOvnOverview,
   NodePoolsOverview,
@@ -80,6 +82,7 @@ import {
   ManagedImageEntry,
   ManagedImageRegistryOverview,
 } from '../domain/metal3';
+import { SUPPORTED_K8S_VERSIONS } from '../contracts/metal3Versions';
 import type {
   OsDistributionId,
   OsProfileId,
@@ -244,6 +247,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
 
   // Single Node Drain / Scale-down
   const [drainingHostName, setDrainingHostName] = useState<string | null>(null);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    | { type: 'pivot'; clusterId: string }
+    | { type: 'drain'; hostName: string }
+    | null
+  >(null);
+  const [executingConfirmAction, setExecutingConfirmAction] = useState<boolean>(false);
 
   // Selected Host for Details / SOL Console Drawer
   const [selectedHost, setSelectedHost] = useState<BareMetalHost | null>(null);
@@ -1323,28 +1332,55 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     }
   };
 
-  // Trigger CAPI Pivot
-  const handleTriggerPivot = async (clusterId: string) => {
-    if (
-      !confirm(
-        language === 'zh'
-          ? '确认将 CAPI 及 Metal3 CRD 资产控制权移交 (Pivot) 至目标集群主控平面？'
-          : 'Confirm CAPI resource pivot to Target K8s Cluster control plane?'
-      )
-    ) {
-      return;
-    }
-    try {
-      const res = await safeJsonFetch(`/api/v1/metal3/clusters/${clusterId}/pivot`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
+  // Trigger CAPI Pivot (opens inline confirmation modal instead of window.confirm)
+  const handleTriggerPivot = (clusterId: string) => {
+    setPendingConfirmAction({ type: 'pivot', clusterId });
+  };
 
-      if (res?.success) {
-        fetchMetal3Data();
+  const executePendingConfirmAction = async () => {
+    if (!pendingConfirmAction || executingConfirmAction) return;
+    setExecutingConfirmAction(true);
+    try {
+      if (pendingConfirmAction.type === 'pivot') {
+        const res = await safeJsonFetch(`/api/v1/metal3/clusters/${pendingConfirmAction.clusterId}/pivot`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (res?.success) {
+          setPendingConfirmAction(null);
+          await fetchMetal3Data();
+        } else {
+          setBmhFleetNotice({
+            type: 'error',
+            message: res?.error?.message || (language === 'zh' ? 'CAPI Pivot 执行失败' : 'Pivot failed'),
+          });
+        }
+      } else if (pendingConfirmAction.type === 'drain' && activeCluster) {
+        const hostName = pendingConfirmAction.hostName;
+        setDrainingHostName(hostName);
+        const res = await safeJsonFetch(`/api/v1/metal3/clusters/${activeCluster.id}/scale-down-node`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ host_name: hostName }),
+        });
+        if (res?.success) {
+          setPendingConfirmAction(null);
+          await fetchMetal3Data();
+        } else {
+          setBmhFleetNotice({
+            type: 'error',
+            message: res?.error?.message || (language === 'zh' ? `节点 ${hostName} 缩容逐出失败` : `Drain failed for ${hostName}`),
+          });
+        }
+        setDrainingHostName(null);
       }
-    } catch (err) {
-      console.error('Pivot failed:', err);
+    } catch (err: any) {
+      setBmhFleetNotice({
+        type: 'error',
+        message: err?.message || (language === 'zh' ? '集群运维操作执行失败' : 'Cluster action failed'),
+      });
+    } finally {
+      setExecutingConfirmAction(false);
     }
   };
 
@@ -1500,35 +1536,10 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     }
   };
 
-  // Single Node Safe Drain & Decommission
-  const handleDrainNode = async (hostName: string) => {
+  // Single Node Safe Drain & Decommission (opens inline confirmation modal instead of window.confirm)
+  const handleDrainNode = (hostName: string) => {
     if (!activeCluster) return;
-    if (
-      !confirm(
-        language === 'zh'
-          ? `确认由 AI Agent 安全逐出并缩容节点 ${hostName}？(将执行 kubectl cordon & drain，抹除 NVMe 磁盘并下电归还备用池)`
-          : `Confirm AI Agent safe cordon & drain on node ${hostName}? (Will cordon, drain pods, sanitize disk, and return to pool)`
-      )
-    ) {
-      return;
-    }
-
-    setDrainingHostName(hostName);
-    try {
-      const res = await safeJsonFetch(`/api/v1/metal3/clusters/${activeCluster.id}/scale-down-node`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ host_name: hostName }),
-      });
-
-      if (res?.success) {
-        fetchMetal3Data();
-      }
-    } catch (err) {
-      console.error('Drain node failed:', err);
-    } finally {
-      setDrainingHostName(null);
-    }
+    setPendingConfirmAction({ type: 'drain', hostName });
   };
 
   // Dispatch Command to Eph-Node Agent
@@ -1663,6 +1674,61 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {pendingConfirmAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {pendingConfirmAction.type === 'pivot'
+                    ? language === 'zh'
+                      ? '确认执行 CAPI 控制权移交 (Pivot)'
+                      : 'Confirm CAPI Control Plane Pivot'
+                    : language === 'zh'
+                      ? `确认安全逐出并缩容节点 ${pendingConfirmAction.hostName}`
+                      : `Confirm Safe Drain & Decommission (${pendingConfirmAction.hostName})`}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {pendingConfirmAction.type === 'pivot'
+                    ? language === 'zh'
+                      ? '确认将 CAPI 及 Metal3 CRD 资产控制权从 eph-node 临时引导平面移交至目标集群主控平面？'
+                      : 'Pivot all CAPI and Metal3 BareMetalHost CRDs from ephemeral bootstrap node to target K8s cluster control plane?'
+                    : language === 'zh'
+                      ? `确认由 AI Agent 执行 kubectl cordon & drain，安全逐出节点 ${pendingConfirmAction.hostName} 上的工作负载、抹除 NVMe 磁盘并归还备用池？`
+                      : `AI Agent will run kubectl cordon & drain on ${pendingConfirmAction.hostName}, sanitize local NVMe disks, and return the host to Available pool.`}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingConfirmAction(null)}
+                disabled={executingConfirmAction}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                {language === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void executePendingConfirmAction()}
+                disabled={executingConfirmAction}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {executingConfirmAction
+                  ? language === 'zh'
+                    ? '执行中…'
+                    : 'Executing…'
+                  : language === 'zh'
+                    ? '确认执行'
+                    : 'Confirm Execute'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {!isStandaloneImagesView && (
         <>
       {/* Top Banner & Header (QingCloud Steel-Slate Blue Hero + Carbon KPI Dock) */}
@@ -3650,6 +3716,14 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </p>
             </div>
           )}
+
+          <Day2ResiliencePanel
+            cluster={activeCluster}
+            hosts={hosts}
+            language={language}
+            safeJsonFetch={safeJsonFetch}
+            onRefreshFleet={fetchMetal3Data}
+          />
         </div>
       )}
 
@@ -4677,6 +4751,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </div>
             )}
           </div>
+
+          <AgentMemoryAndAcceptancePanel
+            language={language}
+            safeJsonFetch={safeJsonFetch}
+            onRefreshFleet={fetchMetal3Data}
+          />
         </div>
       )}
 
@@ -5608,6 +5688,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               )}
             </div>
           )}
+
+          <CniUpgradeRevisionPanel
+            language={language}
+            safeJsonFetch={safeJsonFetch}
+            onRefreshFleet={fetchMetal3Data}
+          />
         </div>
       )}
 
@@ -6954,6 +7040,14 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </table>
             </div>
           </div>
+
+          <Day2ResiliencePanel
+            cluster={activeCluster}
+            hosts={hosts}
+            language={language}
+            safeJsonFetch={safeJsonFetch}
+            onRefreshFleet={fetchMetal3Data}
+          />
         </div>
       )}
 

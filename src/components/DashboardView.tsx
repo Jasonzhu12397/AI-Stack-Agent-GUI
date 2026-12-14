@@ -29,6 +29,7 @@ import {
   Legend,
 } from 'recharts';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 interface DashboardViewProps {
   metrics: any;
@@ -59,8 +60,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const fetchClusterTelemetry = useCallback(async (targetHorizon: number) => {
     try {
-      const res = await fetch(`/api/v1/telemetry/cluster?horizon=${targetHorizon}`);
-      const json = await res.json();
+      const json = await apiFetch<{ data?: any }>(`/telemetry/cluster?horizon=${targetHorizon}`);
       if (json?.data) {
         setTelemetry(json.data);
       }
@@ -85,18 +85,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setCollectingSample(true);
     setSampleError(null);
     try {
-      const res = await fetch('/api/v1/telemetry/collect', {
+      await apiFetch('/telemetry/collect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        body: {},
       });
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        setSampleError(json.error?.message || 'Unable to sample cluster telemetry');
-        return;
-      }
       await fetchClusterTelemetry(horizon);
     } catch (err: any) {
-      setSampleError(err?.message || 'Failed to trigger telemetry sample');
+      setSampleError(err?.message || 'Unable to sample cluster telemetry');
     } finally {
       setCollectingSample(false);
     }

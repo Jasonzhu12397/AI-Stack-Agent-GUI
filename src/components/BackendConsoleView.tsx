@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Principal } from '../contracts/types';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch, getActiveActorHeader, getAuthSessionToken } from '../utils/apiClient';
 import {
   Server,
   Terminal,
@@ -56,6 +57,7 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
   // Backend Overview Telemetry State
   const [backendOverview, setBackendOverview] = useState<any>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   // Routes Registry State
   const [routes, setRoutes] = useState<BackendRoute[]>([]);
@@ -75,9 +77,10 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
   const fetchOverview = async () => {
     try {
       setLoadingOverview(true);
+      setOverviewError(null);
       const [ovRes, routesRes] = await Promise.all([
-        fetch('/api/v1/system/backend-overview').then(r => r.json()).catch(() => null),
-        fetch('/api/v1/system/routes').then(r => r.json()).catch(() => null),
+        apiFetch('/system/backend-overview'),
+        apiFetch('/system/routes'),
       ]);
 
       if (ovRes?.data) setBackendOverview(ovRes.data);
@@ -87,8 +90,8 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           handleSelectRoute(routesRes.data[0]);
         }
       }
-    } catch (err) {
-      console.error('Failed to load backend telemetry:', err);
+    } catch (err: any) {
+      setOverviewError(err?.message || (language === 'zh' ? '加载后端运行时遥测失败' : 'Failed to load backend runtime telemetry'));
     } finally {
       setLoadingOverview(false);
     }
@@ -151,11 +154,15 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
     const start = performance.now();
 
     try {
+      const token = getAuthSessionToken();
+      const actor = getActiveActorHeader();
       const options: RequestInit = {
         method: selectedRoute.method,
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(!token && actor ? { 'X-Actor-ID': actor } : {}),
         },
       };
 
@@ -191,9 +198,23 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
   );
 
   const categories = ['ALL', 'SYSTEM', 'IDENTITY', 'AGENT', 'WORKFLOW', 'RUNS', 'APPROVALS', 'METAL3', 'PLUGINS', 'AUDIT'];
+  const isGoRuntime = Boolean(backendOverview?.server?.go_version);
 
   return (
     <div className="space-y-6">
+      {overviewError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{overviewError}</span>
+          <button
+            type="button"
+            onClick={() => void fetchOverview()}
+            className="px-2.5 py-1 rounded bg-white border border-rose-200 text-[11px] font-medium hover:bg-rose-100 cursor-pointer"
+          >
+            {language === 'zh' ? '重试' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       {/* QingCloud Steel-Slate Hero Banner & Charcoal Contrast Telemetry Strip */}
       <div className="bg-gradient-to-r from-[#3F6388] via-[#4C739B] to-[#365779] border border-[#365779] rounded-2xl p-6 text-white shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -201,20 +222,39 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="px-2.5 py-0.5 rounded bg-white/15 border border-white/25 text-white text-[10px] font-mono font-semibold flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#00A971]" />
-                GOLANG 1.22+ NATIVE CONTROL PLANE (PORT 9090 / GATEWAY 3000)
+                {isGoRuntime
+                  ? 'GOLANG NATIVE CONTROL PLANE (PORT 9090)'
+                  : `NODE.JS EXPRESS CONTROL PLANE (PORT ${backendOverview?.server?.port || 3000})`}
               </span>
               <span className="text-white/50 text-xs">|</span>
               <span className="text-xs text-sky-100 font-mono font-medium">
-                Go {backendOverview?.server?.go_version || '1.22.5'} ({backendOverview?.server?.platform || 'linux'}/{backendOverview?.server?.arch || 'amd64'})
+                {isGoRuntime
+                  ? `Go ${backendOverview?.server?.go_version}`
+                  : `Node ${backendOverview?.server?.node_version || 'v22'}`}{' '}
+                ({backendOverview?.server?.platform || 'linux'}/{backendOverview?.server?.arch || 'x64'})
               </span>
               <span className="text-white/50 text-xs">|</span>
               <span className="text-[11px] text-emerald-200 font-mono flex items-center gap-1">
                 <Radio className="w-3 h-3" />
-                {backendOverview?.server?.goroutines ?? 5} Goroutines Active
+                {isGoRuntime
+                  ? `${backendOverview?.server?.goroutines ?? 0} Goroutines Active`
+                  : `${backendOverview?.worker_pool?.active_workers ?? 4} Async Workers Active`}
               </span>
             </div>
-            <h1 className="text-xl font-bold text-white tracking-tight">{t.backendTitle}</h1>
-            <p className="text-xs text-slate-100/90 max-w-3xl mt-1 leading-relaxed">{t.backendSubtitle}</p>
+            <h1 className="text-xl font-bold text-white tracking-tight">
+              {isGoRuntime
+                ? t.backendTitle
+                : language === 'zh'
+                  ? '全栈控制面架构、多模型路由与 Go 伴生运行时中心'
+                  : 'Full-Stack Control Plane Architecture & Go Companion Hub'}
+            </h1>
+            <p className="text-xs text-slate-100/90 max-w-3xl mt-1 leading-relaxed">
+              {isGoRuntime
+                ? t.backendSubtitle
+                : language === 'zh'
+                  ? '当前运行于 Node.js Express TypeScript 控制面网关（支持 Live LLM 与确定性沙箱双模路由），`backend-go/` 提供纯 Go 伴生控制面源码与 CI 校验。'
+                  : 'Currently active on the Node.js Express TypeScript control plane gateway (Live LLM + Deterministic Sandbox routing); Go companion service lives in backend-go/.'}
+            </p>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -241,27 +281,31 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 bg-[#14171C] border border-[#232830] rounded-xl p-4">
           <div className="border-r border-white/10 pr-3 last:border-r-0">
             <span className="text-[11px] text-slate-400 block mb-1">
-              {language === 'zh' ? 'Go 进程常驻内存 (RSS)' : 'Go Native Memory (RSS)'}
+              {isGoRuntime
+                ? language === 'zh' ? 'Go 进程常驻内存 (RSS)' : 'Go Native Memory (RSS)'
+                : language === 'zh' ? '进程常驻内存 (RSS)' : 'Process Memory (RSS)'}
             </span>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-bold font-mono tabular-nums text-white">
-                {backendOverview?.memory?.rss_mb || 6} MB
+                {backendOverview?.memory?.rss_mb ?? '--'} MB
               </span>
               <span className="text-[10px] text-[#00A971] font-mono">
-                Heap: {backendOverview?.memory?.heap_used_mb || 0} MB
+                Heap: {backendOverview?.memory?.heap_used_mb ?? '--'} MB
               </span>
             </div>
           </div>
 
           <div className="border-r border-white/10 pr-3 last:border-r-0">
             <span className="text-[11px] text-slate-400 block mb-1">
-              {language === 'zh' ? 'Go 引擎运行时间' : 'Go Process Uptime'}
+              {isGoRuntime
+                ? language === 'zh' ? 'Go 引擎运行时间' : 'Go Process Uptime'
+                : language === 'zh' ? '控制面运行时长' : 'Control Plane Uptime'}
             </span>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-bold font-mono tabular-nums text-[#00A971]">
-                {backendOverview?.server?.uptime_seconds || 120}s
+                {backendOverview?.server?.uptime_seconds ?? '--'}s
               </span>
-              <span className="text-[10px] text-slate-400 font-mono">PID {backendOverview?.server?.pid || 1}</span>
+              <span className="text-[10px] text-slate-400 font-mono">PID {backendOverview?.server?.pid ?? '--'}</span>
             </div>
           </div>
 
@@ -270,20 +314,26 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
               {language === 'zh' ? 'RESTful 接口注册数' : 'RESTful Routes'}
             </span>
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono tabular-nums text-white">{routes.length || 34}</span>
+              <span className="text-lg font-bold font-mono tabular-nums text-white">{routes.length || 0}</span>
               <span className="text-[10px] text-slate-400">Endpoints</span>
             </div>
           </div>
 
           <div>
             <span className="text-[11px] text-slate-400 block mb-1">
-              {language === 'zh' ? '并发协程调度 (Goroutines)' : 'Go Goroutines & Workers'}
+              {isGoRuntime
+                ? language === 'zh' ? '并发协程调度 (Goroutines)' : 'Go Goroutines & Workers'
+                : language === 'zh' ? '并发执行工作池' : 'Worker Pool & Concurrency'}
             </span>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-bold font-mono tabular-nums text-sky-300">
-                {backendOverview?.server?.goroutines || 5}
+                {isGoRuntime
+                  ? backendOverview?.server?.goroutines ?? '--'
+                  : backendOverview?.worker_pool?.active_workers ?? 4}
               </span>
-              <span className="text-[10px] text-slate-400 font-mono">CSP Channel Loop</span>
+              <span className="text-[10px] text-slate-400 font-mono">
+                {isGoRuntime ? 'CSP Channel Loop' : 'Express Async Event Loop'}
+              </span>
             </div>
           </div>
         </div>
@@ -306,7 +356,7 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
               activeSubTab === 'polyglot' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-[#00875A] border border-emerald-200'
             }`}
           >
-            Go 1.22+
+            {isGoRuntime ? 'Go Runtime' : 'Node TS + Go CI'}
           </span>
         </button>
 
@@ -374,13 +424,27 @@ export const BackendConsoleView: React.FC<BackendConsoleViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 shadow-2xs">
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] text-[10px] font-mono font-bold">
-                NATIVE GOLANG CONTROL PLANE
+                {isGoRuntime ? 'NATIVE GOLANG CONTROL PLANE' : 'EXPRESS TS RUNTIME + GO COMPANION'}
               </span>
               <span className="text-slate-300 text-xs">•</span>
-              <span className="text-xs text-slate-500 font-mono">Golang 1.22+ • CSP Goroutines • Client-Go Native</span>
+              <span className="text-xs text-slate-500 font-mono">
+                {isGoRuntime ? 'Golang 1.22+ • CSP Goroutines • Client-Go' : 'Node.js Express TS Gateway • Go 1.22+ Companion in backend-go/'}
+              </span>
             </div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight">{t.polyglotTitle}</h2>
-            <p className="text-xs text-slate-600 leading-relaxed max-w-4xl">{t.polyglotDesc}</p>
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+              {isGoRuntime
+                ? t.polyglotTitle
+                : language === 'zh'
+                  ? '双栈控制面协同能力 (Express TypeScript + backend-go)'
+                  : 'Dual-Stack Control Plane Capabilities (Express TypeScript + backend-go)'}
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed max-w-4xl">
+              {isGoRuntime
+                ? t.polyglotDesc
+                : language === 'zh'
+                  ? '前端由 React 19 SPA 驱动，实时运行态由 Express TypeScript 网关托管全量 RESTful/SSE 接口，同时 backend-go/ 目录保留 Go 1.22+ 控制面实现并在 CI 中独立编译验证。'
+                  : 'Active control plane runs on Node.js Express TypeScript hosting all REST/SSE endpoints, paired with Go 1.22+ service code compiled and tested in CI under backend-go/.'}
+            </p>
           </div>
 
           {/* 3 Core Architecture Pillar Cards */}

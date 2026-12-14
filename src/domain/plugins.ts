@@ -7,6 +7,8 @@
  * 3. Domestic Enterprise Connectors: Feishu (飞书), DingTalk (钉钉), WeCom (企业微信), Amap (高德)
  */
 
+import fs from 'fs';
+import path from 'path';
 import { ToolDefinition, RiskLevel } from '../contracts/types';
 import { DataSanitizer } from './sanitizer';
 import { validateExternalHttpsUrl } from './pluginOAuth';
@@ -93,9 +95,71 @@ export interface DomesticMessagePayload {
 export class PluginRegistry {
   private static plugins: Map<string, PluginItem> = new Map();
   private static secretVault: Map<string, string> = new Map();
+  private static persistFilePath: string | null = null;
+  public static lastSavedAt: string | null = null;
 
   static {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
     this.seedDefaults();
+    if (!isTestProcess) {
+      this.persistFilePath = path.resolve(process.cwd(), '.data', 'plugins-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public static getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      plugins_count: this.plugins.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public static loadFromDisk(customPath?: string): void {
+    const targetPath = customPath || this.persistFilePath;
+    if (!targetPath || !fs.existsSync(targetPath)) return;
+    try {
+      const raw = fs.readFileSync(targetPath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.plugins)) {
+        for (const p of data.plugins as PluginItem[]) {
+          if (p?.id) this.plugins.set(p.id, p);
+        }
+      }
+      if (data.secretVault && typeof data.secretVault === 'object') {
+        for (const [k, v] of Object.entries(data.secretVault)) {
+          if (typeof v === 'string') this.secretVault.set(k, v);
+        }
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public static saveToDisk(customPath?: string): void {
+    const targetPath = customPath || this.persistFilePath;
+    if (!targetPath) return;
+    try {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      const nowIso = new Date().toISOString();
+      const secretsObj: Record<string, string> = {};
+      for (const [k, v] of this.secretVault.entries()) secretsObj[k] = v;
+      const payload = {
+        saved_at: nowIso,
+        plugins: Array.from(this.plugins.values()),
+        secretVault: secretsObj,
+      };
+      fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = nowIso;
+    } catch {
+      // Non-fatal WAL write failure
+    }
   }
 
   public static seedDefaults() {
@@ -948,6 +1012,7 @@ export class PluginRegistry {
     p.tools.forEach((t) => {
       t.is_active = p.is_active;
     });
+    this.saveToDisk();
     return true;
   }
 
@@ -956,6 +1021,7 @@ export class PluginRegistry {
     if (!p) return false;
     p.config = { ...p.config, ...newConfig };
     p.is_configured = true;
+    this.saveToDisk();
     return true;
   }
 
@@ -1206,6 +1272,7 @@ export class PluginRegistry {
     };
 
     this.plugins.set(pluginItem.id, pluginItem);
+    this.saveToDisk();
     return pluginItem;
   }
 
@@ -1215,7 +1282,9 @@ export class PluginRegistry {
 
   public static deletePlugin(id: string): boolean {
     this.secretVault.delete(id);
-    return this.plugins.delete(id);
+    const deleted = this.plugins.delete(id);
+    if (deleted) this.saveToDisk();
+    return deleted;
   }
 }
 

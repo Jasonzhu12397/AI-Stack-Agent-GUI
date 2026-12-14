@@ -1318,3 +1318,214 @@ export function renderCloudInitForNode(
   };
 }
 
+export interface OfflineBundleNodeFileCheck {
+  filename: string;
+  relative_path: string;
+  expected_sha256: string;
+  actual_sha256: string;
+  size_bytes: number;
+  matched: boolean;
+}
+
+export interface OfflineDeploymentBundle {
+  schema_version: 'metal3.offline-deployment-bundle/v1';
+  bundle_id: string;
+  release_tag: string;
+  generated_at: string;
+  simulation_baseline: true;
+  zero_github_verified: boolean;
+  include_source_build: boolean;
+  bundle_sha256: string;
+  total_files: number;
+  total_size_bytes: number;
+  verification: OfflineRepoVerificationReport;
+  node_files_integrity: {
+    manifest_path: string;
+    checked_count: number;
+    all_matched: boolean;
+    files: OfflineBundleNodeFileCheck[];
+  };
+  release_lock: {
+    release_id: string;
+    kubernetes_version: string;
+    cluster_api_version: string;
+    metal3_capm3_version: string;
+    bmo_version: string;
+    ironic_version: string;
+    locked_binaries_count: number;
+    locked_binaries: Array<{ name: string; version: string; install_path: string; sha256_expected: string }>;
+  };
+  vendored_files_index: Array<{
+    id: string;
+    name: string;
+    relative_path: string;
+    category: OfflineRepoArtifact['category'];
+    size_bytes: number;
+    sha256: string;
+    zero_git_clone_verified: boolean;
+  }>;
+  deploy_entrypoint_script: string;
+  manifest_json: string;
+}
+
+export function buildOfflineDeploymentBundle(
+  options?: { include_source_build?: boolean; release_tag?: string },
+  repoRoot: string = process.cwd(),
+): OfflineDeploymentBundle {
+  const includeSourceBuild = options?.include_source_build !== false;
+  const releaseTag = String(options?.release_tag || 'v2.4.0-offline').trim() || 'v2.4.0-offline';
+  const generatedAt = new Date().toISOString();
+
+  const verification = verifyOfflineDeploymentReadiness(repoRoot);
+  const catalog = listVendoredOfflineArtifacts(repoRoot);
+  const allArtifacts = catalog.files;
+  const filteredArtifacts = includeSourceBuild
+    ? allArtifacts
+    : allArtifacts.filter((a) => a.category !== 'SOURCE_BUILD');
+
+  const vendoredFilesIndex = filteredArtifacts.map((a) => ({
+    id: a.id,
+    name: a.name,
+    relative_path: a.relative_path,
+    category: a.category,
+    size_bytes: a.size_bytes,
+    sha256: a.sha256,
+    zero_git_clone_verified: a.zero_git_clone_verified,
+  }));
+  const totalSizeBytes = vendoredFilesIndex.reduce((sum, item) => sum + item.size_bytes, 0);
+
+  // Verify real SHA-256 digests on disk for deploy/metal3-offline/node-files/SHA256SUMS
+  const nodeFilesDirRel = 'deploy/metal3-offline/node-files';
+  const sumsRel = `${nodeFilesDirRel}/SHA256SUMS`;
+  const nodeFileChecks: OfflineBundleNodeFileCheck[] = [];
+  try {
+    const sumsAbs = path.resolve(repoRoot, sumsRel);
+    if (fs.existsSync(sumsAbs)) {
+      const lines = fs
+        .readFileSync(sumsAbs, 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('#'));
+      for (const line of lines) {
+        const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line);
+        if (!match) continue;
+        const expected = match[1].toLowerCase();
+        const filename = match[2].trim();
+        const fileRel = `${nodeFilesDirRel}/${filename}`;
+        const fileAbs = path.resolve(repoRoot, fileRel);
+        if (fs.existsSync(fileAbs) && fs.statSync(fileAbs).isFile()) {
+          const buf = fs.readFileSync(fileAbs);
+          const actual = crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
+          nodeFileChecks.push({
+            filename,
+            relative_path: fileRel,
+            expected_sha256: expected,
+            actual_sha256: actual,
+            size_bytes: buf.length,
+            matched: expected === actual,
+          });
+        } else {
+          nodeFileChecks.push({
+            filename,
+            relative_path: fileRel,
+            expected_sha256: expected,
+            actual_sha256: 'MISSING_ON_DISK',
+            size_bytes: 0,
+            matched: false,
+          });
+        }
+      }
+    }
+  } catch {
+    // Keep non-fatal empty check list so caller sees all_matched=false if sums failed to load
+  }
+  const nodeFilesAllMatched = nodeFileChecks.length > 0 && nodeFileChecks.every((c) => c.matched);
+
+  // Parse release-lock.json
+  let releaseLockData: Record<string, any> = {};
+  try {
+    const lockAbs = path.resolve(repoRoot, 'deploy/metal3-offline/release-lock.json');
+    if (fs.existsSync(lockAbs)) {
+      releaseLockData = JSON.parse(fs.readFileSync(lockAbs, 'utf8'));
+    }
+  } catch {
+    releaseLockData = {};
+  }
+  const lockedBinaries = Array.isArray(releaseLockData.binaries)
+    ? releaseLockData.binaries.map((b: any) => ({
+        name: String(b.name || ''),
+        version: String(b.version || ''),
+        install_path: String(b.install_path || ''),
+        sha256_expected: String(b.sha256_expected || ''),
+      }))
+    : [];
+
+  const bundleDigestSeed = [
+    releaseTag,
+    ...vendoredFilesIndex.map((f) => `${f.relative_path}:${f.sha256}`),
+    ...nodeFileChecks.map((n) => `${n.filename}:${n.actual_sha256}`),
+  ].join('\n');
+  const bundleSha256 = crypto.createHash('sha256').update(bundleDigestSeed, 'utf8').digest('hex');
+  const bundleId = `bundle-metal3-${releaseTag.replace(/[^a-zA-Z0-9.-]/g, '-')}-${bundleSha256.slice(0, 8)}`;
+
+  const deployEntrypointScript = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `# AI-Agent-Stack Metal3 Offline Deployment Bundle Entrypoint (${bundleId})`,
+    `# Release Tag: ${releaseTag} | Bundle SHA-256: ${bundleSha256}`,
+    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+    'REPO_ROOT="${1:-${SCRIPT_DIR}}"',
+    '',
+    'echo "[1/4] Verifying /node_files SHA256SUMS lock..."',
+    '(cd "${REPO_ROOT}/deploy/metal3-offline/node-files" && sha256sum -c SHA256SUMS)',
+    '',
+    'echo "[2/4] Verifying 8 Release-Locked Kubernetes & Runtime Binaries..."',
+    'bash "${REPO_ROOT}/deploy/metal3-offline/scripts/download-and-verify-binaries.sh" --verify-only',
+    '',
+    'echo "[3/4] Packaging offline air-gapped tarball & local clusterctl repository..."',
+    'bash "${REPO_ROOT}/deploy/metal3-offline/scripts/package-offline-bundle.sh"',
+    '',
+    'echo "[4/4] Verifying packaged bundle & ready for offline Metal3 deploy..."',
+    'bash "${REPO_ROOT}/deploy/metal3-offline/scripts/verify-offline-bundle.sh"',
+    'echo "[DONE] Offline Bundle ready (${bundleSha256}) — deploy via bash deploy/metal3-offline/scripts/deploy-offline.sh"',
+  ].join('\n');
+
+  const manifestObject = {
+    schema_version: 'metal3.offline-deployment-bundle/v1' as const,
+    bundle_id: bundleId,
+    release_tag: releaseTag,
+    generated_at: generatedAt,
+    simulation_baseline: true as const,
+    zero_github_verified: !verification.git_clone_found && vendoredFilesIndex.every((f) => f.zero_git_clone_verified),
+    include_source_build: includeSourceBuild,
+    bundle_sha256: bundleSha256,
+    total_files: vendoredFilesIndex.length,
+    total_size_bytes: totalSizeBytes,
+    node_files_integrity: {
+      manifest_path: sumsRel,
+      checked_count: nodeFileChecks.length,
+      all_matched: nodeFilesAllMatched,
+      files: nodeFileChecks,
+    },
+    release_lock: {
+      release_id: String(releaseLockData.release_id || 'ai-agent-stack-v2.4.0-offline'),
+      kubernetes_version: String(releaseLockData.kubernetes_version || 'v1.31.2'),
+      cluster_api_version: String(releaseLockData.cluster_api_version || 'v1.8.4'),
+      metal3_capm3_version: String(releaseLockData.metal3_capm3_version || 'v1.8.0'),
+      bmo_version: String(releaseLockData.bmo_version || 'v0.7.1'),
+      ironic_version: String(releaseLockData.ironic_version || '26.1.0-offline'),
+      locked_binaries_count: lockedBinaries.length,
+      locked_binaries: lockedBinaries,
+    },
+    vendored_files_index: vendoredFilesIndex,
+  };
+
+  return {
+    ...manifestObject,
+    verification,
+    deploy_entrypoint_script: deployEntrypointScript,
+    manifest_json: JSON.stringify(manifestObject, null, 2),
+  };
+}
+
+

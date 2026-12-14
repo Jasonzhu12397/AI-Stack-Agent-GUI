@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Principal, UserMember, UserRole } from '../contracts/types';
 import { DEFAULT_ROLE_GRANTS } from './identity';
 import { validateExternalHttpsUrl } from './pluginOAuth';
@@ -164,6 +166,80 @@ export class UserAuthService {
   private sessions: Map<string, ActiveSessionRecord> = new Map();
   private attempts: Map<string, LoginAttemptRecord> = new Map();
   private oauthExchangeCodes: Map<string, PendingOAuthExchangeRecord> = new Map();
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
+
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    if (persistFilePath === null || (persistFilePath === undefined && isTestProcess)) {
+      this.persistFilePath = null;
+    } else {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'user-auth-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      accounts_count: this.accounts.size,
+      active_sessions_count: this.sessions.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.accounts)) {
+        for (const acc of data.accounts as RegisteredUserAccount[]) {
+          if (!acc?.id) continue;
+          this.accounts.set(acc.id, acc);
+          if (acc.email) this.emailIndex.set(acc.email.toLowerCase(), acc.id);
+          if (acc.phone) this.phoneIndex.set(acc.phone, acc.id);
+          if (acc.oauth_provider && acc.oauth_subject) {
+            this.oauthIndex.set(`${acc.oauth_provider}::${acc.oauth_subject}`, acc.id);
+          }
+        }
+      }
+      const now = Date.now();
+      if (Array.isArray(data.sessions)) {
+        for (const s of data.sessions as ActiveSessionRecord[]) {
+          if (s?.token && s.expires_at > now) {
+            this.sessions.set(s.token, s);
+          }
+        }
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+      const payload = {
+        saved_at: nowIso,
+        accounts: Array.from(this.accounts.values()),
+        sessions: Array.from(this.sessions.values()).filter((s) => s.expires_at > nowMs),
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = nowIso;
+    } catch {
+      // Non-fatal WAL write failure
+    }
+  }
 
   public toPrincipal(acc: RegisteredUserAccount, sessionId: string, authMethod: 'OIDC_MOCK' | 'LOCAL_DEV_IDENTITY' = 'OIDC_MOCK'): Principal {
     return {
@@ -210,6 +286,7 @@ export class UserAuthService {
       created_at: now,
       expires_at: expiresAt,
     });
+    this.saveToDisk();
     return { token, expires_at: new Date(expiresAt).toISOString() };
   }
 
@@ -220,6 +297,7 @@ export class UserAuthService {
     if (!sess) return null;
     if (sess.expires_at <= Date.now()) {
       this.sessions.delete(clean);
+      this.saveToDisk();
       return null;
     }
     const acc = this.accounts.get(sess.actor_id);
@@ -231,7 +309,9 @@ export class UserAuthService {
   }
 
   public revokeSession(token: string): boolean {
-    return this.sessions.delete(String(token || '').trim());
+    const deleted = this.sessions.delete(String(token || '').trim());
+    if (deleted) this.saveToDisk();
+    return deleted;
   }
 
   public getAccountById(actorId: string): RegisteredUserAccount | undefined {
@@ -248,6 +328,7 @@ export class UserAuthService {
         this.sessions.delete(tok);
       }
     }
+    this.saveToDisk();
   }
 
   public async sendOtp(

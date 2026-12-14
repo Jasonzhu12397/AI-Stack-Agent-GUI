@@ -15,6 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 interface OrgMembersViewProps {
   members: UserMember[];
@@ -42,6 +43,8 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
   const [newRole, setNewRole] = useState<UserRole>('APP_DEVELOPER');
   const [selectedProjects, setSelectedProjects] = useState<string[]>([projects[0]?.id || 'proj_infra_ops']);
   const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   // Security test status
   const [oidcTestResult, setOidcTestResult] = useState<any>(null);
@@ -56,6 +59,8 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
     e.preventDefault();
     if (!newName || !newEmail) return;
     setSubmitting(true);
+    setInviteError(null);
+    setActionError(null);
     try {
       await onInviteMember({
         name: newName,
@@ -66,20 +71,45 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
       setShowInviteModal(false);
       setNewName('');
       setNewEmail('');
+    } catch (err: any) {
+      setInviteError(err?.message || 'Failed to provision tenant member');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleRevoke = async (userId: string) => {
+    setActionError(null);
+    try {
+      await onRevokeMember(userId);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to revoke member role');
+    }
+  };
+
   const handleTestOidcProductionGuard = async () => {
     setTestingOidc(true);
+    setActionError(null);
     try {
-      const res = await fetch('/api/v1/auth/oidc/verify', {
+      const res = await apiFetch('/auth/oidc/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ env: 'production', provider: 'LOCAL_DEV_IDENTITY' }),
-      }).then((r) => r.json());
+        body: { env: 'production', provider: 'LOCAL_DEV_IDENTITY' },
+      });
       setOidcTestResult(res);
+    } catch (err: any) {
+      if (err?.code === 'OIDC_CONFIG_INVALID' || err?.status === 400 || err?.status === 403) {
+        setOidcTestResult({
+          rejected: true,
+          error: {
+            code: err.code || 'OIDC_CONFIG_INVALID',
+            message: err.message,
+            status: err.status,
+            request_id: err.request_id,
+          },
+        });
+      } else {
+        setActionError(err?.message || 'Failed to execute OIDC boundary test');
+      }
     } finally {
       setTestingOidc(false);
     }
@@ -177,6 +207,13 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
         </div>
       </div>
 
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
       {/* Members & RBAC Table */}
       <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
@@ -257,7 +294,7 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
                     <td className="px-4 py-3 text-right">
                       {isActive && (
                         <button
-                          onClick={() => onRevokeMember(m.id)}
+                          onClick={() => void handleRevoke(m.id)}
                           disabled={!canManageUsers || m.role === 'PLATFORM_ADMIN'}
                           className={`px-2.5 py-1 rounded text-[10px] font-mono transition ${
                             canManageUsers && m.role !== 'PLATFORM_ADMIN'
@@ -324,6 +361,11 @@ export const OrgMembersView: React.FC<OrgMembersViewProps> = ({
             </div>
 
             <form onSubmit={handleInvite} className="space-y-3 text-xs">
+              {inviteError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
+                  {inviteError}
+                </div>
+              )}
               <div>
                 <label className="block text-slate-700 mb-1">Full Name</label>
                 <input

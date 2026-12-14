@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ToolDefinition, Principal, ProjectInfo } from '../contracts/types';
-import { PluginItem } from '../domain/plugins';
+import type { PluginItem } from '../domain/plugins';
 import { GoogleMapsView } from './GoogleMapsView';
 import { WeatherPluginView } from './WeatherPluginView';
 import { DomesticConnectorsView } from './DomesticConnectorsView';
@@ -38,6 +38,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch } from '../utils/apiClient';
 
 interface IntegrationHubViewProps {
   tools: ToolDefinition[];
@@ -99,6 +100,8 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createSuccessMsg, setCreateSuccessMsg] = useState<string | null>(null);
   const [createErrorMsg, setCreateErrorMsg] = useState<string | null>(null);
+  const [hubError, setHubError] = useState<string | null>(null);
+  const [confirmDeletePluginId, setConfirmDeletePluginId] = useState<string | null>(null);
 
   // Form Fields
   const [formName, setFormName] = useState('');
@@ -118,25 +121,23 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const fetchPlugins = async () => {
     try {
-      const res = await fetch('/api/v1/plugins');
-      const json = await res.json();
+      const json = await apiFetch('/plugins');
       if (json.data) {
         setPlugins(json.data);
       }
-    } catch (e) {
-      console.error('Error fetching plugins:', e);
+    } catch (err: any) {
+      setHubError(err?.message || 'Failed loading plugins');
     }
   };
 
   const fetchPresets = async () => {
     try {
-      const res = await fetch('/api/v1/plugins/presets');
-      const json = await res.json();
+      const json = await apiFetch('/plugins/presets');
       if (json.data) {
         setPresets(json.data);
       }
-    } catch (e) {
-      console.error('Error fetching presets:', e);
+    } catch (err: any) {
+      setHubError(err?.message || 'Failed loading presets');
     }
   };
 
@@ -192,10 +193,9 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
         parsedArgs = JSON.parse(formSampleArgs);
       } catch (_) {}
 
-      const res = await fetch('/api/v1/plugins/create', {
+      const data = await apiFetch('/plugins/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           name: formName,
           name_zh: formNameZh,
           category: formCategory,
@@ -210,10 +210,9 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
           tool_description: formToolDesc,
           risk: formRisk,
           sample_args: parsedArgs,
-        }),
+        },
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      if (!data.success) {
         setCreateErrorMsg(
           data?.error?.message ||
             (language === 'zh'
@@ -236,26 +235,26 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
     }
   };
 
-  const handleDeletePlugin = async (pluginId: string, pluginName: string) => {
-    if (!confirm(language === 'zh' ? `确认移除自定义连接器 "${pluginName}"？` : `Delete custom connector "${pluginName}"?`)) {
-      return;
-    }
+  const handleDeletePlugin = async (pluginId: string) => {
+    setHubError(null);
     try {
-      await fetch(`/api/v1/plugins/${pluginId}`, { method: 'DELETE' });
+      await apiFetch(`/plugins/${pluginId}`, { method: 'DELETE' });
+      setConfirmDeletePluginId(null);
       await fetchPlugins();
       if (onRefresh) await onRefresh();
-    } catch (e) {
-      console.error('Delete plugin failed:', e);
+    } catch (err: any) {
+      setHubError(err?.message || (language === 'zh' ? '移除连接器失败' : 'Delete connector failed'));
     }
   };
 
   const handleTogglePlugin = async (pluginId: string) => {
+    setHubError(null);
     try {
-      await fetch(`/api/v1/plugins/${pluginId}/toggle`, { method: 'POST' });
+      await apiFetch(`/plugins/${pluginId}/toggle`, { method: 'POST' });
       await fetchPlugins();
       if (onRefresh) await onRefresh();
-    } catch (e) {
-      console.error(e);
+    } catch (err: any) {
+      setHubError(err?.message || (language === 'zh' ? '切换插件状态失败' : 'Toggle plugin failed'));
     }
   };
 
@@ -380,6 +379,18 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {hubError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+          <span>{hubError}</span>
+          <button
+            type="button"
+            onClick={() => setHubError(null)}
+            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Top Plugin Hub Navigation Tabs */}
       <div className="border-b border-slate-200 pb-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -647,13 +658,33 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
                         </span>
 
                         {isCustom && (
-                          <button
-                            onClick={() => handleDeletePlugin(plugin.id, plugin.name)}
-                            className="p-1 rounded bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 hover:border-rose-200 transition cursor-pointer"
-                            title={t.btnDeletePlugin}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          confirmDeletePluginId === plugin.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeletePlugin(plugin.id)}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                {language === 'zh' ? '确认删除' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePluginId(null)}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] cursor-pointer"
+                              >
+                                {language === 'zh' ? '取消' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePluginId(plugin.id)}
+                              className="p-1 rounded bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 hover:border-rose-200 transition cursor-pointer"
+                              title={t.btnDeletePlugin}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

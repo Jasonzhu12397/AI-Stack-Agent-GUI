@@ -111,6 +111,7 @@ async function startServer() {
         typeof req.headers.authorization === 'string' &&
         req.headers.authorization.toLowerCase().startsWith('bearer ');
       const handledDirectlyByNode =
+        targetPath.startsWith('/api/v1/health') ||
         targetPath.startsWith('/api/v1/agents') ||
         targetPath.startsWith('/api/v1/workflows') ||
         targetPath.startsWith('/api/v1/auth') ||
@@ -123,6 +124,10 @@ async function startServer() {
         targetPath.startsWith('/api/v1/files') ||
         targetPath.startsWith('/api/v1/knowledge') ||
         targetPath.startsWith('/api/v1/schedules') ||
+        targetPath.startsWith('/api/v1/quantum') ||
+        targetPath.startsWith('/api/v1/payments') ||
+        targetPath.startsWith('/api/v1/external-ai') ||
+        targetPath.startsWith('/api/v1/personal-agent') ||
         targetPath.startsWith('/api/v1/runs/run_chat_') ||
         targetPath.startsWith('/api/v1/runs/run_seed_chat_') ||
         targetPath.startsWith('/api/v1/metal3') ||

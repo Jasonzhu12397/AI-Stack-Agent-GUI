@@ -49,7 +49,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
 
   const statusTextColor =
     run.status === 'SUCCEEDED'
-      ? 'text-[#00875A]'
+      ? 'text-emerald-700'
       : run.status === 'FAILED'
       ? 'text-rose-600'
       : run.status === 'CANCELLED'
@@ -77,7 +77,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
           <button
             type="button"
             onClick={() => setExpandedSteps((v) => !v)}
-            className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-[#00875A] transition-colors"
+            className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-[#1D4ED8] transition-colors"
             title={isZh ? '展开或收起执行步骤' : 'Toggle execution steps'}
           >
             {expandedSteps ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
@@ -113,7 +113,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
             onClick={() => onOpenDetails(run)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-medium transition-colors whitespace-nowrap"
           >
-            <span>{isZh ? '任务详情' : 'Task Details'}</span>
+            <span>{isZh ? '执行追踪' : 'Run Trace'}</span>
             <ExternalLink className="w-3 h-3" />
           </button>
         </div>
@@ -127,7 +127,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
               <div className="flex items-start gap-2 min-w-0">
                 <span className="mt-0.5 shrink-0">
                   {step.status === 'SUCCEEDED' ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#00A971]" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#2563EB]" />
                   ) : step.status === 'FAILED' || step.status === 'CANCELLED' ? (
                     <XCircle className="w-3.5 h-3.5 text-slate-400" />
                   ) : step.status === 'WAITING_CONFIRMATION' ? (
@@ -166,7 +166,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
             className="flex items-center gap-1.5 text-xs text-slate-700 hover:text-slate-900 transition-colors"
           >
             {expandedTools ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            <Wrench className="w-3.5 h-3.5 text-[#00A971]" />
+            <Wrench className="w-3.5 h-3.5 text-[#2563EB]" />
             <span>{isZh ? `工具与技能调用 (${run.tool_calls.length})` : `Tool & Skill Calls (${run.tool_calls.length})`}</span>
           </button>
 
@@ -186,7 +186,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
                   </div>
                   <div className="text-[11px] text-slate-600">{tc.purpose}</div>
                   {tc.result_summary && (
-                    <div className="text-[11px] text-[#00875A] font-mono break-words">
+                    <div className="text-[11px] text-emerald-700 font-mono break-words">
                       {tc.result_summary}
                     </div>
                   )}

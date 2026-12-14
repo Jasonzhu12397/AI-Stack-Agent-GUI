@@ -8,6 +8,7 @@ import {
   verifyOfflineDeploymentReadiness,
   renderCloudInitForNode,
   getMetal3SourceBuildPlan,
+  buildOfflineDeploymentBundle,
 } from './metal3OfflineRepo';
 import { apiRouter } from '../server/api';
 
@@ -229,3 +230,47 @@ test('Metal3 offline deployment API endpoints, cloud-init render/push, and RBAC 
     server.close();
   }
 });
+
+test('buildOfflineDeploymentBundle verifies real /node_files SHA256SUMS on disk and API enforces HOST_MANAGE RBAC', async () => {
+  const bundle = buildOfflineDeploymentBundle({ release_tag: 'v2.4.0-ci', include_source_build: true }, process.cwd());
+  assert.equal(bundle.schema_version, 'metal3.offline-deployment-bundle/v1');
+  assert.equal(bundle.zero_github_verified, true);
+  assert.equal(bundle.node_files_integrity.all_matched, true);
+  assert.equal(bundle.node_files_integrity.checked_count, 3);
+  assert.match(bundle.bundle_sha256, /^[0-9a-f]{64}$/);
+  assert.ok(bundle.deploy_entrypoint_script.includes('sha256sum -c SHA256SUMS'));
+  assert.ok(bundle.manifest_json.includes(bundle.bundle_id));
+
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const deniedRes = await fetch(`${baseUrl}/metal3/deploy/offline-bundle/build`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-ID': 'usr_security_approver',
+      },
+      body: JSON.stringify({ release_tag: 'v2.4.0-denied' }),
+    });
+    assert.equal(deniedRes.status, 403);
+    const deniedJson: any = await deniedRes.json();
+    assert.equal(deniedJson.error.code, 'FORBIDDEN');
+
+    const okRes = await fetch(`${baseUrl}/metal3/deploy/offline-bundle/build`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-ID': 'usr_platform_admin',
+      },
+      body: JSON.stringify({ release_tag: 'v2.4.0-bundle-api', include_source_build: true }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson: any = await okRes.json();
+    assert.equal(okJson.success, true);
+    assert.equal(okJson.data.node_files_integrity.all_matched, true);
+    assert.equal(okJson.data.node_files_integrity.checked_count, 3);
+    assert.ok(okJson.build_job && okJson.build_job.kind === 'OFFLINE_BUNDLE');
+  } finally {
+    server.close();
+  }
+});
+

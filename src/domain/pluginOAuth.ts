@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Principal } from '../contracts/types';
 import { PluginRegistry } from './plugins';
 import { globalUserAuthService } from './userAuth';
@@ -227,10 +229,74 @@ export class PluginOAuthManager {
   private clientOverrides: Map<string, OAuthClientOverride> = new Map();
   private pendingStates: Map<string, PendingOAuthState> = new Map();
   private tokenVault: Map<string, StoredOAuthToken> = new Map();
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
 
-  constructor() {
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    this.persistFilePath = null;
     for (const spec of DEFAULT_OAUTH_PROVIDERS) {
       this.providers.set(spec.plugin_id, spec);
+    }
+    if (!(persistFilePath === null || (persistFilePath === undefined && isTestProcess))) {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'plugin-oauth-wal.json');
+      this.loadFromDisk();
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      client_overrides_count: this.clientOverrides.size,
+      tokens_count: this.tokenVault.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (data.clientOverrides && typeof data.clientOverrides === 'object') {
+        for (const [k, v] of Object.entries(data.clientOverrides)) {
+          if (v && typeof v === 'object') this.clientOverrides.set(k, v as OAuthClientOverride);
+        }
+      }
+      if (data.tokenVault && typeof data.tokenVault === 'object') {
+        for (const [k, v] of Object.entries(data.tokenVault)) {
+          if (v && typeof v === 'object') this.tokenVault.set(k, v as StoredOAuthToken);
+        }
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const nowIso = new Date().toISOString();
+      const overridesObj: Record<string, OAuthClientOverride> = {};
+      for (const [k, v] of this.clientOverrides.entries()) overridesObj[k] = v;
+      const tokensObj: Record<string, StoredOAuthToken> = {};
+      for (const [k, v] of this.tokenVault.entries()) tokensObj[k] = v;
+      const payload = {
+        saved_at: nowIso,
+        clientOverrides: overridesObj,
+        tokenVault: tokensObj,
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = nowIso;
+    } catch {
+      // Non-fatal WAL write failure
     }
   }
 
@@ -406,6 +472,7 @@ export class PluginOAuthManager {
       updated_at: new Date().toISOString(),
     };
     this.clientOverrides.set(pluginId, override);
+    this.saveToDisk();
     return { ok: true, updated: override };
   }
 
@@ -851,12 +918,14 @@ export class PluginOAuthManager {
       };
 
       this.tokenVault.set(this.vaultKey(pending.tenant_id, pending.actor_id, pending.plugin_id), stored);
+      this.saveToDisk();
 
       // Mark plugin configured cleanly (non-secret status only)
       const plugin = PluginRegistry.getPlugin(pending.plugin_id);
       if (plugin) {
         plugin.is_configured = true;
         plugin.is_active = true;
+        PluginRegistry.saveToDisk();
       }
 
       return {
@@ -930,6 +999,7 @@ export class PluginOAuthManager {
     existing.obtained_at = new Date().toISOString();
     existing.expires_at = new Date(Date.now() + expiresIn * 1000).toISOString();
     this.tokenVault.set(key, existing);
+    this.saveToDisk();
     return { ok: true, expires_at: existing.expires_at };
   }
 
@@ -942,9 +1012,11 @@ export class PluginOAuthManager {
     }
     const key = this.vaultKey(principal.tenant_id, principal.actor_id, pluginId);
     const existed = this.tokenVault.delete(key);
+    this.saveToDisk();
     const plugin = PluginRegistry.getPlugin(pluginId);
     if (plugin && plugin.auth_type === 'OAUTH2') {
       plugin.is_configured = false;
+      PluginRegistry.saveToDisk();
     }
     if (!existed) {
       return { ok: false, status: 404, code: 'TOKEN_NOT_FOUND', message: 'No OAuth token exists for current principal and plugin.' };
@@ -1035,11 +1107,13 @@ export class PluginOAuthManager {
         obtained_at: new Date().toISOString(),
       };
       this.tokenVault.set(this.vaultKey(principal.tenant_id, principal.actor_id, pluginId), stored);
+      this.saveToDisk();
 
       const plugin = PluginRegistry.getPlugin(pluginId);
       if (plugin) {
         plugin.is_configured = true;
         plugin.is_active = true;
+        PluginRegistry.saveToDisk();
       }
 
       return {

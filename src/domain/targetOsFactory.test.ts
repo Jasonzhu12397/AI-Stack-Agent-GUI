@@ -5,9 +5,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { apiRouter } from '../server/api';
-import { globalMetal3Engine } from './metal3';
+import { Metal3Engine, globalMetal3Engine } from './metal3';
 import {
   TargetOsFactoryEngine,
   globalTargetOsFactoryEngine,
@@ -539,5 +542,215 @@ test('Site Network LLD Import, Validation, Dual-Spec Sync & System Default VLAN 
     server.close();
   }
 });
+
+test('TargetOsFactoryEngine & Metal3Engine persist built artifacts, build jobs, and managed images across Disk WAL reload', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-os-factory-'));
+  const osFactoryWal = path.join(tmpDir, 'target-os-factory-wal.json');
+  const metal3Wal = path.join(tmpDir, 'metal3-wal.json');
+
+  try {
+    const f1 = new TargetOsFactoryEngine(osFactoryWal);
+    const { artifact, build_job } = f1.triggerBuild({
+      distro: 'ubuntu-24.04',
+      profile: 'KUBEVIRT_TARGET_K8S_NODE',
+      version: 'v1.31.8-wal',
+      k8s_version: 'v1.31.8',
+      format: 'qcow2',
+      extra_packages: ['chrony', 'jq'],
+    });
+    assert.equal(f1.getStorageStatus().backend, 'file_wal');
+    assert.ok(artifact.sbom_packages.some((p) => p.name === 'jq'));
+
+    const m1 = new Metal3Engine(metal3Wal);
+    const podImg = m1.registerManagedImage({
+      name: 'wal-custom-pod-oci',
+      category: 'POD_CONTAINER',
+      format: 'oci-tar',
+      version: 'v2.9.9',
+      arch: 'amd64',
+      size_display: '220 MB',
+      source_uri: 'registry.metal3.local:5000/telco-cnf/wal-custom-pod:v2.9.9',
+      target_pool: 'pool2',
+      storage_class: 'none',
+      hugepages_required: true,
+      build_recipe: {
+        kind: 'POD_OCI',
+        base_image: 'registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04',
+        dockerfile_content: 'FROM registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04\nEXPOSE 8080',
+        build_command: 'buildah bud --network=none -t registry.metal3.local:5000/telco-cnf/wal-custom-pod:v2.9.9 .',
+        packages: ['iproute2'],
+        ports: [8080],
+        entrypoint: '/usr/local/bin/wal-custom-pod',
+      },
+    });
+    m1.performManagedImageAction(podImg.id, 'preheat');
+
+    // Reload from Disk WAL
+    const f2 = new TargetOsFactoryEngine(osFactoryWal);
+    assert.equal(f2.getStorageStatus().backend, 'file_wal');
+    const reloadedArt = f2.getArtifactById(artifact.id);
+    assert.ok(reloadedArt, 'OS Factory artifact should reload from WAL');
+    assert.equal(reloadedArt.version, 'v1.31.8-wal');
+    const reloadedJob = f2.getBuildJobById(build_job.id);
+    assert.ok(reloadedJob, 'OS Factory build job should reload from WAL');
+    assert.equal(reloadedJob.status, 'PASSED');
+
+    const bundle = f2.buildArtifactOfflineBundle(artifact.id, process.cwd());
+    assert.equal(bundle.schema_version, 'metal3.os-artifact-bundle/v1');
+    assert.equal(bundle.sbom_spdx_json.spdxVersion, 'SPDX-2.3');
+    assert.ok(bundle.dockerfile_content.includes('FROM '));
+    assert.ok(bundle.checksums_sha256.includes(artifact.sha256));
+
+    const m2 = new Metal3Engine(metal3Wal);
+    assert.equal(m2.getStorageStatus().backend, 'file_wal');
+    const reloadedPod = m2.managedImages.get(podImg.id);
+    assert.ok(reloadedPod, 'Managed Pod OCI image should reload from WAL');
+    assert.equal(reloadedPod.status, 'Preheated');
+    assert.equal(reloadedPod.build_recipe?.ports?.[0], 8080);
+
+    const podBundle = m2.buildManagedImageOfflineBundle(podImg.id);
+    assert.equal(podBundle.schema_version, 'metal3.image-offline-bundle/v1');
+    assert.equal(podBundle.zero_github_verified, true);
+    assert.ok(podBundle.deployment_yaml.includes('imagePullPolicy: Never'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('OS Factory Build Jobs, Offline Artifact/Image Bundles, Pod OCI Air-Gap Guard & NoCloud REST APIs', async () => {
+  globalTargetOsFactoryEngine.reset();
+  globalMetal3Engine.reset();
+  const app = createTestApp();
+  const server = app.listen(0);
+  const { port } = server.address() as any;
+
+  try {
+    // 1. Health endpoint reports target_os_factory_wal
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.ok(healthBody.components?.storage?.target_os_factory_wal);
+
+    // 2. Trigger OS Factory build -> verifies build_job & published_image_id linking
+    const buildRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/builds`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        distro: 'ubuntu-24.04',
+        profile: 'TARGET_BAREMETAL_OS',
+        version: 'v1.31.6-api',
+        k8s_version: 'v1.31.6',
+        format: 'qcow2',
+        extra_packages: ['chrony', 'nvme-cli'],
+      }),
+    });
+    assert.equal(buildRes.status, 200);
+    const buildBody = await buildRes.json();
+    const artifactId = buildBody.data.artifact.id;
+    const jobId = buildBody.data.build_job.id;
+    const publishedImageId = buildBody.data.published_image.id;
+    assert.equal(buildBody.data.artifact.published_image_id, publishedImageId);
+    assert.equal(buildBody.data.build_job.kind, 'OS_IMAGE');
+
+    // 3. List & inspect build jobs (+ 404 unknown job)
+    const jobsRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/builds?limit=25`);
+    assert.equal(jobsRes.status, 200);
+    const jobsBody = await jobsRes.json();
+    assert.ok(jobsBody.data.items.some((j: any) => j.id === jobId));
+
+    const singleJobRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/builds/${jobId}`);
+    assert.equal(singleJobRes.status, 200);
+    const singleJobBody = await singleJobRes.json();
+    assert.equal(singleJobBody.data.id, jobId);
+    assert.ok(Array.isArray(singleJobBody.data.logs) && singleJobBody.data.logs.length > 0);
+
+    const missingJobRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/builds/job-nonexistent-999`);
+    assert.equal(missingJobRes.status, 404);
+
+    // 4. Download OS Factory Artifact Offline Bundle & Image Center Bundle
+    const artBundleRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/artifacts/${artifactId}/bundle`);
+    assert.equal(artBundleRes.status, 200);
+    const artBundleBody = await artBundleRes.json();
+    assert.equal(artBundleBody.data.sbom_spdx_json.spdxVersion, 'SPDX-2.3');
+    assert.ok(artBundleBody.data.checksums_sha256.includes(buildBody.data.artifact.sha256));
+
+    const imgBundleRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/${publishedImageId}/bundle`);
+    assert.equal(imgBundleRes.status, 200);
+    const imgBundleBody = await imgBundleRes.json();
+    assert.equal(imgBundleBody.data.zero_github_verified, true);
+    assert.ok(imgBundleBody.data.deployment_yaml.includes('kind: Metal3MachineTemplate'));
+
+    // 5. Build custom Pod OCI image & verify Air-Gap block on public registries
+    const badPodRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/build-pod-oci`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'bad-public-pod',
+        base_image: 'docker.io/library/nginx:latest',
+      }),
+    });
+    assert.equal(badPodRes.status, 400);
+    const badPodBody = await badPodRes.json();
+    assert.equal(badPodBody.error.code, 'AIRGAP_GITHUB_BLOCKED');
+
+    const goodPodRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/build-pod-oci`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'quantum-edge-worker',
+        target_pool: 'pool2',
+        version: 'v2.7.0',
+        base_image: 'registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04',
+        packages: ['iproute2', 'ethtool', 'jq'],
+        ports: [8080, 9443],
+      }),
+    });
+    assert.equal(goodPodRes.status, 200);
+    const goodPodBody = await goodPodRes.json();
+    assert.equal(goodPodBody.data.category, 'POD_CONTAINER');
+    assert.equal(goodPodBody.data.build_recipe.ports[1], 9443);
+    assert.equal(goodPodBody.build_job.kind, 'POD_OCI');
+
+    const podBundleRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/${goodPodBody.data.id}/bundle`);
+    assert.equal(podBundleRes.status, 200);
+    const podBundleBody = await podBundleRes.json();
+    assert.ok(podBundleBody.data.deployment_yaml.includes('imagePullPolicy: Never'));
+
+    // 6. NoCloud Boot-Time validator REST API (valid + EPH leak violation)
+    const validNoCloudRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/nocloud/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vm_name: 'vnf-node-08',
+        profile: 'KUBEVIRT_TARGET_K8S_NODE',
+        distro: 'ubuntu-24.04',
+        ip_cidr: '10.250.10.88/24',
+        ntp_server: '10.240.10.20',
+      }),
+    });
+    assert.equal(validNoCloudRes.status, 200);
+    const validNoCloudBody = await validNoCloudRes.json();
+    assert.equal(validNoCloudBody.data.eph_identity_isolated, true);
+    assert.equal(validNoCloudBody.data.secret_name, 'cloudinit-vnf-node-08-nocloud');
+
+    const badNoCloudRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/nocloud/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vm_name: 'vnf-leak-test',
+        profile: 'KUBEVIRT_WORKLOAD_VNF',
+        distro: 'ubuntu-24.04',
+        ip_cidr: '10.250.10.89/24',
+        custom_cloud_init_extra: 'cat /etc/eph-bootstrap/eph-admin.conf',
+      }),
+    });
+    assert.equal(badNoCloudRes.status, 400);
+    const badNoCloudBody = await badNoCloudRes.json();
+    assert.equal(badNoCloudBody.error.code, 'NOCLOUD_POLICY_VIOLATION');
+  } finally {
+    server.close();
+  }
+});
+
 
 

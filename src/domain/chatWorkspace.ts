@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Principal } from '../contracts/types';
 import {
   AgentPlanStep,
@@ -18,7 +20,13 @@ import {
 import { DataSanitizer } from './sanitizer';
 import { globalMCPRegistry } from './telemetryAndMcp';
 import { globalMetal3Engine } from './metal3';
+import { globalPersonalAgentEngine } from './personalAgent';
 import { PluginRegistry } from './plugins';
+import {
+  deterministicSynthesizeFromPrompt,
+  runH2VqeSweep,
+  simulateQuantumCircuit,
+} from './quantumAgent';
 import {
   getFallbackCandidateDecisions,
   ModelRouteDecision,
@@ -207,8 +215,158 @@ export class ChatWorkspaceEngine {
   public schedules: Map<string, ScheduledTaskRecord> = new Map();
   public runs: Map<string, RunStreamState> = new Map();
 
-  constructor() {
+  private persistFilePath: string | null;
+  public lastSavedAt: string | null = null;
+  private schedulerTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(persistFilePath?: string | null) {
+    const isTestProcess =
+      process.env.NODE_ENV === 'test' ||
+      process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test');
+    this.persistFilePath = null;
     this.seed();
+    if (!(persistFilePath === null || (persistFilePath === undefined && isTestProcess))) {
+      this.persistFilePath = persistFilePath || path.resolve(process.cwd(), '.data', 'chat-workspace-wal.json');
+      this.loadFromDisk();
+      if (!isTestProcess) {
+        this.schedulerTimer = setInterval(() => {
+          this.processDueSchedules();
+        }, 60_000);
+        this.schedulerTimer.unref?.();
+      }
+    }
+  }
+
+  public getStorageStatus() {
+    return {
+      status: 'UP',
+      type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
+      file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
+      conversations_count: this.conversations.size,
+      schedules_count: this.schedules.size,
+      knowledge_collections_count: this.knowledgeCollections.size,
+      last_checkpoint_at: this.lastSavedAt,
+    };
+  }
+
+  public loadFromDisk(): void {
+    if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+      const data = JSON.parse(raw) as Record<string, any>;
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.conversations)) {
+        for (const c of data.conversations) if (c?.id) this.conversations.set(c.id, c);
+      }
+      if (data.messagesByConversation && typeof data.messagesByConversation === 'object') {
+        for (const [cid, msgs] of Object.entries(data.messagesByConversation)) {
+          if (Array.isArray(msgs)) {
+            this.messagesByConversation.set(cid, msgs as ChatMessage[]);
+            for (const m of msgs as ChatMessage[]) {
+              if (m.run_details && m.run_id && !this.runs.has(m.run_id)) {
+                this.runs.set(m.run_id, {
+                  run: m.run_details,
+                  conversationId: cid,
+                  messageId: m.id,
+                  events: [],
+                  nextSeq: 1,
+                  cancelled: m.run_details.status === 'CANCELLED',
+                  completed: m.run_details.status !== 'RUNNING',
+                  timers: [],
+                  listeners: new Set(),
+                });
+              }
+            }
+          }
+        }
+      }
+      if (Array.isArray(data.files)) {
+        for (const f of data.files) if (f?.file_id) this.files.set(f.file_id, f);
+      }
+      if (Array.isArray(data.knowledgeCollections)) {
+        for (const kc of data.knowledgeCollections) {
+          if (kc?.id) {
+            this.knowledgeCollections.set(kc.id, kc);
+            if (Array.isArray(kc.documents)) {
+              for (const doc of kc.documents) {
+                if (doc?.source_uri?.startsWith('kb://authored/')) {
+                  globalMCPRegistry.addKnowledgeDoc({
+                    id: doc.id,
+                    tenant_id: kc.tenant_id,
+                    project_id: kc.project_id,
+                    acl_groups: [...(kc.acl_roles || ['PLATFORM_ADMIN'])],
+                    title: doc.title,
+                    source_uri: doc.source_uri,
+                    tags: doc.tags || ['authored'],
+                    content: doc.excerpt || doc.title,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+      if (Array.isArray(data.schedules)) {
+        for (const s of data.schedules) if (s?.id) this.schedules.set(s.id, s);
+      }
+      this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
+    } catch {
+      // Ignore corrupt WAL
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+      const now = new Date().toISOString();
+      const msgsObj: Record<string, ChatMessage[]> = {};
+      for (const [cid, list] of this.messagesByConversation.entries()) {
+        msgsObj[cid] = list.slice(-100);
+      }
+      const payload = {
+        saved_at: now,
+        conversations: Array.from(this.conversations.values()).slice(0, 200),
+        messagesByConversation: msgsObj,
+        files: Array.from(this.files.values()).slice(0, 100),
+        knowledgeCollections: Array.from(this.knowledgeCollections.values()),
+        schedules: Array.from(this.schedules.values()),
+      };
+      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      this.lastSavedAt = now;
+    } catch {
+      // Non-fatal WAL flush warning
+    }
+  }
+
+  public processDueSchedules(nowMs = Date.now()): number {
+    let triggered = 0;
+    for (const sched of this.schedules.values()) {
+      if (sched.status !== 'ACTIVE') continue;
+      const dueAt = Date.parse(sched.next_run_at);
+      if (Number.isFinite(dueAt) && dueAt <= nowMs) {
+        const schedulerPrincipal: Principal = {
+          actor_id: sched.created_by || 'usr_platform_admin',
+          actor_name: 'Autonomous Scheduler',
+          actor_type: 'SYSTEM',
+          tenant_id: sched.tenant_id,
+          tenant_name: 'Acme Enterprise Global',
+          project_ids: [sched.project_id],
+          active_project_id: sched.project_id,
+          role: 'PLATFORM_ADMIN',
+          grants: ['*'],
+          auth_context: {
+            authenticated_at: new Date(nowMs).toISOString(),
+            auth_method: 'LOCAL_DEV_IDENTITY',
+            ip_address: '127.0.0.1',
+            session_id: 'sess_scheduler_daemon',
+          },
+        };
+        const res = this.runScheduleNow(schedulerPrincipal, sched.id);
+        if (!res.error) triggered++;
+      }
+    }
+    return triggered;
   }
 
   private seed() {
@@ -602,23 +760,26 @@ export class ChatWorkspaceEngine {
 
   public createConversation(
     principal: Principal,
-    params: { title?: string; mode?: ConversationMode; project_id?: string; execution_target?: string },
+    params: { title?: string; mode?: ConversationMode; project_id?: string; execution_target?: string; personal_agent_id?: string },
   ): ConversationRecord {
     const mode: ConversationMode = params.mode === 'task' ? 'task' : 'chat';
+    const personalProfile = globalPersonalAgentEngine.getActiveProfile(principal, params.personal_agent_id);
     const projectId = params.project_id && principal.project_ids.includes(params.project_id)
       ? params.project_id
-      : principal.active_project_id || 'proj_infra_ops';
+      : principal.active_project_id || personalProfile.preferred_project_id || 'proj_infra_ops';
     const id = `conv_${crypto.randomBytes(5).toString('hex')}`;
     const now = new Date().toISOString();
     const conv: ConversationRecord = {
       id,
-      title: (params.title || '').trim() || (mode === 'task' ? '新工作任务 · 未命名' : '新对话'),
+      title: (params.title || '').trim() || (mode === 'task' ? `${personalProfile.name} · 自主委派` : `${personalProfile.name} · 新建会话`),
       mode,
       tenant_id: principal.tenant_id,
       project_id: projectId,
-      execution_target: params.execution_target || (mode === 'task' ? 'target-control-plane' : 'external-ai'),
-      model_id: 'auto',
+      execution_target: params.execution_target || (mode === 'task' ? 'target-control-plane' : personalProfile.default_target_id || 'external-ai'),
+      model_id: personalProfile.default_model_id || 'auto',
       execution_mode: 'auto',
+      personal_agent_id: personalProfile.id,
+      personal_agent_name: personalProfile.name,
       archived: false,
       created_by: principal.actor_id,
       created_at: now,
@@ -632,6 +793,7 @@ export class ChatWorkspaceEngine {
     };
     this.conversations.set(id, conv);
     this.messagesByConversation.set(id, []);
+    this.saveToDisk();
     return conv;
   }
 
@@ -671,6 +833,7 @@ export class ChatWorkspaceEngine {
       conv.execution_target = patch.execution_target;
     }
     conv.updated_at = new Date().toISOString();
+    this.saveToDisk();
     return conv;
   }
 
@@ -682,6 +845,7 @@ export class ChatWorkspaceEngine {
     }
     this.conversations.delete(conversationId);
     this.messagesByConversation.delete(conversationId);
+    this.saveToDisk();
     return true;
   }
 
@@ -733,6 +897,7 @@ export class ChatWorkspaceEngine {
       content_base64: rawBase64,
     };
     this.files.set(fileId, rec);
+    this.saveToDisk();
     return { file: rec };
   }
 
@@ -812,6 +977,7 @@ export class ChatWorkspaceEngine {
       content,
     });
 
+    this.saveToDisk();
     return { collection: targetCol, document: docEntry };
   }
 
@@ -828,7 +994,76 @@ export class ChatWorkspaceEngine {
     kc.document_count = kc.documents.length;
     kc.last_synced_at = new Date().toISOString();
     globalMCPRegistry.removeKnowledgeDoc(docId);
+    this.saveToDisk();
     return true;
+  }
+
+  public getKnowledgeDocumentContent(
+    principal: Principal,
+    collectionId: string,
+    docId: string,
+  ): { collection: KnowledgeCollection; document: KnowledgeCollection['documents'][number]; content: string } | null {
+    const kc = this.knowledgeCollections.get(collectionId);
+    if (!kc || kc.tenant_id !== principal.tenant_id) return null;
+    if (!kc.acl_roles.includes(principal.role) && principal.role !== 'PLATFORM_ADMIN') return null;
+    const doc = kc.documents.find((d) => d.id === docId);
+    if (!doc) return null;
+    const ragDoc = globalMCPRegistry.getKnowledgeDoc(docId);
+    return {
+      collection: kc,
+      document: doc,
+      content: ragDoc?.content || doc.excerpt,
+    };
+  }
+
+  public updateKnowledgeDocument(
+    principal: Principal,
+    collectionId: string,
+    docId: string,
+    patch: { title?: string; content?: string; tags?: string[] },
+  ): { collection: KnowledgeCollection; document: KnowledgeCollection['documents'][number]; content: string } | null {
+    const kc = this.knowledgeCollections.get(collectionId);
+    if (!kc || kc.tenant_id !== principal.tenant_id) return null;
+    if (!kc.acl_roles.includes(principal.role) && principal.role !== 'PLATFORM_ADMIN') return null;
+    const doc = kc.documents.find((d) => d.id === docId);
+    if (!doc) return null;
+    if (!doc.source_uri.startsWith('kb://authored/')) {
+      throw new Error('Built-in baseline runbook documents are read-only.');
+    }
+
+    const nextTitle = patch.title !== undefined ? String(patch.title).trim() : doc.title;
+    const existingRag = globalMCPRegistry.getKnowledgeDoc(docId);
+    const nextContent =
+      patch.content !== undefined ? String(patch.content).trim() : (existingRag?.content || doc.excerpt);
+    if (!nextTitle || !nextContent) {
+      throw new Error('Document title and content cannot be empty.');
+    }
+
+    const nextTags = Array.isArray(patch.tags)
+      ? patch.tags.map((t) => String(t).trim()).filter(Boolean)
+      : doc.tags;
+    const now = new Date().toISOString();
+
+    doc.title = nextTitle;
+    doc.tags = nextTags.length > 0 ? nextTags : doc.tags;
+    doc.updated_at = now;
+    doc.excerpt = nextContent.length > 180 ? `${nextContent.slice(0, 177)}...` : nextContent;
+    kc.last_synced_at = now;
+    kc.index_status = 'INDEXED';
+
+    globalMCPRegistry.addKnowledgeDoc({
+      id: doc.id,
+      tenant_id: kc.tenant_id,
+      project_id: kc.project_id,
+      acl_groups: [...kc.acl_roles],
+      title: doc.title,
+      source_uri: doc.source_uri,
+      tags: doc.tags,
+      content: nextContent,
+    });
+
+    this.saveToDisk();
+    return { collection: kc, document: doc, content: nextContent };
   }
 
   public createKnowledgeCollection(
@@ -856,6 +1091,7 @@ export class ChatWorkspaceEngine {
       documents: [],
     };
     this.knowledgeCollections.set(id, col);
+    this.saveToDisk();
     return col;
   }
 
@@ -870,6 +1106,7 @@ export class ChatWorkspaceEngine {
       globalMCPRegistry.removeKnowledgeDoc(doc.id);
     }
     this.knowledgeCollections.delete(collectionId);
+    this.saveToDisk();
     return true;
   }
 
@@ -900,6 +1137,7 @@ export class ChatWorkspaceEngine {
       created_at: now.toISOString(),
     };
     this.schedules.set(id, rec);
+    this.saveToDisk();
     return rec;
   }
 
@@ -910,6 +1148,46 @@ export class ChatWorkspaceEngine {
     if (status === 'ACTIVE') {
       rec.next_run_at = new Date(Date.now() + 15 * 60_000).toISOString();
     }
+    this.saveToDisk();
+    return rec;
+  }
+
+  public updateSchedule(
+    principal: Principal,
+    scheduleId: string,
+    patch: {
+      name?: string;
+      prompt?: string;
+      cron?: string;
+      timezone?: string;
+      execution_target?: string;
+    },
+  ): ScheduledTaskRecord | null {
+    const rec = this.schedules.get(scheduleId);
+    if (!rec || rec.tenant_id !== principal.tenant_id) return null;
+    if (patch.name !== undefined) {
+      const n = String(patch.name).trim();
+      if (!n) throw new Error('Schedule name cannot be empty.');
+      rec.name = n;
+    }
+    if (patch.prompt !== undefined) {
+      const p = String(patch.prompt).trim();
+      if (!p) throw new Error('Schedule prompt cannot be empty.');
+      rec.prompt = p;
+    }
+    if (patch.cron !== undefined) {
+      const c = String(patch.cron).trim();
+      if (!c) throw new Error('Cron expression cannot be empty.');
+      rec.cron = c;
+    }
+    if (patch.timezone !== undefined && String(patch.timezone).trim()) {
+      rec.timezone = String(patch.timezone).trim();
+    }
+    if (patch.execution_target !== undefined && String(patch.execution_target).trim()) {
+      rec.execution_target = String(patch.execution_target).trim();
+    }
+    rec.next_run_at = new Date(Date.now() + 30 * 60_000).toISOString();
+    this.saveToDisk();
     return rec;
   }
 
@@ -917,6 +1195,7 @@ export class ChatWorkspaceEngine {
     const rec = this.schedules.get(scheduleId);
     if (!rec || rec.tenant_id !== principal.tenant_id) return false;
     this.schedules.delete(scheduleId);
+    this.saveToDisk();
     return true;
   }
 
@@ -956,6 +1235,7 @@ export class ChatWorkspaceEngine {
       rec.last_run_status = 'FAILED';
       rec.last_run_summary = result.error.message;
       rec.last_conversation_id = conv.id;
+      this.saveToDisk();
       return { schedule: rec, conversation: conv, error: { status: result.error.status, code: result.error.code, message: result.error.message } };
     }
 
@@ -965,6 +1245,7 @@ export class ChatWorkspaceEngine {
     rec.last_run_status = 'SUCCEEDED';
     rec.last_run_summary = `Dispatched run ${result.run?.run_id || 'exec'} -> ${conv.title} (${rec.execution_target})`;
     rec.next_run_at = new Date(Date.now() + 60 * 60_000).toISOString();
+    this.saveToDisk();
 
     return {
       schedule: rec,
@@ -986,6 +1267,7 @@ export class ChatWorkspaceEngine {
       skills?: string[];
       tools?: string[];
       execution_target?: string;
+      personal_agent_id?: string;
       confirmed_plan_hash?: string;
       request_id?: string;
     },
@@ -1093,9 +1375,21 @@ export class ChatWorkspaceEngine {
     existing.push(userMsg);
 
     // Update conversation title automatically if first message and still default title
-    if (existing.length === 1 && (conv.title === '新对话' || conv.title.startsWith('新工作任务'))) {
+    if (
+      existing.length === 1 &&
+      (conv.title === '新对话' ||
+        conv.title.endsWith('新建会话') ||
+        conv.title.endsWith('自主委派') ||
+        conv.title.startsWith('新工作任务'))
+    ) {
       conv.title = cleanContent.slice(0, 34) + (cleanContent.length > 34 ? '…' : '');
     }
+    const personalCtx = globalPersonalAgentEngine.buildPromptContext(
+      principal,
+      payload.personal_agent_id || conv.personal_agent_id,
+    );
+    conv.personal_agent_id = personalCtx.profile.id;
+    conv.personal_agent_name = personalCtx.profile.name;
     conv.project_id = projectId;
     conv.execution_target = targetId;
     conv.model_id = requestedModelId;
@@ -1133,6 +1427,51 @@ export class ChatWorkspaceEngine {
     }
     const toolCards = buildToolCards(cleanContent, requestedTools, skillsUsed, isDestructive, confirmationMissing, planHash);
 
+    const isQuantumSession =
+      personalCtx.profile.id === 'pa_qubit' ||
+      requestedTools.includes('quantum_circuit_simulate') ||
+      requestedTools.includes('quantum_vqe_optimize');
+    let quantumContextNote = '';
+    if (isQuantumSession && !isStandaloneGreeting(cleanContent) && !confirmationMissing) {
+      const synth = deterministicSynthesizeFromPrompt(cleanContent);
+      const qSim = simulateQuantumCircuit(synth.circuit, { shots: 1024, noise_depolarizing: 0 });
+      const includeVqe = /vqe|h2|氢|基态|hartree|能量/i.test(cleanContent);
+      const vqeRes = includeVqe ? runH2VqeSweep({ steps: 21, noise_depolarizing: 0, shots: 1024 }) : null;
+      if (!toolCards.some((t) => t.tool_id === 'quantum_circuit_simulate')) {
+        toolCards.push({
+          tool_call_id: `tc_q_${crypto.randomBytes(4).toString('hex')}`,
+          tool_id: 'quantum_circuit_simulate',
+          tool_name: 'Quantum Statevector Simulator (Qubit)',
+          purpose: synth.circuit.name,
+          args_summary: {
+            num_qubits: qSim.circuit.num_qubits,
+            gates_count: qSim.circuit.gates.length,
+            shots: qSim.shots,
+          },
+          status: 'PENDING',
+          risk_level: 'LOW',
+          result_summary: `S(ρ)=${qSim.entanglement_entropy_bits.toFixed(4)} bit · depth=${qSim.circuit_depth} · 2Q=${qSim.two_qubit_gate_count}`,
+        });
+      }
+      quantumContextNote = [
+        `\n[实时量子仿真基准读数 (simulation_baseline: true)]`,
+        `- 线路: ${qSim.circuit.name} (${qSim.circuit.num_qubits} qubits, depth=${qSim.circuit_depth}, 2Q gates=${qSim.two_qubit_gate_count})`,
+        `- 纠缠熵 S(ρ)=${qSim.entanglement_entropy_bits.toFixed(4)} bit, 纯度 Tr(ρ²)=${qSim.overall_purity.toFixed(4)}`,
+        `- 高概率测量基态: ${qSim.measurement_histogram
+          .slice()
+          .sort((a, b) => b.theoretical_prob - a.theoretical_prob)
+          .slice(0, 4)
+          .map((m) => `|${m.bitstring}⟩=${(m.theoretical_prob * 100).toFixed(1)}%`)
+          .join(', ')}`,
+        vqeRes
+          ? `- H₂ VQE 优化结果: R=${vqeRes.bond_length_angstrom} Å, θ*=${vqeRes.optimal_theta} rad, E_min=${vqeRes.ground_energy_hartree} Ha (Exact FCI=${vqeRes.exact_fci_hartree} Ha)`
+          : '',
+        `- OpenQASM 2.0:\n${qSim.openqasm_2}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
     const agentRole = isInfraDeploy
       ? targetId === 'eph-bootstrap'
         ? 'EPH-Agent'
@@ -1162,6 +1501,7 @@ export class ChatWorkspaceEngine {
       steps,
       tool_calls: toolCards,
       logs: [
+        `[${now}] [Personal Agent] active=${personalCtx.profile.name}(${personalCtx.profile.id}) autonomy=${personalCtx.profile.autonomy_level} memories=${personalCtx.relevantMemories.length}`,
         `[${now}] [Model Router] ${routeDecision.routingReason}`,
         `[${now}] [Model Router] request_id=${requestId} requested=${requestedModelId} routed=${routeDecision.selectedModelString} provider=${routeDecision.selectedProvider} mode=${conv.execution_mode} env_mode=${isInfraDeploy}`,
         `[${now}] [Target] execution_target=${targetId} project=${projectId}`,
@@ -1251,6 +1591,9 @@ export class ChatWorkspaceEngine {
         knowledgeRefs,
         skillsUsed,
         toolsUsed: requestedTools,
+        personalContextBlock: isStandaloneGreeting(cleanContent)
+          ? ''
+          : [personalCtx.promptBlock, quantumContextNote].filter(Boolean).join('\n'),
       });
       void this.executeRealLLMRun({
         state: streamState,
@@ -1266,8 +1609,11 @@ export class ChatWorkspaceEngine {
         knowledgeRefs,
         skillsUsed,
         toolsUsed: requestedTools,
+        personalAgentId: personalCtx.profile.id,
       });
     }
+
+    this.saveToDisk();
 
     return {
       user_message: userMsg,
@@ -1330,6 +1676,7 @@ export class ChatWorkspaceEngine {
     knowledgeRefs: KnowledgeReference[];
     skillsUsed: string[];
     toolsUsed: string[];
+    personalContextBlock?: string;
   }): string {
     const kbContextParts: string[] = [];
     if (ctx.knowledgeRefs.length > 0) {
@@ -1353,6 +1700,7 @@ export class ChatWorkspaceEngine {
     }
 
     const commonAttachmentsBlock = [
+      ctx.personalContextBlock ? `\n${ctx.personalContextBlock}` : '',
       kbContextParts.length > 0 ? `\n[已挂载知识库参考]\n${kbContextParts.join('\n')}` : '',
       skillContextParts.length > 0 ? `\n[已挂载技能上下文]\n${skillContextParts.join('\n')}` : '',
       ctx.toolsUsed.length > 0 ? `\n[已选择插件/工具]: ${ctx.toolsUsed.join(', ')}` : '',
@@ -1362,11 +1710,11 @@ export class ChatWorkspaceEngine {
 
     if (ctx.targetInfo.id === 'external-ai') {
       return [
-        `你是一个专业、聪明、友善的通用 AI 助手与全栈编程助手。`,
+        `你是一个专业、聪明、友善的 Personal Agent（专属个人智能助手与全栈编程代理）。`,
         `请严格遵守以下交互原则：`,
-        `1. 像市面上主流通用 AI 对话助手一样直接自然地与用户对话。`,
+        `1. 像一流 Personal Agent 一样自然直接地与用户协作。`,
         `2. 如果用户只是打招呼（如“你好”、“你好啊”、“hi”），请直接简洁友好地回应问候并询问需要什么帮助（例如：“你好！有什么我可以帮你的吗？”或“你好，我能为你做些什么？”），切勿主动提及或联想任何 Metal3、Kubernetes、OVS、Calico、EPH、检查清单、项目名称或平台内部名词。`,
-        `3. 遇到编程、修 Bug、报错分析、架构设计或通用知识问答，直接给出准确、清晰、可运行的答案或代码。`,
+        `3. 遇到编程、修 Bug、报错分析、架构设计或通用知识问答，优先参考个人长期记忆偏好，直接给出准确、清晰、可运行的答案或代码。`,
         `4. 严禁输出任何平台官僚模板套话（如“已处理来自项目 xxx 的请求”“零信任策略校验”）。`,
         `5. 使用与用户一致的语言作答。`,
         commonAttachmentsBlock,
@@ -1377,10 +1725,10 @@ export class ChatWorkspaceEngine {
 
     if (!ctx.isInfraDeploy) {
       return [
-        `你是一个专业、聪明且直接的通用 AI 助手与资深全栈/系统编程工程师。`,
+        `你是用户的 Personal Agent（资深全栈与系统架构专属智能代理）。`,
         `请严格遵守以下规则：`,
-        `1. 像市面上一流 AI 对话助手一样自然对话：遇到问候（如“你好”、“你好啊”）直接简洁友好地回应问候并询问今天需要处理什么问题（例如：“你好！请问有什么我可以帮你的？”），切勿提及 Metal3、OVS、Calico、EPH、Target-Agent 或项目名称等无关背景。`,
-        `2. 遇到任何编程、修 Bug、报错排查、算法或系统设计问题，直接深入分析根本原因并给出完整、高质量、可运行的 Markdown 代码修复方案。`,
+        `1. 自然直接地协作：遇到问候（如“你好”、“你好啊”）直接简洁友好地回应问候并询问今天需要处理什么问题（例如：“你好！请问有什么我可以帮你的？”），切勿提及 Metal3、OVS、Calico、EPH、Target-Agent 或项目名称等无关背景。`,
+        `2. 遇到任何编程、修 Bug、报错排查、算法或系统设计问题，结合已保存的长期记忆约束，直接深入分析根本原因并给出完整、高质量、可运行的 Markdown 代码修复方案。`,
         `3. 严禁输出诸如“已处理来自项目 xxx 的请求”“系统已完成零信任策略校验并生成可追踪执行记录”“模型路由决策”等官僚套话或固定模板。`,
         `4. 除非用户明确点名要求 EPH-Agent、Target-Agent 或 Metal3/BMH/chronyd 操作，否则不要输出任何裸金属运维或 EPH 引导流程。`,
         `5. 使用与用户一致的语言作答。`,
@@ -1451,6 +1799,7 @@ export class ChatWorkspaceEngine {
     knowledgeRefs: KnowledgeReference[];
     skillsUsed: string[];
     toolsUsed: string[];
+    personalAgentId?: string;
   }) {
     const { state, assistantMsg, conv, routeDecision } = params;
     const startMs = Date.now();
@@ -1526,6 +1875,8 @@ export class ChatWorkspaceEngine {
         isInfraDeploy: params.isInfraDeploy,
         attachments: params.attachments,
         knowledgeRefs: params.knowledgeRefs,
+        toolsUsed: params.toolsUsed,
+        personalAgentId: params.personalAgentId,
       });
       const chunks = splitTextForStreaming(sandboxText, 4);
       for (let idx = 0; idx < chunks.length; idx++) {
@@ -1649,6 +2000,8 @@ export class ChatWorkspaceEngine {
       conv.active_run_id = undefined;
       conv.updated_at = failAt;
 
+      this.saveToDisk();
+
       this.emitEvent(state, 'message.failed', {
         error_code: llmResult.code,
         message: llmResult.reason,
@@ -1708,6 +2061,8 @@ export class ChatWorkspaceEngine {
     conv.updated_at = doneAt;
     conv.last_message_preview = DataSanitizer.sanitizeString(assistantMsg.content).replace(/[#*`\n]/g, ' ').slice(0, 65);
 
+    this.saveToDisk();
+
     this.emitEvent(state, 'run.completed', {
       run_id: state.run.run_id,
       result: { status: 'SUCCEEDED', duration_ms: durationMs },
@@ -1764,6 +2119,8 @@ export class ChatWorkspaceEngine {
     }
     conv.active_run_id = undefined;
     conv.updated_at = now;
+
+    this.saveToDisk();
 
     this.emitEvent(state, 'run.cancelled', {
       run_id: runId,
@@ -1939,6 +2296,8 @@ function buildOfflineSandboxResponse(ctx: {
   isInfraDeploy: boolean;
   attachments: NonNullable<ChatMessage['attachments']>;
   knowledgeRefs: KnowledgeReference[];
+  toolsUsed?: string[];
+  personalAgentId?: string;
 }): string {
   if (ctx.isInfraDeploy) {
     const hosts = Array.from(globalMetal3Engine.hosts.values());
@@ -1968,8 +2327,47 @@ function buildOfflineSandboxResponse(ctx: {
 
   // General offline deterministic sandbox response (only used when Fake model is selected or zero live keys exist)
   if (/^(你好|hi|hello|hey|早上好|下午好|晚上好)/i.test(ctx.content.trim())) {
+    if (ctx.personalAgentId === 'pa_qubit') {
+      return '你好！我是 **Qubit · 量子计算 AI 架构师**。我可以帮你设计 1–6 比特量子线路、分析 Bell/GHZ 纠缠熵、运行 H₂ STO-3G VQE 变分基态扫描，或导出 OpenQASM 2.0 / Qiskit 代码。请告诉我你的量子计算需求！';
+    }
     return '你好！我是当前工作区的 AI 助手，随时可以帮你解答问题、编写或修复代码、排查报错或分析上传的文档。请问今天有什么可以帮到你？';
   }
+
+  const isQuantum =
+    ctx.personalAgentId === 'pa_qubit' ||
+    (ctx.toolsUsed || []).includes('quantum_circuit_simulate') ||
+    (ctx.toolsUsed || []).includes('quantum_vqe_optimize');
+  if (isQuantum) {
+    const synth = deterministicSynthesizeFromPrompt(ctx.content);
+    const sim = simulateQuantumCircuit(synth.circuit, { shots: 1024, noise_depolarizing: 0 });
+    const includeVqe = /vqe|h2|氢|基态|hartree|能量/i.test(ctx.content);
+    const vqe = includeVqe ? runH2VqeSweep({ steps: 25, noise_depolarizing: 0, shots: 1024 }) : null;
+    const topBasis = sim.measurement_histogram
+      .slice()
+      .sort((a, b) => b.theoretical_prob - a.theoretical_prob)
+      .slice(0, 4)
+      .map((m) => `\`|${m.bitstring}⟩\` (${(m.theoretical_prob * 100).toFixed(1)}%, ${m.counts}/${sim.shots} shots)`)
+      .join(' · ');
+
+    const lines = [
+      `### Qubit 量子态矢量仿真报告（\`simulation_baseline: true\`）`,
+      ``,
+      synth.analysis,
+      ``,
+      `- **合成线路**：\`${sim.circuit.name}\`（${sim.circuit.num_qubits} qubits · 深度 ${sim.circuit_depth} · 双比特门 ${sim.two_qubit_gate_count}）`,
+      `- **态矢量统计**：二分纠缠熵 \`S(ρ) = ${sim.entanglement_entropy_bits.toFixed(4)} bit\` · 纯度 \`Tr(ρ²) = ${sim.overall_purity.toFixed(4)}\``,
+      `- **测量概率分布**：${topBasis}`,
+      vqe
+        ? `- **H₂ STO-3G VQE 优化**（$R=${vqe.bond_length_angstrom}$ Å）：最优角 $\\theta^* = ${vqe.optimal_theta}$ rad，变分基态能量 \`${vqe.ground_energy_hartree} Ha\`（Exact FCI \`${vqe.exact_fci_hartree} Ha\`）`
+        : '',
+      ``,
+      '```qasm',
+      sim.openqasm_2,
+      '```',
+    ].filter(Boolean);
+    return DataSanitizer.sanitizeString(lines.join('\n'));
+  }
+
   return '当前运行在本地确定性策略沙箱（Deterministic Policy Sandbox）。如需由云端大模型进行深度对话或代码生成，请在服务端配置 `GEMINI_API_KEY` / `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` 并选择对应模型或 `Auto`。';
 }
 

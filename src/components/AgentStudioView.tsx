@@ -15,6 +15,7 @@ import {
   Shield,
   Layers,
   X,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
@@ -23,8 +24,10 @@ interface AgentStudioViewProps {
   agents: AgentDefinition[];
   tools: ToolDefinition[];
   models: ModelConfig[];
+  runs?: Run[];
   onUpdateAgent: (id: string, draft: any) => Promise<void>;
   onPublishAgent: (id: string) => Promise<void>;
+  onRollbackAgent?: (id: string, version: string) => Promise<void>;
   onRunAgent: (id: string, inputQuery: string) => Promise<Run | null>;
   onCreateAgent: (name: string, description: string) => Promise<AgentDefinition | null>;
   onDeleteAgent?: (id: string) => Promise<void>;
@@ -35,8 +38,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   agents,
   tools,
   models,
+  runs = [],
   onUpdateAgent,
   onPublishAgent,
+  onRollbackAgent,
   onRunAgent,
   onCreateAgent,
   onDeleteAgent,
@@ -47,11 +52,14 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [selectedAgentId, setSelectedAgentId] = useState<string>(agents[0]?.id || '');
   const agent = agents.find(a => a.id === selectedAgentId) || agents[0];
 
+  const [agentName, setAgentName] = useState(agent?.name || '');
+  const [agentDesc, setAgentDesc] = useState(agent?.description || '');
   const [prompt, setPrompt] = useState(agent?.current_draft.system_prompt || '');
   const [modelId, setModelId] = useState(agent?.current_draft.model_id || 'fake_fast_model');
   const [whitelist, setWhitelist] = useState<string[]>(agent?.current_draft.tool_whitelist || []);
   const [maxSteps, setMaxSteps] = useState(agent?.current_draft.max_steps || 5);
   const [budgetLimit, setBudgetLimit] = useState(agent?.current_draft.budget_limit_usd || 1.0);
+  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(null);
 
   const [inputQuery, setInputQuery] = useState(
     'Calculate memory shortfall for 16 nodes and check diagnostic database'
@@ -66,6 +74,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [creatingAgent, setCreatingAgent] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [deletingAgent, setDeletingAgent] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (!agents.some((a) => a.id === selectedAgentId) && agents[0]?.id) {
@@ -73,16 +82,18 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
     }
   }, [agents, selectedAgentId]);
 
-  // Sync state if selected agent changes
+  // Sync state if selected agent changes or gets updated
   React.useEffect(() => {
     if (agent) {
+      setAgentName(agent.name);
+      setAgentDesc(agent.description);
       setPrompt(agent.current_draft.system_prompt);
       setModelId(agent.current_draft.model_id);
       setWhitelist(agent.current_draft.tool_whitelist);
       setMaxSteps(agent.current_draft.max_steps);
       setBudgetLimit(agent.current_draft.budget_limit_usd);
     }
-  }, [selectedAgentId, agent?.id]);
+  }, [selectedAgentId, agent?.id, agent?.updated_at]);
 
   const toggleToolWhitelist = (toolId: string) => {
     if (whitelist.includes(toolId)) {
@@ -94,37 +105,69 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
 
   const handleSaveDraft = async () => {
     if (!agent) return;
-    await onUpdateAgent(agent.id, {
-      system_prompt: prompt,
-      model_id: modelId,
-      tool_whitelist: whitelist,
-      max_steps: maxSteps,
-      budget_limit_usd: budgetLimit,
-    });
-    setSaveNotification(t.savedNotice);
-    setTimeout(() => setSaveNotification(''), 3000);
+    setActionError(null);
+    try {
+      await onUpdateAgent(agent.id, {
+        name: agentName.trim() || agent.name,
+        description: agentDesc.trim(),
+        current_draft: {
+          system_prompt: prompt,
+          model_id: modelId,
+          tool_whitelist: whitelist,
+          max_steps: maxSteps,
+          budget_limit_usd: budgetLimit,
+        },
+      });
+      setSaveNotification(t.savedNotice);
+      setTimeout(() => setSaveNotification(''), 3000);
+    } catch (err: any) {
+      setActionError(err?.message || (isZh ? '保存草稿失败' : 'Failed to save draft'));
+    }
   };
 
   const handlePublish = async () => {
     if (!agent) return;
     setIsPublishing(true);
+    setActionError(null);
     try {
       await onPublishAgent(agent.id);
       setSaveNotification(t.publishedNotice);
       setTimeout(() => setSaveNotification(''), 4000);
+    } catch (err: any) {
+      setActionError(err?.message || (isZh ? '发布不可变版本失败' : 'Failed to publish release'));
     } finally {
       setIsPublishing(false);
     }
   };
 
+  const handleRollbackVersion = async (version: string) => {
+    if (!agent || !onRollbackAgent) return;
+    setRollingBackVersion(version);
+    setActionError(null);
+    try {
+      await onRollbackAgent(agent.id, version);
+      setSaveNotification(isZh ? `已切换激活版本 ${version}` : `Activated release ${version}`);
+      setTimeout(() => setSaveNotification(''), 3500);
+    } catch (err: any) {
+      setActionError(err?.message || (isZh ? '回滚激活版本失败' : 'Failed to activate release'));
+    } finally {
+      setRollingBackVersion(null);
+    }
+  };
+
+  const agentRunHistory = runs.filter((r) => r.target_type === 'AGENT' && r.target_id === agent?.id).slice(0, 6);
+
   const handleExecute = async () => {
     if (!agent) return;
     setIsRunning(true);
+    setActionError(null);
     try {
       const run = await onRunAgent(agent.id, inputQuery);
       if (run) {
         setActiveRun(run);
       }
+    } catch (err: any) {
+      setActionError(err?.message || (isZh ? '执行智能体失败' : 'Failed to execute agent'));
     } finally {
       setIsRunning(false);
     }
@@ -248,6 +291,18 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
       </div>
 
       {/* Main Grid: Editor on Left, Playground on Right */}
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-rose-500 hover:text-rose-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Draft Configuration */}
         <div className="lg:col-span-7 space-y-4">
@@ -257,6 +312,31 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
                 {t.draftStatus}
               </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isZh ? '智能体名称' : 'Agent Name'}
+                </label>
+                <input
+                  type="text"
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#00A971]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isZh ? '职责描述' : 'Description'}
+                </label>
+                <input
+                  type="text"
+                  value={agentDesc}
+                  onChange={(e) => setAgentDesc(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#00A971]"
+                />
+              </div>
             </div>
 
             {/* System Prompt */}
@@ -293,7 +373,13 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                             .replace('(智能自动路由)', '(Smart Routing)');
                     return (
                       <option key={m.id} value={m.id}>
-                        {displayName} ({m.is_fake ? 'Fake' : 'Live'})
+                        {displayName} (
+                        {m.is_fake
+                          ? isZh ? '沙箱' : 'Sandbox'
+                          : m.configured
+                            ? isZh ? '实时就绪' : 'Live Ready'
+                            : isZh ? '未配密钥/沙箱降级' : 'Unconfigured / Fallback'}
+                        )
                       </option>
                     );
                   })}
@@ -339,26 +425,25 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                   const isChecked = whitelist.includes(tItem.id);
                   const isHighRisk = tItem.risk === 'HIGH' || tItem.risk === 'CRITICAL';
                   return (
-                    <div
+                    <label
                       key={tItem.id}
-                      onClick={() => toggleToolWhitelist(tItem.id)}
                       className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition ${
                         isChecked
                           ? 'bg-emerald-50 border-[#00A971] text-[#00875A]'
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
+                      <span className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => {}}
+                          onChange={() => toggleToolWhitelist(tItem.id)}
                           className="rounded border-slate-300 text-[#00A971] focus:ring-0"
                         />
                         <span className="font-medium text-slate-800 truncate">{tItem.name}</span>
-                      </div>
+                      </span>
                       <span
-                        className={`text-[9px] font-mono px-1 py-0.5 rounded ${
+                        className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${
                           isHighRisk
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : 'bg-white text-slate-500 border border-slate-200'
@@ -366,7 +451,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                       >
                         {tItem.risk}
                       </span>
-                    </div>
+                    </label>
                   );
                 })}
               </div>
@@ -384,27 +469,51 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             </div>
 
             <div className="space-y-2">
-              {agent?.published_versions?.map((v) => (
-                <div
-                  key={v.version}
-                  className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-center justify-between"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-[#3B5F82] font-mono">{v.version}</span>
-                      <span className="text-[10px] text-slate-500">by {v.published_by}</span>
+              {agent?.published_versions
+                ?.slice()
+                .reverse()
+                .map((v) => {
+                  const isCurrentActive = v.version === agent.active_version;
+                  return (
+                    <div
+                      key={v.version}
+                      className={`p-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                        isCurrentActive ? 'bg-emerald-50/40 border-[#00A971]/60' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#3B5F82] font-mono">{v.version}</span>
+                          <span className="text-[10px] text-slate-500">by {v.published_by}</span>
+                          {isCurrentActive && (
+                            <span className="text-[10px] font-mono text-[#00875A] font-semibold">
+                              ● ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          Hash: {v.snapshot.snapshot_hash}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {onRollbackAgent && !isCurrentActive && (
+                          <button
+                            type="button"
+                            disabled={rollingBackVersion === v.version}
+                            onClick={() => void handleRollbackVersion(v.version)}
+                            className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3 text-[#3B5F82]" />
+                            <span>{rollingBackVersion === v.version ? '...' : isZh ? '回滚激活' : 'Activate'}</span>
+                          </button>
+                        )}
+                        <span className="text-[10px] text-[#00875A] font-mono bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          {t.lockedBadge}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                      Hash: {v.snapshot.snapshot_hash}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] text-[#00875A] font-mono bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                      {t.lockedBadge}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                  );
+                })}
               {(!agent?.published_versions || agent.published_versions.length === 0) && (
                 <div className="text-xs text-slate-400 italic p-2">
                   {t.noReleases}
@@ -461,8 +570,19 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
             {activeRun && (
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                  <div className="text-xs font-semibold text-slate-800">
-                    {t.runOutputTitle}: <span className="font-mono text-[#3B5F82]">{activeRun.id}</span>
+                  <div className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                    <span>
+                      {t.runOutputTitle}: <span className="font-mono text-[#3B5F82]">{activeRun.id}</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                        activeRun.execution_mode === 'live'
+                          ? 'bg-sky-50 text-sky-700 border-sky-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {activeRun.execution_mode === 'live' ? 'LIVE LLM' : 'MOCK SANDBOX'}
+                    </span>
                   </div>
                   <span
                     className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
@@ -532,6 +652,42 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 )}
               </div>
             )}
+
+            {/* Agent Historical Runs */}
+            <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                <span>{isZh ? `历史执行记录 (${agentRunHistory.length})` : `Agent Run History (${agentRunHistory.length})`}</span>
+                <span className="text-[10px] font-mono text-slate-400">{agent?.id}</span>
+              </div>
+              {agentRunHistory.length === 0 ? (
+                <div className="text-[11px] text-slate-400 italic">
+                  {isZh ? '暂无该智能体的历史执行记录。' : 'No recorded runs for this agent yet.'}
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {agentRunHistory.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setActiveRun(r)}
+                      className={`w-full text-left p-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 cursor-pointer transition ${
+                        activeRun?.id === r.id
+                          ? 'border-[#00A971] bg-emerald-50/50'
+                          : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="font-mono text-slate-800 truncate">{r.id}</span>
+                      <span className="flex items-center gap-2 shrink-0 font-mono text-[10px] tabular-nums">
+                        <span className="text-slate-500">{r.target_version}</span>
+                        <span className={r.state === 'SUCCEEDED' ? 'text-[#00875A] font-semibold' : 'text-amber-700 font-semibold'}>
+                          {r.state}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

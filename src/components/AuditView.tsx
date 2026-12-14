@@ -9,6 +9,7 @@ import {
   Clock,
   Terminal,
   Lock,
+  Download,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -17,10 +18,25 @@ interface AuditViewProps {
 }
 
 export const AuditView: React.FC<AuditViewProps> = ({ audits }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isZh = language === 'zh';
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEventType, setSelectedEventType] = useState('ALL');
   const [inspectedEvent, setInspectedEvent] = useState<AuditEvent | null>(null);
+
+  const eventTypes = Array.from(
+    new Set([
+      'RUN_CREATED',
+      'POLICY_EVALUATION',
+      'APPROVAL_DECIDED',
+      'AGENT_PUBLISHED',
+      'WORKFLOW_PUBLISHED',
+      'TOOL_INVOKED',
+      'EMERGENCY_TOOL_DISABLE',
+      'CONFIG_UPDATED',
+      ...audits.map((a) => a.event_type),
+    ]),
+  ).sort();
 
   const filteredAudits = audits.filter((ev) => {
     const matchesSearch =
@@ -33,6 +49,34 @@ export const AuditView: React.FC<AuditViewProps> = ({ audits }) => {
 
     return matchesSearch && matchesType;
   });
+
+  const handleExportAudit = (format: 'json' | 'csv') => {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    let content = '';
+    let mime = 'application/json;charset=utf-8';
+    if (format === 'json') {
+      content = JSON.stringify(filteredAudits, null, 2);
+    } else {
+      mime = 'text/csv;charset=utf-8';
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = ['timestamp', 'trace_id', 'actor_name', 'actor_role', 'event_type', 'target_resource', 'status', 'summary'];
+      const rows = filteredAudits.map((ev) =>
+        [ev.timestamp, ev.trace_id, ev.actor_name, ev.actor_role, ev.event_type, ev.target_resource, ev.status, ev.summary]
+          .map(esc)
+          .join(','),
+      );
+      content = [header.join(','), ...rows].join('\n');
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `audit-trail-${stamp}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   return (
     <div className="space-y-6">
@@ -56,7 +100,7 @@ export const AuditView: React.FC<AuditViewProps> = ({ audits }) => {
         </div>
       </div>
 
-      {/* Filters & Search */}
+      {/* Filters, Search & Compliance Export */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -69,21 +113,40 @@ export const AuditView: React.FC<AuditViewProps> = ({ audits }) => {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
           <span className="text-xs text-slate-500 font-mono">{t.filterEventType}</span>
           <select
+            aria-label={t.filterEventType}
             value={selectedEventType}
             onChange={(e) => setSelectedEventType(e.target.value)}
             className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-[#00A971]"
           >
-            <option value="ALL">All Event Types</option>
-            <option value="RUN_CREATED">RUN_CREATED</option>
-            <option value="POLICY_EVALUATION">POLICY_EVALUATION</option>
-            <option value="APPROVAL_DECIDED">APPROVAL_DECIDED</option>
-            <option value="AGENT_PUBLISHED">AGENT_PUBLISHED</option>
-            <option value="EMERGENCY_TOOL_DISABLE">EMERGENCY_TOOL_DISABLE</option>
-            <option value="CONFIG_UPDATED">CONFIG_UPDATED</option>
+            <option value="ALL">{isZh ? `全部事件 (${audits.length})` : `All Event Types (${audits.length})`}</option>
+            {eventTypes.map((et) => (
+              <option key={et} value={et}>
+                {et}
+              </option>
+            ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => handleExportAudit('json')}
+            disabled={filteredAudits.length === 0}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5 text-[#3B5F82]" />
+            <span>JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportAudit('csv')}
+            disabled={filteredAudits.length === 0}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5 text-[#00A971]" />
+            <span>CSV</span>
+          </button>
         </div>
       </div>
 
@@ -102,35 +165,44 @@ export const AuditView: React.FC<AuditViewProps> = ({ audits }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 font-mono text-[11px]">
-              {filteredAudits.map((ev) => (
-                <tr key={ev.id} className="hover:bg-slate-50 transition">
-                  <td className="px-4 py-3">
-                    <div className="text-slate-600 font-sans text-xs">
-                      {new Date(ev.timestamp).toLocaleTimeString()}
-                    </div>
-                    <div className="text-[#3B5F82] text-[10px] mt-0.5">{ev.trace_id}</div>
-                  </td>
-                  <td className="px-4 py-3 font-sans">
-                    <div className="font-semibold text-slate-900">{ev.actor_name}</div>
-                    <div className="text-[10px] text-slate-500 font-mono">{ev.actor_role}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] text-[10px]">
-                      {ev.event_type}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{ev.target_resource}</td>
-                  <td className="px-4 py-3 font-sans text-slate-700 max-w-xs truncate">{ev.summary}</td>
-                  <td className="px-4 py-3">
-                    <button
-                      onClick={() => setInspectedEvent(ev)}
-                      className="px-2 py-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] transition"
-                    >
-                      {t.btnViewRedacted}
-                    </button>
+              {filteredAudits.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center font-sans text-xs text-slate-400">
+                    {isZh ? '没有符合筛选条件的审计事件记录。' : 'No audit events match the current filter criteria.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredAudits.map((ev) => (
+                  <tr key={ev.id} className="hover:bg-slate-50 transition">
+                    <td className="px-4 py-3">
+                      <div className="text-slate-600 font-sans text-xs">
+                        {new Date(ev.timestamp).toLocaleTimeString()}
+                      </div>
+                      <div className="text-[#3B5F82] text-[10px] mt-0.5">{ev.trace_id}</div>
+                    </td>
+                    <td className="px-4 py-3 font-sans">
+                      <div className="font-semibold text-slate-900">{ev.actor_name}</div>
+                      <div className="text-[10px] text-slate-500 font-mono">{ev.actor_role}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#00875A] text-[10px]">
+                        {ev.event_type}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{ev.target_resource}</td>
+                    <td className="px-4 py-3 font-sans text-slate-700 max-w-xs truncate">{ev.summary}</td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setInspectedEvent(ev)}
+                        className="px-2 py-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] transition cursor-pointer"
+                      >
+                        {t.btnViewRedacted}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

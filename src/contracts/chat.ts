@@ -182,6 +182,54 @@ export interface ChatMessage {
   };
 }
 
+export type PersonalAutonomyLevel = 'SUPERVISED' | 'BALANCED' | 'AUTONOMOUS';
+
+export type PersonalMemoryCategory = 'preference' | 'fact' | 'rule' | 'context';
+
+export interface PersonalAgentProfile {
+  id: string;
+  tenant_id: string;
+  name: string;
+  role_title: string;
+  role_title_zh: string;
+  avatar_initials: string;
+  accent_color: string;
+  persona_prompt: string;
+  autonomy_level: PersonalAutonomyLevel;
+  default_target_id: ExecutionTargetInfo['id'];
+  default_model_id: string;
+  preferred_project_id: string;
+  bound_skill_ids: string[];
+  bound_tool_ids: string[];
+  is_builtin: boolean;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface PersonalMemoryItem {
+  id: string;
+  tenant_id: string;
+  agent_id: string | null; // null = shared global memory across personal agents
+  category: PersonalMemoryCategory;
+  content: string;
+  pinned: boolean;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonalAgentWorkspaceState {
+  active_agent_id: string;
+  active_agent: PersonalAgentProfile;
+  profiles: PersonalAgentProfile[];
+  memories: PersonalMemoryItem[];
+  stats: {
+    total_profiles: number;
+    total_memories: number;
+    pinned_memories: number;
+  };
+}
+
 export interface ConversationRecord {
   id: string;
   title: string;
@@ -191,6 +239,8 @@ export interface ConversationRecord {
   execution_target: string;
   model_id: string;
   execution_mode: 'auto' | 'fast' | 'balanced' | 'deep';
+  personal_agent_id?: string;
+  personal_agent_name?: string;
   archived: boolean;
   created_by: string;
   created_at: string;
