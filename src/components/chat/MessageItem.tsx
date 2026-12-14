@@ -44,6 +44,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
+  const modelId = String(message.model_id || '');
+  const placeholderModel =
+    !modelId ||
+    /fake|deterministic|sandbox/i.test(modelId) ||
+    modelId === 'auto';
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -163,7 +168,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           <span className="font-semibold text-slate-800">
             {message.run_details?.agent_role || 'AI-Agent-Stack'}
           </span>
-          {message.model_id && (
+          {!placeholderModel && (
             <>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-[11px] text-slate-500">{message.model_id}</span>

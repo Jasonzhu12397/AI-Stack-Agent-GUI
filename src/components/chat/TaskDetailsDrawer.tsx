@@ -67,10 +67,12 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({ run, onClo
               <div className="text-[11px] text-slate-500">{isZh ? '执行环境' : 'Execution Target'}</div>
               <div className="text-slate-900 font-mono mt-0.5">{run.execution_target}</div>
             </div>
-            <div>
-              <div className="text-[11px] text-slate-500">{isZh ? '路由模型' : 'Routed Model'}</div>
-              <div className="text-slate-900 font-mono mt-0.5">{run.model_id}</div>
-            </div>
+            {!/fake|deterministic|sandbox/i.test(String(run.model_id || '')) && (
+              <div>
+                <div className="text-[11px] text-slate-500">{isZh ? '路由模型' : 'Routed Model'}</div>
+                <div className="text-slate-900 font-mono mt-0.5">{run.model_id}</div>
+              </div>
+            )}
             <div>
               <div className="text-[11px] text-slate-500">{isZh ? 'Token 预算使用' : 'Token Budget Usage'}</div>
               <div className="text-slate-900 font-mono tabular-nums mt-0.5">
