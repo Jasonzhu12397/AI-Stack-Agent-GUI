@@ -2,6 +2,7 @@ package metal3
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -599,6 +600,57 @@ func (e *Engine) GetStatus() map[string]interface{} {
 		"alerts_count": len(e.alerts),
 		"clusters":     e.clusters,
 	}
+}
+
+// DiscoverIronic probes the configured endpoint, known Ironic control-plane
+// addresses, and addresses derived from enrolled BMC networks.
+func (e *Engine) DiscoverIronic() map[string]interface{} {
+	return DiscoverIronicWithCandidates(e.ironicCandidates())
+}
+
+func (e *Engine) ironicCandidates() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	candidates := make([]string, 0, len(e.hosts))
+	seen := map[string]bool{}
+	for _, host := range e.hosts {
+		origin, _, err := normalizeRedfishAddress(host.BMCAddress)
+		if err != nil {
+			continue
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Hostname() == "" {
+			continue
+		}
+		for _, candidate := range []string{
+			"http://" + parsed.Hostname() + ":6385/v1",
+			"http://" + parsed.Hostname() + ":80/v1",
+		} {
+			if !seen[candidate] {
+				seen[candidate] = true
+				candidates = append(candidates, candidate)
+			}
+		}
+	}
+	return candidates
+}
+
+// AutoConnectIronic finds a reachable Ironic API from the current fleet and
+// activates it without any manual environment editing. This is the default
+// path for deployments that already manage machines through Ironic + VBMC.
+func (e *Engine) AutoConnectIronic() string {
+	if strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")) != "" {
+		return os.Getenv("IRONIC_ENDPOINT")
+	}
+	payload := DiscoverIronicWithCandidates(e.ironicCandidates())
+	results, _ := payload["candidates"].([]DiscoveryResult)
+	for _, result := range results {
+		if result.State == "ready" {
+			_ = os.Setenv("IRONIC_ENDPOINT", result.Endpoint)
+			return result.Endpoint
+		}
+	}
+	return ""
 }
 
 // ListHosts returns all registered BareMetalHost entities sorted deterministically by name.

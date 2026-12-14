@@ -371,6 +371,10 @@ func discoverCandidate(raw string) DiscoveryResult {
 }
 
 func DiscoverIronic() map[string]interface{} {
+	return DiscoverIronicWithCandidates(nil)
+}
+
+func DiscoverIronicWithCandidates(extra []string) map[string]interface{} {
 	candidates := []string{
 		strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")),
 		"http://10.240.10.20:6385/v1",
@@ -378,6 +382,7 @@ func DiscoverIronic() map[string]interface{} {
 		"http://ironic-api:6385/v1",
 		"http://ironic:6385/v1",
 	}
+	candidates = append(candidates, extra...)
 	seen := map[string]bool{}
 	results := make([]DiscoveryResult, 0, len(candidates))
 	for _, candidate := range candidates {

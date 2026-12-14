@@ -2221,7 +2221,7 @@ func (s *Server) registerRoutes() {
 		if _, ok := s.authorize(w, r, "Metal3/RuntimeConfig", "HOST_MANAGE"); !ok {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": metal3.DiscoverIronic()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.DiscoverIronic()})
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/bmh", func(w http.ResponseWriter, r *http.Request) {

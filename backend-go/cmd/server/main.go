@@ -54,6 +54,11 @@ func main() {
 
 	memStore := store.NewStore()
 	m3Engine := metal3.NewEngine()
+	if endpoint := m3Engine.AutoConnectIronic(); endpoint != "" {
+		log.Printf("[AI AGENT STUDIO] Ironic/VBMC auto-connected at %s", endpoint)
+	} else {
+		log.Printf("[AI AGENT STUDIO] No reachable Ironic control plane found; Metal3 will use configured BMC or simulation")
+	}
 	connRegistry := connectors.NewRegistry()
 
 	ctrlCtx, ctrlCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
