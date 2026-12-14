@@ -2,7 +2,7 @@
  * Plugin & Connector Management Domain
  * Aligned with docs/architecture-baseline.md & docs/vibe-coding.md
  * Integrates:
- * 1. Google Maps Platform (Geospatial computation, Geocoding, Places, Routes)
+ * 1. Amap Web Service (Geospatial computation, Geocoding, Places, Routes, Weather)
  * 2. Global Weather Intelligence (Live metrics, forecasts, AQI)
  * 3. Domestic Enterprise Connectors: Feishu (飞书), DingTalk (钉钉), WeCom (企业微信), Amap (高德)
  */
@@ -127,8 +127,33 @@ export class PluginRegistry {
       const data = JSON.parse(raw) as Record<string, any>;
       if (!data || typeof data !== 'object') return;
       if (Array.isArray(data.plugins)) {
-        for (const p of data.plugins as PluginItem[]) {
-          if (p?.id) this.plugins.set(p.id, p);
+        for (const loaded of data.plugins as PluginItem[]) {
+          if (!loaded?.id) continue;
+          // Retire the old Google Maps card and keep the Amap integration card
+          // aligned with the live Web Service endpoint after upgrades.
+          if (loaded.id === 'google_maps_platform') continue;
+          if (loaded.id === 'amap_integration') {
+            const defaults = this.plugins.get('amap_integration');
+            if (defaults) {
+              this.plugins.set(loaded.id, {
+                ...loaded,
+                name: defaults.name,
+                name_zh: defaults.name_zh,
+                provider: defaults.provider,
+                version: defaults.version,
+                description: defaults.description,
+                description_zh: defaults.description_zh,
+                is_configured: true,
+                config: {
+                  ...(loaded.config || {}),
+                  endpoint: defaults.config.endpoint,
+                  api_key_ref: defaults.config.api_key_ref,
+                },
+              });
+              continue;
+            }
+          }
+          this.plugins.set(loaded.id, loaded);
         }
       }
       if (data.secretVault && typeof data.secretVault === 'object') {
@@ -163,100 +188,6 @@ export class PluginRegistry {
   }
 
   public static seedDefaults() {
-    // 1. Google Maps Platform
-    const googleMapsTools: ToolDefinition[] = [
-      {
-        id: 'maps_geocode',
-        name: 'Google Maps Geocoding Service',
-        version: '1.0.0',
-        description: 'Converts street addresses or city names into latitude/longitude coordinates.',
-        category: 'CLOUD',
-        input_schema: {
-          type: 'object',
-          properties: {
-            address: { type: 'string', description: 'Address or landmark' },
-          },
-          required: ['address'],
-        },
-        output_schema: {
-          type: 'object',
-          properties: {
-            lat: { type: 'number' },
-            lng: { type: 'number' },
-            formatted_address: { type: 'string' },
-            place_id: { type: 'string' },
-          },
-        },
-        permissions: ['MAPS_GEOCODE'],
-        risk: 'LOW',
-        idempotency_mode: 'IDEMPOTENT',
-        timeout_ms: 3000,
-        retry_policy: { max_retries: 2, backoff_ms: 100 },
-        network_targets: ['maps.googleapis.com'],
-        is_active: true,
-        is_fake: false,
-      },
-      {
-        id: 'maps_places_search',
-        name: 'Google Maps Places Search',
-        version: '1.0.0',
-        description: 'Searches for nearby points of interest, businesses, or transit hubs.',
-        category: 'CLOUD',
-        input_schema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: 'Search term or category' },
-            location: { type: 'string', description: 'Lat,Lng coordinate string' },
-            radius_meters: { type: 'number', description: 'Search radius' },
-          },
-          required: ['query'],
-        },
-        output_schema: {
-          type: 'object',
-          properties: {
-            results: { type: 'array' },
-            total_count: { type: 'number' },
-          },
-        },
-        permissions: ['MAPS_PLACES'],
-        risk: 'LOW',
-        idempotency_mode: 'IDEMPOTENT',
-        timeout_ms: 3000,
-        retry_policy: { max_retries: 2, backoff_ms: 100 },
-        network_targets: ['maps.googleapis.com'],
-        is_active: true,
-        is_fake: false,
-      },
-    ];
-
-    const googleMapsPlugin: PluginItem = {
-      id: 'google_maps_platform',
-      name: 'Google Maps Platform',
-      name_zh: 'Google 地图地理空间计算服务',
-      category: 'MAPS',
-      provider: 'GOOGLE',
-      version: '3.55-react',
-      description: 'Interactive maps, Geocoding, Places discovery, and routing with @vis.gl/react-google-maps.',
-      description_zh: '基于 @vis.gl/react-google-maps 的全球交互式地图、地理编码、POI 发现与路径矩阵。',
-      icon: 'MapPin',
-      is_active: true,
-      is_configured: true,
-      auth_type: 'API_KEY',
-      config: {
-        api_key_ref: 'vault://gcp/maps/demo_key',
-        endpoint: 'https://maps.googleapis.com',
-        timeout_ms: 4000,
-      },
-      metrics: {
-        total_calls: 124,
-        success_calls: 124,
-        error_calls: 0,
-        p95_latency_ms: 85,
-        last_called_at: new Date().toISOString(),
-      },
-      tools: googleMapsTools,
-    };
-
     // 2. Weather Intelligence Service
     const weatherTools: ToolDefinition[] = [
       {
@@ -419,7 +350,7 @@ export class PluginRegistry {
       {
         id: 'dingtalk_bot_notify',
         name: 'DingTalk Robot Incident & Card Dispatcher',
-        version: '2.0.0',
+        version: 'Web Service v3',
         description: 'Dispatches Markdown alert cards and stream-mode notifications with timestamp signature.',
         category: 'COMMUNICATION',
         input_schema: {
@@ -579,16 +510,16 @@ export class PluginRegistry {
       name_zh: '高德地图 (Amap) 国内空间地理插件',
       category: 'MAPS',
       provider: 'AMAP',
-      version: '2.0.0',
-      description: 'Domestic Chinese geospatial resolution, GCJ-02 geocoding, and POI catalog.',
-      description_zh: '针对国内场景的高精度地理编码、GCJ-02 坐标系转换与 POI 地标检索。',
+      version: 'Web Service v3',
+      description: 'Live Amap tiles, GCJ-02 geocoding, nearby POI search, driving routes, and real-time weather.',
+      description_zh: '高德实时底图、GCJ-02 地理编码、周边 POI 检索、驾车路径规划与实时天气。',
       icon: 'Compass',
       is_active: true,
       is_configured: true,
       auth_type: 'API_KEY',
       config: {
-        api_key_ref: 'vault://amap/web_api_key',
-        endpoint: 'https://restapi.amap.com/v3',
+        api_key_ref: 'env://AMAP_API_KEY',
+        endpoint: 'https://restapi.amap.com',
         timeout_ms: 2500,
       },
       metrics: {
@@ -984,12 +915,11 @@ export class PluginRegistry {
       ],
     };
 
-    this.plugins.set(googleMapsPlugin.id, googleMapsPlugin);
+    this.plugins.set(amapPlugin.id, amapPlugin);
     this.plugins.set(weatherPlugin.id, weatherPlugin);
     this.plugins.set(feishuPlugin.id, feishuPlugin);
     this.plugins.set(dingtalkPlugin.id, dingtalkPlugin);
     this.plugins.set(wecomPlugin.id, wecomPlugin);
-    this.plugins.set(amapPlugin.id, amapPlugin);
     this.plugins.set(alipayPlugin.id, alipayPlugin);
     this.plugins.set(wechatPayPlugin.id, wechatPayPlugin);
     this.plugins.set(stripePlugin.id, stripePlugin);

@@ -154,18 +154,18 @@ export const translations = {
 
     // Integration Hub & Plugins Tabs
     tabPluginsCatalog: '插件概览与配置',
-    tabGoogleMaps: 'Google 地图地理计算',
+    tabGoogleMaps: '高德地图地理服务',
     tabWeather: '全球气象与 AQI',
     tabDomesticApps: '国内企业协同 (飞书/钉钉/企微)',
     tabMCPSandbox: '原生工具 & MCP 沙箱',
 
     // Google Maps Platform
-    mapsTitle: 'Google Maps Platform 空间地理服务',
-    mapsSubtitle: '实时高精地图交互、位置地理编码、POI 检索与路径规划',
-    mapsSearchPlaceholder: '输入城市或地标 (例如: Tokyo, New York, San Francisco, Beijing)...',
+    mapsTitle: '高德地图空间地理服务',
+    mapsSubtitle: '实时高德底图、地理编码、周边 POI 检索、驾车路径规划与高德天气',
+    mapsSearchPlaceholder: '输入城市、地标或地址 (例如: 北京、外滩、深圳湾)...',
     mapsCoordinates: '当前中心坐标',
-    mapsDemoKeyActive: 'Google Maps Demo 密钥生效中',
-    mapsQuotaWarning: '提示: Google Maps Demo 密钥具有每日配额。如遇配额用尽，请在 Google Cloud Console 中绑定独立项目。',
+    mapsDemoKeyActive: '高德地图 Web 服务已连接',
+    mapsQuotaWarning: '提示: 高德 Web 服务配额不足时，请在控制台检查 Key 配额与 IP 白名单。',
     mapsLocBeijing: '北京',
     mapsLocShanghai: '上海',
     mapsLocTokyo: '东京',
@@ -637,18 +637,18 @@ export const translations = {
 
     // Integration Hub & Plugins Tabs
     tabPluginsCatalog: 'Plugin Catalog & Config',
-    tabGoogleMaps: 'Google Maps Platform',
+    tabGoogleMaps: 'Amap Geospatial Service',
     tabWeather: 'Global Weather & AQI',
     tabDomesticApps: 'Domestic Apps (Feishu/DingTalk/WeCom)',
     tabMCPSandbox: 'Native Tools & MCP Sandbox',
 
     // Google Maps Platform
-    mapsTitle: 'Google Maps Platform Geospatial Service',
-    mapsSubtitle: 'Interactive map rendering, geocoding, POI discovery, and routing',
-    mapsSearchPlaceholder: 'Search city or landmark (e.g. Tokyo, New York, San Francisco, Beijing)...',
+    mapsTitle: 'Amap Geospatial Service',
+    mapsSubtitle: 'Live Amap tiles, geocoding, nearby POI search, driving routes, and weather',
+    mapsSearchPlaceholder: 'Search city, landmark, or address...',
     mapsCoordinates: 'Center Coordinates',
-    mapsDemoKeyActive: 'Google Maps Demo Key Active',
-    mapsQuotaWarning: 'Notice: Google Maps Demo key is subject to daily quota limits. For production usage, configure your dedicated GCP project.',
+    mapsDemoKeyActive: 'Amap Web Service Connected',
+    mapsQuotaWarning: 'Notice: check the Amap key quota and IP allowlist if requests are rejected.',
     mapsLocBeijing: 'Beijing',
     mapsLocShanghai: 'Shanghai',
     mapsLocTokyo: 'Tokyo',

@@ -1,11 +1,12 @@
 import { Router, Request, Response } from 'express';
 
-// Dashboard weather and map widgets. The browser never receives the Amap key:
-// place search and the static map image are proxied through this server.
+// Weather and geospatial services used by the Workbench and Integration Hub.
+// The browser never receives the Amap Web Service key: every upstream request is
+// proxied through this server.
 export const workbenchRouter = Router();
 
 const AMAP_BASE = 'https://restapi.amap.com';
-const DEFAULT_PLACE = "Xi'an";
+const DEFAULT_PLACE = '西安';
 const DEFAULT_MAP_QUERY = '西安钟楼';
 
 function amapKey(): string {
@@ -24,54 +25,265 @@ async function fetchJson(url: string, timeoutMs = 12000): Promise<any> {
   }
 }
 
+async function fetchImage(url: string, timeoutMs = 15000): Promise<globalThis.Response | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const upstream = await fetch(url, { signal: controller.signal });
+    return upstream;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function fail(res: Response, status: number, code: string, message: string) {
   return res.status(status).json({ error: { code, message } });
 }
 
-async function weatherFor(place: string) {
+function splitLocation(value: unknown): [number, number] | null {
+  const parts = String(value || '').split(',').map(Number);
+  if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
+  return [parts[0], parts[1]];
+}
+
+function amapOk(body: any): boolean {
+  return body && String(body.status) === '1';
+}
+
+function amapError(body: any, fallback: string): Error {
+  return new Error(String(body?.info || fallback));
+}
+
+export interface AmapPlace {
+  name: string;
+  address: string;
+  city: string;
+  province: string;
+  district: string;
+  adcode: string;
+  longitude: number;
+  latitude: number;
+  level?: string;
+}
+
+async function geocodeAmap(query: string, city?: string): Promise<AmapPlace | null> {
+  const key = amapKey();
+  if (!key) throw new Error('AMAP_API_KEY is not configured');
+  const url =
+    `${AMAP_BASE}/v3/geocode/geo?address=${encodeURIComponent(query)}` +
+    (city ? `&city=${encodeURIComponent(city)}` : '') +
+    `&key=${encodeURIComponent(key)}`;
+  const body = await fetchJson(url);
+  if (!amapOk(body)) throw amapError(body, 'Amap geocoding failed');
+  const hit = Array.isArray(body.geocodes) ? body.geocodes[0] : null;
+  if (!hit) return null;
+  const location = splitLocation(hit.location);
+  if (!location) return null;
+  return {
+    name: String(hit.formatted_address || query),
+    address: String(hit.formatted_address || ''),
+    city: String(hit.city || ''),
+    province: String(hit.province || ''),
+    district: String(hit.district || ''),
+    adcode: String(hit.adcode || ''),
+    longitude: location[0],
+    latitude: location[1],
+    level: String(hit.level || ''),
+  };
+}
+
+async function reverseGeocodeAmap(longitude: number, latitude: number): Promise<AmapPlace | null> {
+  const key = amapKey();
+  if (!key) throw new Error('AMAP_API_KEY is not configured');
+  const url =
+    `${AMAP_BASE}/v3/geocode/regeo?location=${longitude.toFixed(6)},${latitude.toFixed(6)}` +
+    `&extensions=base&key=${encodeURIComponent(key)}`;
+  const body = await fetchJson(url);
+  if (!amapOk(body)) throw amapError(body, 'Amap reverse geocoding failed');
+  const hit = body.regeocode;
+  if (!hit) return null;
+  const component = hit.addressComponent || {};
+  return {
+    name: String(component.township || component.district || component.city || '当前位置'),
+    address: String(hit.formatted_address || ''),
+    city: String(component.city || component.province || ''),
+    province: String(component.province || ''),
+    district: String(component.district || ''),
+    adcode: String(component.adcode || ''),
+    longitude,
+    latitude,
+  };
+}
+
+function poiToPlace(poi: any): AmapPlace | null {
+  const location = splitLocation(poi?.location);
+  if (!location) return null;
+  return {
+    name: String(poi.name || ''),
+    address: String(poi.address || ''),
+    city: String(poi.cityname || ''),
+    province: String(poi.pname || ''),
+    district: String(poi.adname || ''),
+    adcode: String(poi.adcode || ''),
+    longitude: location[0],
+    latitude: location[1],
+    level: 'poi',
+  };
+}
+
+async function searchPoiAmap(params: {
+  query?: string;
+  city?: string;
+  longitude?: number;
+  latitude?: number;
+  radius?: number;
+  limit?: number;
+}): Promise<Array<AmapPlace & { distance_m?: number; type?: string }>> {
+  const key = amapKey();
+  if (!key) throw new Error('AMAP_API_KEY is not configured');
+  const limit = Math.max(1, Math.min(25, params.limit || 12));
+  const useAround =
+    params.longitude !== undefined &&
+    params.latitude !== undefined &&
+    Number.isFinite(params.longitude) &&
+    Number.isFinite(params.latitude);
+  const endpoint = useAround ? '/v3/place/around' : '/v3/place/text';
+  const query = params.query ? `&keywords=${encodeURIComponent(params.query)}` : '';
+  const location = useAround
+    ? `&location=${params.longitude!.toFixed(6)},${params.latitude!.toFixed(6)}` +
+      `&radius=${Math.max(200, Math.min(50000, params.radius || 3000))}`
+    : '';
+  const city = params.city ? `&city=${encodeURIComponent(params.city)}` : '';
+  const url =
+    `${AMAP_BASE}${endpoint}?offset=${limit}&page=1&extensions=base` +
+    `${query}${location}${city}&key=${encodeURIComponent(key)}`;
+  const body = await fetchJson(url);
+  if (!amapOk(body)) throw amapError(body, 'Amap POI search failed');
+  const pois = Array.isArray(body.pois) ? body.pois : [];
+  return pois
+    .map((poi: any) => {
+      const place = poiToPlace(poi);
+      if (!place) return null;
+      return {
+        ...place,
+        type: String(poi.type || ''),
+        distance_m: Number.isFinite(Number(poi.distance)) ? Number(poi.distance) : undefined,
+      };
+    })
+    .filter(Boolean) as Array<AmapPlace & { distance_m?: number; type?: string }>;
+}
+
+async function routeAmap(origin: [number, number], destination: [number, number], mode: string) {
+  const key = amapKey();
+  if (!key) throw new Error('AMAP_API_KEY is not configured');
+  const type = ['walking', 'bicycling', 'transit'].includes(mode) ? mode : 'driving';
+  const originText = `${origin[0].toFixed(6)},${origin[1].toFixed(6)}`;
+  const destinationText = `${destination[0].toFixed(6)},${destination[1].toFixed(6)}`;
+  const url =
+    `${AMAP_BASE}/v3/direction/${type}?origin=${originText}&destination=${destinationText}` +
+    `&extensions=all&strategy=0&key=${encodeURIComponent(key)}`;
+  const body = await fetchJson(url);
+  if (!amapOk(body)) throw amapError(body, 'Amap route planning failed');
+  const path =
+    body?.route?.paths?.[0] ||
+    body?.route?.transits?.[0] ||
+    null;
+  if (!path) return null;
+  const steps = type === 'transit'
+    ? (path.segments || []).flatMap((segment: any) =>
+        (segment.walking?.steps || segment.bus?.buslines?.[0]?.via_stops || []).map((step: any) => step.instruction || step.name || ''),
+      )
+    : (path.steps || []).map((step: any) => String(step.instruction || '').replace(/<[^>]+>/g, ''));
+  const distanceM = Number(path.distance) || 0;
+  const durationS = Number(path.duration) || 0;
+  return {
+    mode: type,
+    distance_m: distanceM,
+    duration_s: durationS,
+    steps: steps.filter(Boolean).slice(0, 24),
+    origin: originText,
+    destination: destinationText,
+    taxi_cost: path.tolls ? Number(path.tolls) : null,
+  };
+}
+
+function openMeteoCodeToCondition(code: number | null | undefined): {
+  condition: string;
+  condition_code: string;
+} {
+  if (code === 0) return { condition: '晴', condition_code: 'SUNNY' };
+  if ([1, 2, 3].includes(Number(code))) return { condition: '多云', condition_code: 'CLOUDY' };
+  if ([45, 48].includes(Number(code))) return { condition: '阴', condition_code: 'OVERCAST' };
+  if ([51, 53, 55, 56, 57, 61, 63, 66, 80, 81].includes(Number(code))) {
+    return { condition: '小雨', condition_code: 'RAIN' };
+  }
+  if ([65, 67, 82].includes(Number(code))) return { condition: '大雨', condition_code: 'HEAVY_RAIN' };
+  if ([71, 73, 75, 77, 85, 86].includes(Number(code))) return { condition: '雪', condition_code: 'SNOW' };
+  if ([95, 96, 99].includes(Number(code))) return { condition: '雷阵雨', condition_code: 'THUNDERSTORM' };
+  return { condition: '未知', condition_code: 'CLOUDY' };
+}
+
+function amapCondition(text: string): { condition: string; condition_code: string } {
+  const value = String(text || '');
+  if (/雷/.test(value)) return { condition: value || '雷阵雨', condition_code: 'THUNDERSTORM' };
+  if (/暴雨|大雨/.test(value)) return { condition: value, condition_code: 'HEAVY_RAIN' };
+  if (/雨/.test(value)) return { condition: value, condition_code: 'RAIN' };
+  if (/雪|冰雹/.test(value)) return { condition: value, condition_code: 'SNOW' };
+  if (/阴/.test(value)) return { condition: value, condition_code: 'OVERCAST' };
+  if (/云/.test(value)) return { condition: value, condition_code: 'CLOUDY' };
+  if (/晴/.test(value)) return { condition: value, condition_code: 'SUNNY' };
+  return { condition: value || '未知', condition_code: 'CLOUDY' };
+}
+
+async function airQualityFor(latitude: number, longitude: number) {
+  try {
+    const body = await fetchJson(
+      'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' +
+        encodeURIComponent(String(latitude)) +
+        '&longitude=' +
+        encodeURIComponent(String(longitude)) +
+        '&current=us_aqi,pm2_5,pm10,uv_index&timezone=auto',
+    );
+    const current = body?.current || {};
+    const aqi = Number(current.us_aqi);
+    const status = aqi <= 50 ? 'EXCELLENT' : aqi <= 100 ? 'GOOD' : aqi <= 150 ? 'MODERATE' : aqi <= 200 ? 'UNHEALTHY' : 'HAZARDOUS';
+    return {
+      aqi: Number.isFinite(aqi) ? aqi : 0,
+      status,
+      pm2_5: Number(current.pm2_5) || 0,
+      pm10: Number(current.pm10) || 0,
+      uv_index: Number(current.uv_index) || 0,
+    };
+  } catch {
+    return { aqi: 0, status: 'GOOD', pm2_5: 0, pm10: 0, uv_index: 0 };
+  }
+}
+
+async function openMeteoWeatherFor(placeName: string) {
   const geocodeUrl =
     'https://geocoding-api.open-meteo.com/v1/search?name=' +
-    encodeURIComponent(place) +
+    encodeURIComponent(placeName) +
     '&count=1&language=zh&format=json';
   const geo = await fetchJson(geocodeUrl);
   const hit = Array.isArray(geo?.results) ? geo.results[0] : null;
-  if (!hit) {
-    const fallback = await fetchJson(
-      'https://geocoding-api.open-meteo.com/v1/search?name=' +
-        encodeURIComponent(DEFAULT_PLACE) +
-        '&count=1&language=zh&format=json',
-    );
-    const fallbackHit = Array.isArray(fallback?.results) ? fallback.results[0] : null;
-    if (!fallbackHit) throw new Error('No matching place found');
-    return weatherForCoordinates(fallbackHit, place);
-  }
-  return weatherForCoordinates(hit, place);
-}
-
-async function weatherForCoordinates(hit: any, requestedPlace: string) {
+  if (!hit) throw new Error('No matching place found');
   const forecastUrl =
     'https://api.open-meteo.com/v1/forecast?latitude=' +
     encodeURIComponent(String(hit.latitude)) +
     '&longitude=' +
     encodeURIComponent(String(hit.longitude)) +
-    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code' +
+    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
-    '&timezone=auto&forecast_days=3';
+    '&timezone=auto&forecast_days=5';
   const body = await fetchJson(forecastUrl);
   const current = body?.current || {};
   const daily = body?.daily || {};
-  const days = Array.isArray(daily.time)
-    ? daily.time.map((date: string, index: number) => ({
-        date,
-        weather_code: daily.weather_code?.[index] ?? null,
-        temperature_max_c: daily.temperature_2m_max?.[index] ?? null,
-        temperature_min_c: daily.temperature_2m_min?.[index] ?? null,
-      }))
-    : [];
-  const placeName = String(hit.name || requestedPlace || DEFAULT_PLACE);
+  const condition = openMeteoCodeToCondition(current.weather_code);
+  const air = await airQualityFor(Number(hit.latitude), Number(hit.longitude));
   return {
+    source: 'Open-Meteo',
     place: {
-      name: placeName,
+      name: String(hit.name || placeName),
       admin1: hit.admin1 || '',
       country: hit.country || '',
       latitude: hit.latitude,
@@ -82,47 +294,232 @@ async function weatherForCoordinates(hit: any, requestedPlace: string) {
       apparent_temperature_c: current.apparent_temperature ?? null,
       humidity_percent: current.relative_humidity_2m ?? null,
       wind_kmh: current.wind_speed_10m ?? null,
+      pressure_hpa: current.surface_pressure ?? null,
       weather_code: current.weather_code ?? null,
+      condition: condition.condition,
+      condition_code: condition.condition_code,
       observed_at: current.time || '',
+      aqi: air.aqi,
+      aqi_status: air.status,
+      pm2_5: air.pm2_5,
+      pm10: air.pm10,
+      uv_index: air.uv_index,
     },
-    days,
+    days: Array.isArray(daily.time)
+      ? daily.time.map((date: string, index: number) => {
+          const c = openMeteoCodeToCondition(daily.weather_code?.[index]);
+          return {
+            date,
+            condition: c.condition,
+            condition_code: c.condition_code,
+            weather_code: daily.weather_code?.[index] ?? null,
+            temperature_max_c: daily.temperature_2m_max?.[index] ?? null,
+            temperature_min_c: daily.temperature_2m_min?.[index] ?? null,
+          };
+        })
+      : [],
   };
+}
+
+export async function weatherForPlace(placeName: string) {
+  const aliases: Record<string, string> = {
+    Beijing: '北京',
+    Shanghai: '上海',
+    Shenzhen: '深圳',
+    Hangzhou: '杭州',
+    Chengdu: '成都',
+    "Xi'an": '西安',
+    Xian: '西安',
+    Tokyo: '东京',
+    'New York': '纽约',
+    London: '伦敦',
+    Paris: '巴黎',
+    Singapore: '新加坡',
+  };
+  const requestedPlace = aliases[placeName.trim()] || placeName;
+  const key = amapKey();
+  if (!key) return openMeteoWeatherFor(placeName);
+
+  try {
+    const geo = await geocodeAmap(requestedPlace);
+    const adcode = geo?.adcode;
+    if (!geo || !adcode) return openMeteoWeatherFor(requestedPlace);
+
+    const [liveBody, forecastBody] = await Promise.all([
+      fetchJson(
+        `${AMAP_BASE}/v3/weather/weatherInfo?city=${encodeURIComponent(adcode)}` +
+          `&extensions=base&key=${encodeURIComponent(key)}`,
+      ),
+      fetchJson(
+        `${AMAP_BASE}/v3/weather/weatherInfo?city=${encodeURIComponent(adcode)}` +
+          `&extensions=all&key=${encodeURIComponent(key)}`,
+      ),
+    ]);
+    if (!amapOk(liveBody)) throw amapError(liveBody, 'Amap weather live lookup failed');
+    if (!amapOk(forecastBody)) throw amapError(forecastBody, 'Amap weather forecast lookup failed');
+    const live = Array.isArray(liveBody.lives) ? liveBody.lives[0] : null;
+    const casts = Array.isArray(forecastBody.forecasts?.[0]?.casts) ? forecastBody.forecasts[0].casts : [];
+    if (!live) throw new Error('Amap weather returned no live observation');
+
+    const air = await airQualityFor(geo.latitude, geo.longitude);
+    const condition = amapCondition(String(live.weather || ''));
+    let pressure = 0;
+    try {
+      const p = await fetchJson(
+        'https://api.open-meteo.com/v1/forecast?latitude=' +
+          encodeURIComponent(String(geo.latitude)) +
+          '&longitude=' +
+          encodeURIComponent(String(geo.longitude)) +
+          '&current=surface_pressure&timezone=auto',
+      );
+      pressure = Number(p?.current?.surface_pressure) || 0;
+    } catch {
+      pressure = 0;
+    }
+
+    return {
+      source: '高德地图天气',
+      place: {
+        name: geo.city || geo.name || placeName,
+        admin1: geo.province,
+        country: '中国',
+        latitude: geo.latitude,
+        longitude: geo.longitude,
+        adcode,
+      },
+      current: {
+        temperature_c: Number(live.temperature) || null,
+        apparent_temperature_c: null,
+        humidity_percent: Number(live.humidity) || null,
+        wind_kmh: Number(live.windpower) ? Number(live.windpower) * 3.6 : null,
+        pressure_hpa: pressure || null,
+        weather_code: null,
+        condition: condition.condition,
+        condition_code: condition.condition_code,
+        observed_at: String(live.reporttime || new Date().toISOString()),
+        aqi: air.aqi,
+        aqi_status: air.status,
+        pm2_5: air.pm2_5,
+        pm10: air.pm10,
+        uv_index: air.uv_index,
+        wind_direction: String(live.winddirection || ''),
+      },
+      days: casts.map((cast: any) => {
+        const c = amapCondition(String(cast.dayweather || cast.nightweather || ''));
+        return {
+          date: String(cast.date || ''),
+          condition: c.condition,
+          condition_code: c.condition_code,
+          weather_code: null,
+          temperature_max_c: Number(cast.daytemp) || null,
+          temperature_min_c: Number(cast.nighttemp) || null,
+        };
+      }),
+    };
+  } catch {
+    return openMeteoWeatherFor(requestedPlace);
+  }
 }
 
 workbenchRouter.get('/workbench/weather', async (req: Request, res: Response) => {
   const place = String(req.query.place || '').trim() || DEFAULT_PLACE;
   try {
-    const payload = await weatherFor(place);
+    const payload = await weatherForPlace(place);
     res.json({ success: true, ...payload });
   } catch (error: any) {
     return fail(res, 502, 'WEATHER_UNAVAILABLE', error?.message || 'Weather lookup failed');
   }
 });
 
+workbenchRouter.get('/workbench/geocode', async (req: Request, res: Response) => {
+  const query = String(req.query.address || req.query.query || '').trim();
+  const city = String(req.query.city || '').trim() || undefined;
+  if (!query) return fail(res, 400, 'QUERY_REQUIRED', 'address is required.');
+  try {
+    const place = await geocodeAmap(query, city);
+    if (!place) {
+      const pois = await searchPoiAmap({ query, city, limit: 1 });
+      return res.json({ success: true, query, place: pois[0] || null, source: '高德地图' });
+    }
+    return res.json({ success: true, query, place, source: '高德地图' });
+  } catch (error: any) {
+    return fail(res, 502, 'GEOCODE_UNAVAILABLE', error?.message || 'Geocoding failed');
+  }
+});
+
+workbenchRouter.get('/workbench/regeo', async (req: Request, res: Response) => {
+  const longitude = Number(req.query.longitude);
+  const latitude = Number(req.query.latitude);
+  if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
+    return fail(res, 400, 'INVALID_COORDINATES', 'longitude and latitude are required.');
+  }
+  try {
+    const place = await reverseGeocodeAmap(longitude, latitude);
+    if (!place) return res.json({ success: true, place: null });
+    return res.json({ success: true, place, source: '高德地图' });
+  } catch (error: any) {
+    return fail(res, 502, 'REVERSE_GEOCODE_UNAVAILABLE', error?.message || 'Reverse geocoding failed');
+  }
+});
+
+workbenchRouter.get('/workbench/poi', async (req: Request, res: Response) => {
+  const query = String(req.query.query || '').trim();
+  const city = String(req.query.city || '').trim() || undefined;
+  const longitude = Number(req.query.longitude);
+  const latitude = Number(req.query.latitude);
+  const radius = Number(req.query.radius) || 3000;
+  try {
+    const pois = await searchPoiAmap({
+      query: query || undefined,
+      city,
+      longitude: Number.isFinite(longitude) ? longitude : undefined,
+      latitude: Number.isFinite(latitude) ? latitude : undefined,
+      radius,
+      limit: Number(req.query.limit) || 12,
+    });
+    return res.json({ success: true, query, city: city || '', items: pois, source: '高德地图' });
+  } catch (error: any) {
+    return fail(res, 502, 'POI_UNAVAILABLE', error?.message || 'POI search failed');
+  }
+});
+
+workbenchRouter.get('/workbench/route', async (req: Request, res: Response) => {
+  const origin = splitLocation(req.query.origin);
+  const destination = splitLocation(req.query.destination);
+  if (!origin || !destination) {
+    return fail(res, 400, 'INVALID_ROUTE', 'origin and destination must be longitude,latitude pairs.');
+  }
+  try {
+    const route = await routeAmap(origin, destination, String(req.query.mode || 'driving'));
+    if (!route) return res.json({ success: true, route: null });
+    return res.json({ success: true, route, source: '高德地图' });
+  } catch (error: any) {
+    return fail(res, 502, 'ROUTE_UNAVAILABLE', error?.message || 'Route planning failed');
+  }
+});
+
 workbenchRouter.get('/workbench/place', async (req: Request, res: Response) => {
   const query = String(req.query.query || '').trim() || DEFAULT_MAP_QUERY;
   const city = String(req.query.city || '').trim();
-  const key = amapKey();
-  if (!key) return fail(res, 503, 'AMAP_NOT_CONFIGURED', 'AMAP_API_KEY is not configured.');
-  const url =
-    `${AMAP_BASE}/v3/place/text?keywords=${encodeURIComponent(query)}` +
-    (city ? `&city=${encodeURIComponent(city)}` : '') +
-    `&offset=1&page=1&extensions=base&key=${encodeURIComponent(key)}`;
   try {
-    const body = await fetchJson(url);
-    const poi = Array.isArray(body?.pois) ? body.pois[0] : null;
-    if (!poi) return res.json({ success: true, query, place: null });
-    const [longitude, latitude] = String(poi.location || '').split(',').map(Number);
+    const results = city
+      ? await searchPoiAmap({ query, city, limit: 1 })
+      : await searchPoiAmap({ query, limit: 1 });
+    const poi = results[0];
+    if (!poi) {
+      const geocoded = await geocodeAmap(query, city || undefined);
+      return res.json({ success: true, query, place: geocoded });
+    }
     res.json({
       success: true,
       query,
       place: {
         name: poi.name || query,
         address: poi.address || '',
-        city: poi.cityname || '',
-        admin1: poi.pname || '',
-        longitude: Number.isFinite(longitude) ? longitude : null,
-        latitude: Number.isFinite(latitude) ? latitude : null,
+        city: poi.city || '',
+        admin1: poi.province || '',
+        longitude: poi.longitude,
+        latitude: poi.latitude,
       },
     });
   } catch (error: any) {
@@ -146,11 +543,8 @@ workbenchRouter.get('/workbench/static-map', async (req: Request, res: Response)
     `&markers=mid,0x0A7F58,A:${encodeURIComponent(location)}` +
     `&key=${encodeURIComponent(key)}`;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    const upstream = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!upstream.ok) return fail(res, 502, 'MAP_UNAVAILABLE', 'The map provider rejected the request.');
+    const upstream = await fetchImage(url, 15000);
+    if (!upstream || !upstream.ok) return fail(res, 502, 'MAP_UNAVAILABLE', 'The map provider rejected the request.');
     const contentType = upstream.headers.get('content-type') || '';
     if (!contentType.startsWith('image/')) {
       return fail(res, 502, 'MAP_UNAVAILABLE', 'The map provider returned no image.');

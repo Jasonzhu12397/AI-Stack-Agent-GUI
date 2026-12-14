@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { globalStore } from './store';
+import { weatherForPlace } from './workbenchRoutes';
 import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
 import { FakeModel, FakeToolExecutor, FakeMCPServer } from '../domain/fakeProviders';
@@ -1830,10 +1831,56 @@ apiRouter.get(['/plugins/oauth/callback', '/plugins/oauth/callback/'], async (re
   res.status(result.status).type('html').send(globalPluginOAuthManager.buildCallbackHtmlResponse(result));
 });
 
-apiRouter.post('/weather/query', (req: Request, res: Response) => {
-  const { city = 'Beijing', units = 'metric' } = req.body;
-  const weather = WeatherEngine.queryWeather(city, units);
-  res.json({ success: true, data: weather });
+apiRouter.post('/weather/query', async (req: Request, res: Response) => {
+  const { city = '北京', units = 'metric' } = req.body || {};
+  try {
+    const payload = await weatherForPlace(String(city || '北京'));
+    const current: any = payload.current || {};
+    const metric = units !== 'imperial';
+    const toTemp = (value: any) => {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 0;
+      return Math.round(metric ? n : n * 9 / 5 + 32);
+    };
+    const toWind = (value: any) => {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 0;
+      return Math.round(metric ? n : n * 0.621371);
+    };
+    const data = {
+      city: payload.place?.name || String(city),
+      country: payload.place?.country || '',
+      temperature: toTemp(current.temperature_c),
+      temperature_unit: metric ? '°C' : '°F',
+      condition: current.condition || '未知',
+      condition_code: current.condition_code || 'CLOUDY',
+      humidity_percent: Number(current.humidity_percent) || 0,
+      wind_speed_kmh: toWind(current.wind_kmh),
+      wind_direction: current.wind_direction || '',
+      pressure_hpa: Math.round(Number(current.pressure_hpa) || 0),
+      uv_index: Number(current.uv_index) || 0,
+      air_quality: {
+        aqi: Number(current.aqi) || 0,
+        status: current.aqi_status || 'GOOD',
+        pm2_5: Number(current.pm2_5) || 0,
+        pm10: Number(current.pm10) || 0,
+      },
+      forecast: (payload.days || []).slice(0, 5).map((day: any) => ({
+        day: day.date,
+        temp_high: toTemp(day.temperature_max_c),
+        temp_low: toTemp(day.temperature_min_c),
+        condition: day.condition || '未知',
+      })),
+      updated_at: current.observed_at || new Date().toISOString(),
+      source: payload.source,
+      place: payload.place,
+    };
+    res.json({ success: true, data });
+  } catch (error: any) {
+    res.status(502).json({
+      error: { code: 'WEATHER_UNAVAILABLE', message: error?.message || 'Weather lookup failed' },
+    });
+  }
 });
 
 apiRouter.post('/domestic/dispatch', async (req: Request, res: Response) => {

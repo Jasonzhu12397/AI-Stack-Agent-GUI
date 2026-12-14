@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ToolDefinition, Principal, ProjectInfo } from '../contracts/types';
 import type { PluginItem } from '../domain/plugins';
-import { GoogleMapsView } from './GoogleMapsView';
+import { AmapMapsView } from './AmapMapsView';
 import { WeatherPluginView } from './WeatherPluginView';
 import { DomesticConnectorsView } from './DomesticConnectorsView';
 import { MCPRagGovernancePanel } from './MCPRagGovernancePanel';
@@ -513,8 +513,8 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
         </div>
       </div>
 
-      {/* 1. Google Maps View */}
-      {subTab === 'maps' && <GoogleMapsView />}
+      {/* 1. Amap Geospatial View */}
+      {subTab === 'maps' && <AmapMapsView />}
 
       {/* 2. Weather View */}
       {subTab === 'weather' && <WeatherPluginView />}
