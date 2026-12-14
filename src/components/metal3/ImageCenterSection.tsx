@@ -415,6 +415,47 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
     }
   };
 
+  const handleSignImage = async (item: ManagedImageEntry) => {
+    setBusyId(item.id);
+    setNotice(null);
+    try {
+      const signed = await safeJsonFetch('/api/v1/metal3/images/sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ artifact_id: item.id, name: item.name, sha256: item.sha256 }),
+      });
+      if (!signed?.ok || !signed?.data) {
+        throw new Error(signed?.error?.message || 'Image signing failed');
+      }
+      const verified = await safeJsonFetch('/api/v1/metal3/images/verify-signature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artifact_id: item.id,
+          name: item.name,
+          sha256: item.sha256,
+          signature: signed.data.signature,
+        }),
+      });
+      const valid = Boolean(verified?.data?.valid);
+      setNotice({
+        type: valid ? 'success' : 'error',
+        text: valid
+          ? language === 'zh'
+            ? `「${item.name}」已用 Ed25519 签名并通过校验，Key ID ${signed.data.key_id}。`
+            : `'${item.name}' signed with Ed25519 and verified. Key ID ${signed.data.key_id}.`
+          : language === 'zh'
+            ? `「${item.name}」签名校验失败。`
+            : `Signature verification failed for '${item.name}'.`,
+      });
+      await onRefresh();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Image signing failed' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (item: ManagedImageEntry) => {
     setBusyId(item.id);
     setNotice(null);
@@ -1475,6 +1516,16 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                           className="px-2 py-1 rounded bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium transition cursor-pointer disabled:opacity-50"
                         >
                           {language === 'zh' ? '校验' : 'Verify'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleSignImage(item)}
+                          aria-label={`${language === 'zh' ? 'Ed25519 签名' : 'Ed25519 sign'} ${item.name}`}
+                          className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Lock className="w-3 h-3" />
+                          <span>{language === 'zh' ? '签名' : 'Sign'}</span>
                         </button>
                         <button
                           type="button"

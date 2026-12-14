@@ -2180,6 +2180,64 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.GetStatus()["eph_node"]})
 	})
 
+	s.Mux.HandleFunc("GET /api/v1/metal3/images/trust-root", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageSigning", "HOST_MANAGE"); !ok {
+			return
+		}
+		root, err := metal3.ImageTrustRoot()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": root})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/images/sign", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageSigning", "HOST_MANAGE"); !ok {
+			return
+		}
+		var input metal3.ImageSignRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid image signing payload: "+err.Error())
+			return
+		}
+		signature, err := metal3.SignImageArtifact(input)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": signature})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/images/verify-signature", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageSigning", "HOST_MANAGE"); !ok {
+			return
+		}
+		var input metal3.ImageVerifyRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid image verification payload: "+err.Error())
+			return
+		}
+		result, err := metal3.VerifyImageArtifact(input)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/images/signatures", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageSigning", "HOST_MANAGE"); !ok {
+			return
+		}
+		signatures, err := metal3.ListImageSignatures()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": signatures})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/runtime-config", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/RuntimeConfig", "HOST_MANAGE"); !ok {
 			return
