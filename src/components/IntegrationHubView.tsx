@@ -345,6 +345,8 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   // Helper for preset icons
   const renderPresetIcon = (provider: string) => {
     switch (provider) {
+      case 'WECHAT_PERSONAL':
+        return <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />;
       case 'WECHAT':
         return <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />;
       case 'QQ':
@@ -372,6 +374,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
 
   const defaultPluginIds = [
     'amap_integration',
+    'personal_wechat_connector',
     'meituan_consumer',
     'taobao_consumer',
     'jd_consumer',

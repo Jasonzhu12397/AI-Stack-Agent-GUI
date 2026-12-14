@@ -28,6 +28,7 @@ import { ModelConfig, ProjectInfo, ToolDefinition } from '../contracts/types';
 import { SkillItem } from './chat/SkillPicker';
 import { apiFetch } from '../utils/apiClient';
 import { useLanguage } from '../context/LanguageContext';
+import { PersonalWechatPanel } from './PersonalWechatPanel';
 
 interface PersonalAgentHubViewProps {
   personalState: PersonalAgentWorkspaceState | null;
@@ -412,6 +413,8 @@ export const PersonalAgentHubView: React.FC<PersonalAgentHubViewProps> = ({
             </div>
           </div>
         </section>
+
+        <PersonalWechatPanel />
 
         {notice && (
           <div

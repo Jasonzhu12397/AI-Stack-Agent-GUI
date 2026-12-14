@@ -22,6 +22,8 @@ export interface OAuthProviderSpec {
   client_secret_env: string;
   dashboard_url: string;
   uses_pkce: boolean;
+  client_id_param?: string;
+  token_client_id_param?: string;
 }
 
 export interface OAuthClientOverride {
@@ -150,6 +152,23 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     client_secret_env: 'SLACK_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://api.slack.com/apps',
     uses_pkce: true,
+  },
+  {
+    plugin_id: 'douyin_consumer',
+    provider: 'DOUYIN',
+    name: 'Douyin Open Platform OAuth 2.0',
+    name_zh: '抖音开放平台 (OAuth 2.0)',
+    auth_url: 'https://open.douyin.com/platform/oauth/connect/',
+    token_url: 'https://open.douyin.com/oauth/access_token/',
+    userinfo_url: 'https://open.douyin.com/oauth/userinfo/',
+    default_scopes: ['user_info'],
+    login_scopes: ['user_info'],
+    client_id_env: 'DOUYIN_CLIENT_KEY',
+    client_secret_env: 'DOUYIN_CLIENT_SECRET',
+    dashboard_url: 'https://developer.open-douyin.com/',
+    uses_pkce: false,
+    client_id_param: 'client_key',
+    token_client_id_param: 'client_key',
   },
   {
     plugin_id: 'custom_oauth_connector',
@@ -569,7 +588,7 @@ export class PluginOAuthManager {
     });
 
     const params = new URLSearchParams({
-      client_id: effective.clientId,
+      [effective.spec.client_id_param || 'client_id']: effective.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: effective.scopes.join(' '),
@@ -666,7 +685,7 @@ export class PluginOAuthManager {
     });
 
     const params = new URLSearchParams({
-      client_id: effective.clientId,
+      [effective.spec.client_id_param || 'client_id']: effective.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: loginScopes.join(' '),
@@ -781,7 +800,7 @@ export class PluginOAuthManager {
     const doFetch = opts.fetchImpl || fetch;
     const formBody = new URLSearchParams({
       grant_type: 'authorization_code',
-      client_id: effective.clientId,
+      [effective.spec.token_client_id_param || 'client_id']: effective.clientId,
       client_secret: effective.clientSecret,
       code,
       redirect_uri: pending.redirect_uri,

@@ -52,6 +52,7 @@ import { globalPersonalAgentEngine } from '../domain/personalAgent';
 import { chatRouter } from './chatRoutes';
 import { workbenchRouter } from './workbenchRoutes';
 import { externalAiRouter } from './externalAiRoutes';
+import { personalWechatRouter } from './personalWechatRoutes';
 import {
   Run,
   StepRun,
@@ -121,6 +122,7 @@ apiRouter.use((req: Request, res: Response, next) => {
 
 apiRouter.use(chatRouter);
 apiRouter.use(externalAiRouter);
+apiRouter.use(personalWechatRouter);
 apiRouter.use(workbenchRouter);
 apiRouter.use(travelRouter);
 

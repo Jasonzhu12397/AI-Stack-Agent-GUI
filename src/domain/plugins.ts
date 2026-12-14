@@ -20,7 +20,7 @@ export interface PluginItem {
   name: string;
   name_zh: string;
   category: PluginCategory;
-  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'ALIPAY' | 'WECHAT_PAY' | 'STRIPE' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM' | 'MEITUAN' | 'TAOBAO' | 'JD' | 'PDD' | 'DOUYIN' | 'RAIL12306' | 'CITY_TRANSIT';
+  provider: 'GOOGLE' | 'METEO_SERVICE' | 'FEISHU' | 'DINGTALK' | 'WECOM' | 'AMAP' | 'ALIPAY' | 'WECHAT_PAY' | 'STRIPE' | 'SYSTEM' | 'GITHUB' | 'SLACK' | 'CUSTOM' | 'MEITUAN' | 'TAOBAO' | 'JD' | 'PDD' | 'DOUYIN' | 'RAIL12306' | 'CITY_TRANSIT' | 'WECHAT_PERSONAL';
   version: string;
   description: string;
   description_zh: string;
@@ -1204,6 +1204,43 @@ export class PluginRegistry {
             },
             required: ['product_id', 'sku_id', 'quantity', 'address_id', 'idempotency_key'],
             permissions: ['DOUYIN_ORDER'],
+            risk: 'HIGH',
+          },
+        ],
+      }),
+      buildConsumerPlugin({
+        id: 'personal_wechat_connector',
+        name: 'Personal WeChat Hosting & Auto Reply',
+        name_zh: '个人微信托管与自动回复',
+        category: 'DOMESTIC_APPS',
+        provider: 'WECHAT_PERSONAL',
+        endpoint: 'https://www.metal3.top/api/v1/personal-wechat/inbound',
+        auth_type: 'NONE',
+        description: 'Hosts a personal WeChat account through a bridge, queues inbound messages and schedules AI replies in the owner\'s tone.',
+        description_zh: '通过个人微信桥接托管账号，接收消息队列并由自动调度器生成与本人语气一致的回复。',
+        icon: 'MessageCircle',
+        configured: true,
+        tools: [
+          {
+            id: 'personal_wechat_read_messages',
+            name: 'Personal WeChat Inbox',
+            description: 'Reads recent inbound personal WeChat messages and their auto-reply status.',
+            properties: { limit: { type: 'number' } },
+            required: [],
+            permissions: ['WECHAT_PERSONAL_READ'],
+            risk: 'MEDIUM',
+          },
+          {
+            id: 'personal_wechat_send_message',
+            name: 'Personal WeChat Reply Dispatch',
+            description: 'Dispatches a queued reply through the configured personal WeChat bridge with human-visible status.',
+            properties: {
+              message_id: { type: 'string' },
+              thread_id: { type: 'string' },
+              text: { type: 'string' },
+            },
+            required: ['message_id'],
+            permissions: ['WECHAT_PERSONAL_SEND'],
             risk: 'HIGH',
           },
         ],

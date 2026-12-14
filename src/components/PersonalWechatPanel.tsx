@@ -1,0 +1,445 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Clock3,
+  KeyRound,
+  MessageCircle,
+  Power,
+  RefreshCw,
+  Save,
+  Send,
+  ShieldCheck,
+} from 'lucide-react';
+import { apiFetch } from '../utils/apiClient';
+import { useLanguage } from '../context/LanguageContext';
+
+interface WechatPolicy {
+  enabled: boolean;
+  auto_reply_enabled: boolean;
+  min_delay_seconds: number;
+  max_replies_per_hour: number;
+  quiet_hours_start: number;
+  quiet_hours_end: number;
+  allowed_contacts: string[];
+  blocked_contacts: string[];
+  escalation_keywords: string[];
+  signature: string;
+  tone: string;
+  model_id: string;
+}
+
+interface WechatMessage {
+  id: string;
+  contact_name: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  text: string;
+  status: string;
+  created_at: string;
+  generated_text?: string;
+  ai_provider?: string;
+  ai_model?: string;
+  error_code?: string;
+  error_message?: string;
+}
+
+interface AiProvider {
+  id: string;
+  name: string;
+  configured: boolean;
+  source: string;
+  model: string;
+  api_key_env: string;
+}
+
+interface WechatState {
+  policy: WechatPolicy;
+  account: { id: string; display_name: string; status: string; bridge_message?: string; last_heartbeat_at?: string };
+  bridge: { configured: boolean; url_host: string; token_configured: boolean };
+  ai_gateway: { ready: boolean; providers: AiProvider[]; active_provider: string | null };
+  messages: WechatMessage[];
+  stats: { inbound_today: number; replies_sent_today: number; ready_to_send: number; needs_human: number; failed: number };
+  scheduler: { interval_seconds: number; last_run_at: string | null };
+}
+
+export const PersonalWechatPanel: React.FC = () => {
+  const { language } = useLanguage();
+  const isZh = language === 'zh';
+  const [state, setState] = useState<WechatState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [policy, setPolicy] = useState<WechatPolicy | null>(null);
+  const [bridgeUrl, setBridgeUrl] = useState('');
+  const [bridgeToken, setBridgeToken] = useState('');
+  const [testContact, setTestContact] = useState('内部测试联系人');
+  const [testText, setTestText] = useState('在吗？明天下午有空一起喝咖啡吗？');
+  const [providerId, setProviderId] = useState('qwen');
+  const [providerKey, setProviderKey] = useState('');
+  const [providerModel, setProviderModel] = useState('');
+
+  const fetchState = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ data: WechatState }>('/personal-wechat');
+      setState(res.data);
+      setPolicy(res.data.policy);
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || (isZh ? '加载个人微信托管状态失败' : 'Failed to load personal WeChat state') });
+    } finally {
+      setLoading(false);
+    }
+  }, [isZh]);
+
+  useEffect(() => {
+    void fetchState();
+  }, [fetchState]);
+
+  const savePolicy = async () => {
+    if (!policy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ data: WechatState }>('/personal-wechat/config', {
+        method: 'POST',
+        body: {
+          bridge_url: bridgeUrl.trim() || undefined,
+          bridge_token: bridgeToken.trim() || undefined,
+          policy,
+        },
+      });
+      setState(res.data);
+      setPolicy(res.data.policy);
+      setBridgeToken('');
+      setNotice({ type: 'success', text: isZh ? '托管策略已保存。' : 'Hosting policy saved.' });
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'CONFIG_FAILED'}: ${err?.message || (isZh ? '保存失败' : 'Save failed')}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testBridge = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ success: boolean; data: { message: string } }>('/personal-wechat/bridge/test', { method: 'POST' });
+      setNotice({ type: res.success ? 'success' : 'error', text: res.data.message });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'BRIDGE_TEST_FAILED'}: ${err?.message || (isZh ? '桥接不可达' : 'Bridge unreachable')}` });
+      await fetchState();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const configureProvider = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await apiFetch(`/ai-gateway/providers/${encodeURIComponent(providerId)}`, {
+        method: 'POST',
+        body: { api_key: providerKey.trim() || undefined, model: providerModel.trim() || undefined },
+      });
+      setProviderKey('');
+      setNotice({ type: 'success', text: isZh ? 'AI Gateway 密钥已保存到服务端 Vault。' : 'AI Gateway key saved to the server-side Vault.' });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'AI_CONFIG_FAILED'}: ${err?.message || (isZh ? 'AI 网关配置失败' : 'AI gateway configuration failed')}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testProvider = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ data: { content: string; provider: string; model: string; latency_ms: number } }>('/ai-gateway/test', {
+        method: 'POST',
+        body: { provider: providerId },
+      });
+      setNotice({ type: 'success', text: `${res.data.provider}/${res.data.model}: ${res.data.content.slice(0, 40)} (${res.data.latency_ms}ms)` });
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'AI_TEST_FAILED'}: ${err?.message || (isZh ? 'AI 连通测试失败' : 'AI connectivity test failed')}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runScheduler = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ data: { processed: number; sent: number; failed: number; needs_human: number } }>('/personal-wechat/run', { method: 'POST' });
+      setNotice({
+        type: res.data.failed > 0 ? 'error' : 'success',
+        text: isZh
+          ? `调度完成：处理 ${res.data.processed}，已发送 ${res.data.sent}，失败 ${res.data.failed}，待人工 ${res.data.needs_human}`
+          : `Scheduler run: processed ${res.data.processed}, sent ${res.data.sent}, failed ${res.data.failed}, human ${res.data.needs_human}`,
+      });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Scheduler run failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createTest = async () => {
+    setBusy(true);
+    try {
+      await apiFetch('/personal-wechat/test', {
+        method: 'POST',
+        body: { text: testText, contact_name: testContact },
+      });
+      setNotice({ type: 'success', text: isZh ? '测试消息已进入队列，并已立即调度。' : 'Test message queued and dispatched once.' });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'TEST_FAILED'}: ${err?.message || 'Test failed'}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendQueued = async (messageId: string) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/personal-wechat/messages/${encodeURIComponent(messageId)}/send`, { method: 'POST' });
+      setNotice({ type: 'success', text: isZh ? '已通过桥接发送。' : 'Sent through the bridge.' });
+      await fetchState();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: `${err?.code || 'SEND_FAILED'}: ${err?.message || 'Send failed'}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading && !state) {
+    return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">{isZh ? '正在加载个人微信托管…' : 'Loading personal WeChat hosting…'}</div>;
+  }
+
+  const gatewayReady = Boolean(state?.ai_gateway.ready);
+  const hostingActive = Boolean(policy?.enabled && policy?.auto_reply_enabled);
+
+  return (
+    <section className="rounded-2xl border border-emerald-200/70 bg-white shadow-sm overflow-hidden">
+      <div className="p-5 bg-gradient-to-r from-[#064E3B] via-[#065F46] to-[#0F172A] text-white">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <MessageCircle className="w-5 h-5 text-emerald-300" />
+              <h2 className="text-sm font-bold">{isZh ? '个人微信托管与自动回复' : 'Personal WeChat Hosting & Auto Reply'}</h2>
+              <span className={`px-2 py-0.5 rounded border text-[10px] font-mono ${hostingActive ? 'border-emerald-300/50 bg-emerald-400/15 text-emerald-200' : 'border-white/20 bg-white/10 text-slate-200'}`}>
+                {state?.account.status || 'DISABLED'}
+              </span>
+            </div>
+            <p className="text-[11px] text-emerald-50/80 max-w-2xl leading-relaxed">
+              {isZh
+                ? '通过本机微信桥接托管个人账号：新消息进入队列，自动调度器按人设、延迟、静默时段和风控规则生成与本人一致的回复。没有配置桥接时只生成待发送草稿，不会假装已发送。'
+                : 'Hosts a personal WeChat account through a bridge: inbound messages are queued and the scheduler generates owner-style replies with delay, quiet-hours and escalation guardrails. Without a bridge, replies stay as drafts and are never marked sent.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => void fetchState()} className="px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-[11px] inline-flex items-center gap-1.5 cursor-pointer">
+              <RefreshCw className="w-3.5 h-3.5" />
+              {isZh ? '刷新' : 'Refresh'}
+            </button>
+            <button type="button" onClick={() => void runScheduler()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-50 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+              <Power className="w-3.5 h-3.5" />
+              {isZh ? '立即调度' : 'Run Scheduler'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {notice && (
+        <div className={`px-5 py-3 text-xs flex items-center justify-between gap-2 border-b ${notice.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
+          <span className="flex items-center gap-2">
+            {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+            {notice.text}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} className="text-slate-400 cursor-pointer">×</button>
+        </div>
+      )}
+
+      <div className="p-5 space-y-5">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {[
+            { label: isZh ? '今日收到' : 'Inbound today', value: state?.stats.inbound_today ?? 0 },
+            { label: isZh ? '今日已回复' : 'Replies sent', value: state?.stats.replies_sent_today ?? 0 },
+            { label: isZh ? '待发送草稿' : 'Ready drafts', value: state?.stats.ready_to_send ?? 0 },
+            { label: isZh ? '待人工确认' : 'Needs human', value: state?.stats.needs_human ?? 0 },
+            { label: isZh ? '失败' : 'Failed', value: state?.stats.failed ?? 0 },
+          ].map((item) => (
+            <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[10px] text-slate-500">{item.label}</div>
+              <div className="text-lg font-bold font-mono text-slate-900 mt-0.5">{item.value}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-600" />{isZh ? '托管与自动回复策略' : 'Hosting & Auto-reply Policy'}</h3>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => policy && setPolicy({ ...policy, enabled: !policy.enabled })} className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${policy?.enabled ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  {isZh ? '托管' : 'Hosting'} {policy?.enabled ? 'ON' : 'OFF'}
+                </button>
+                <button type="button" onClick={() => policy && setPolicy({ ...policy, auto_reply_enabled: !policy.auto_reply_enabled })} className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${policy?.auto_reply_enabled ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  {isZh ? '自动回复' : 'Auto-reply'} {policy?.auto_reply_enabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '最小回复延迟（秒）' : 'Min delay (s)'}</span>
+                <input type="number" min={0} max={600} value={policy?.min_delay_seconds ?? 8} onChange={(e) => policy && setPolicy({ ...policy, min_delay_seconds: Number(e.target.value) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-500" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '每小时最多回复' : 'Max replies/hour'}</span>
+                <input type="number" min={1} max={200} value={policy?.max_replies_per_hour ?? 20} onChange={(e) => policy && setPolicy({ ...policy, max_replies_per_hour: Number(e.target.value) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-500" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '静默开始（小时）' : 'Quiet start'}</span>
+                <input type="number" min={0} max={23} value={policy?.quiet_hours_start ?? 22} onChange={(e) => policy && setPolicy({ ...policy, quiet_hours_start: Number(e.target.value) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-500" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '静默结束（小时）' : 'Quiet end'}</span>
+                <input type="number" min={0} max={23} value={policy?.quiet_hours_end ?? 8} onChange={(e) => policy && setPolicy({ ...policy, quiet_hours_end: Number(e.target.value) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono focus:outline-none focus:border-emerald-500" />
+              </label>
+            </div>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-slate-500">{isZh ? '回复模型' : 'Reply model'}</span>
+              <select value={policy?.model_id || 'auto'} onChange={(e) => policy && setPolicy({ ...policy, model_id: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500">
+                <option value="auto">{isZh ? '自动选择已配置模型' : 'Auto (first configured provider)'}</option>
+                <option value="qwen">Qwen</option>
+                <option value="doubao">Doubao</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+            </label>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-slate-500">{isZh ? '回复语气' : 'Tone'}</span>
+              <textarea rows={3} value={policy?.tone || ''} onChange={(e) => policy && setPolicy({ ...policy, tone: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus:outline-none focus:border-emerald-500" />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '允许联系人（逗号，空=全部）' : 'Allowlist (comma, empty=all)'}</span>
+                <input value={(policy?.allowed_contacts || []).join(', ')} onChange={(e) => policy && setPolicy({ ...policy, allowed_contacts: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '禁止联系人' : 'Blocked contacts'}</span>
+                <input value={(policy?.blocked_contacts || []).join(', ')} onChange={(e) => policy && setPolicy({ ...policy, blocked_contacts: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '转人工关键词' : 'Escalate keywords'}</span>
+                <input value={(policy?.escalation_keywords || []).join(', ')} onChange={(e) => policy && setPolicy({ ...policy, escalation_keywords: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500">{isZh ? '签名（可选）' : 'Signature (optional)'}</span>
+                <input value={policy?.signature || ''} onChange={(e) => policy && setPolicy({ ...policy, signature: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+              </label>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-slate-700 flex items-center gap-1.5"><KeyRound className="w-3.5 h-3.5 text-slate-500" />{isZh ? '本机微信桥接' : 'Local WeChat bridge'}</div>
+              <input value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="http://127.0.0.1:8088" className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <input type="password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} placeholder={isZh ? '桥接 Token（留空则保持现值）' : 'Bridge token (blank keeps current)'} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => void testBridge()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '测试桥接' : 'Test bridge'}</button>
+                <button type="button" onClick={() => void savePolicy()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"><Save className="w-3.5 h-3.5" />{isZh ? '保存策略' : 'Save policy'}</button>
+                <span className="text-[10px] font-mono text-slate-500">{state?.bridge.configured ? state.bridge.url_host : (isZh ? '未配置' : 'not configured')} · token {state?.bridge.token_configured ? 'OK' : 'N/A'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-2"><Bot className="w-4 h-4 text-indigo-600" />AI Gateway</h3>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${gatewayReady ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
+                {gatewayReady ? (isZh ? '已就绪' : 'READY') : (isZh ? '未配置模型' : 'NO PROVIDER')}
+              </span>
+            </div>
+            <div className="space-y-2 text-[11px]">
+              {state?.ai_gateway.providers.map((p) => (
+                <div key={p.id} className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5">
+                  <span className="font-mono">{p.name}</span>
+                  <span className={p.configured ? 'text-emerald-700' : 'text-slate-400'}>{p.configured ? `${p.source} · ${p.model}` : p.api_key_env}</span>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <select value={providerId} onChange={(e) => setProviderId(e.target.value)} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                <option value="qwen">Qwen / DashScope</option>
+                <option value="doubao">Doubao / Ark</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+              <input value={providerModel} onChange={(e) => setProviderModel(e.target.value)} placeholder={isZh ? '模型名（可选）' : 'Model (optional)'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono" />
+            </div>
+            <input type="password" value={providerKey} onChange={(e) => setProviderKey(e.target.value)} placeholder={isZh ? 'API Key（仅写服务端 Vault）' : 'API Key (write-only server Vault)'} className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono" />
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => void configureProvider()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '保存密钥' : 'Save key'}</button>
+              <button type="button" onClick={() => void testProvider()} disabled={busy} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] cursor-pointer disabled:opacity-50">{isZh ? '测试模型' : 'Test model'}</button>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-slate-700 flex items-center gap-1.5"><Clock3 className="w-3.5 h-3.5 text-slate-500" />{isZh ? '自动调度器' : 'Auto scheduler'} · {state?.scheduler.interval_seconds || 15}s</div>
+              <div className="text-[10px] text-slate-500 font-mono">{isZh ? '上次运行' : 'Last run'}: {state?.scheduler.last_run_at || '—'}</div>
+              <button type="button" onClick={() => void runScheduler()} disabled={busy} className="w-full px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-medium cursor-pointer disabled:opacity-50">{isZh ? '立即执行一轮调度' : 'Run one scheduler pass'}</button>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+          <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-2"><Send className="w-4 h-4 text-sky-600" />{isZh ? '入站测试与回复预览' : 'Inbound Test & Reply Preview'}</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+            <input value={testContact} onChange={(e) => setTestContact(e.target.value)} placeholder={isZh ? '联系人' : 'Contact'} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+            <input value={testText} onChange={(e) => setTestText(e.target.value)} placeholder={isZh ? '模拟收到的消息' : 'Simulated inbound text'} className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5" />
+          </div>
+          <button type="button" onClick={() => void createTest()} disabled={busy || !policy?.enabled} className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer">{isZh ? '模拟收到消息并生成回复' : 'Simulate inbound and generate reply'}</button>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-between">
+            <span>{isZh ? '消息与回复队列' : 'Message & Reply Queue'}</span>
+            <span className="font-mono text-slate-400">{state?.messages.length || 0}</span>
+          </div>
+          {state?.messages.length ? (
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-200">
+              {state.messages.map((m) => (
+                <div key={m.id} className="p-3 text-[11px] space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] border ${m.direction === 'INBOUND' ? 'bg-sky-50 border-sky-200 text-sky-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>{m.direction}</span>
+                    <span className="font-medium text-slate-900">{m.contact_name}</span>
+                    <span className="font-mono text-[10px] text-slate-500">{m.status}</span>
+                    {m.ai_model && <span className="font-mono text-[10px] text-indigo-600">{m.ai_provider}/{m.ai_model}</span>}
+                    <span className="ml-auto font-mono text-[10px] text-slate-400">{m.created_at.slice(0, 19).replace('T', ' ')}</span>
+                  </div>
+                  <div className="text-slate-700 whitespace-pre-wrap">{m.generated_text || m.text}</div>
+                  {m.error_message && <div className="text-rose-600 text-[10px]">{m.error_code}: {m.error_message}</div>}
+                  {m.direction === 'OUTBOUND' && m.status === 'READY' && (
+                    <button type="button" onClick={() => void sendQueued(m.id)} disabled={busy} className="px-2 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px] cursor-pointer disabled:opacity-50">{isZh ? '通过桥接发送' : 'Send via bridge'}</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-4 text-xs text-slate-500">{isZh ? '暂无消息。启用托管后，用上方测试或真实桥接入站。' : 'No messages yet. Enable hosting and use the test box or a real bridge.'}</div>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          {isZh
+            ? '个人微信没有官方机器人 API。实际收发必须通过你本地运行的个人微信桥接（例如 Windows 微信协议桥），并把桥接地址暴露给本服务。桥接不可达时，系统只生成草稿，不会标记为已发送。'
+            : 'Personal WeChat has no official bot API. Live send/receive requires a local personal WeChat bridge (for example a Windows WeChat protocol bridge) reachable by this server. If the bridge is unreachable, replies stay drafts and are never marked sent.'}
+        </div>
+      </div>
+    </section>
+  );
+};

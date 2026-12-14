@@ -92,11 +92,11 @@ test('FakeToolExecutor natively executes plugin tools', async () => {
     },
   };
 
-  const geocodeTool = PluginRegistry.getAllTools().find(t => t.id === 'maps_geocode')!;
+  const geocodeTool = PluginRegistry.getAllTools().find(t => t.id === 'amap_geocode')!;
   assert.ok(geocodeTool);
 
   const call: ToolCall = {
-    tool_id: 'maps_geocode',
+    tool_id: 'amap_geocode',
     version: '1.0.0',
     args: { address: 'San Francisco, CA' },
     actor: mockActor,

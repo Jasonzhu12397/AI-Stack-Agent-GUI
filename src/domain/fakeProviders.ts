@@ -230,7 +230,8 @@ export class FakeToolExecutor {
           break;
         }
 
-        case 'maps_geocode': {
+        case 'maps_geocode':
+        case 'amap_geocode': {
           const address = String(call.args.address || '');
           const lower = address.toLowerCase();
           let lat = 39.9042;
