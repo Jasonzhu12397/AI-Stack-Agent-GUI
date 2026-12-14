@@ -378,6 +378,19 @@ function AppContent() {
     setOauthNotice(null);
     const knownProvider = oauthProviders.find((p) => p.plugin_id === pluginId);
     if (knownProvider && knownProvider.oauth_ready === false) {
+      if (knownProvider.status === 'CONNECTED') {
+        setOauthNotice({
+          type: 'success',
+          message:
+            language === 'zh'
+              ? `GitHub 已通过服务端 Token Vault 的 PAT 完成连接${knownProvider.account_label ? `（${knownProvider.account_label}）` : ''}，无需配置 GITHUB_OAUTH_CLIENT_ID / SECRET 即可使用。若要切换为标准 OAuth App，请在下方登记 Client ID 与 Secret。`
+              : `GitHub is connected through the server Token Vault PAT${knownProvider.account_label ? ` (${knownProvider.account_label})` : ''}; no GITHUB_OAUTH_CLIENT_ID / SECRET is required. Register a Client ID and Secret below only if you want the standard OAuth App flow.`,
+        });
+        setActiveSection('capabilities');
+        setRequestedCapSubTab('oauth');
+        navigateBrowser('capabilities');
+        return;
+      }
       const missingEnvs: string[] = [];
       if (!knownProvider.client_configured) missingEnvs.push(knownProvider.client_id_env);
       if (!knownProvider.secret_configured) missingEnvs.push(knownProvider.client_secret_env);

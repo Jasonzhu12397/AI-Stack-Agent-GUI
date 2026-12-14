@@ -26,6 +26,7 @@ export interface OAuthProviderSpec {
 
 export interface OAuthClientOverride {
   client_id: string;
+  client_secret?: string;
   auth_url?: string;
   token_url?: string;
   userinfo_url?: string;
@@ -347,6 +348,7 @@ export class PluginOAuthManager {
         : '');
 
     const clientId = envClientId || override?.client_id || '';
+    const clientSecret = envClientSecret || override?.client_secret?.trim() || '';
     const authUrl =
       override?.auth_url ||
       (pluginId === 'custom_oauth_connector' && env.OAUTH_PROVIDER_URL?.trim()) ||
@@ -361,7 +363,7 @@ export class PluginOAuthManager {
       spec.userinfo_url;
     const scopes = override?.scopes && override.scopes.length > 0 ? override.scopes : spec.default_scopes;
 
-    return { spec, clientId, clientSecret: envClientSecret, authUrl, tokenUrl, userinfoUrl, scopes };
+    return { spec, clientId, clientSecret, authUrl, tokenUrl, userinfoUrl, scopes };
   }
 
   public listProviders(
@@ -411,8 +413,8 @@ export class PluginOAuthManager {
         has_refresh_token: Boolean(token?.refresh_token),
         callback_path: '/auth/callback',
         redirect_uri: redirectUri,
-        dev_callback_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
-        shared_callback_uri: 'https://ais-pre-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+        dev_callback_uri: redirectUri,
+        shared_callback_uri: redirectUri,
       });
     }
     return out;
@@ -421,7 +423,7 @@ export class PluginOAuthManager {
   public registerClientConfig(
     principal: Principal,
     pluginId: string,
-    payload: { client_id?: string; auth_url?: string; token_url?: string; userinfo_url?: string; scopes?: string[] },
+    payload: { client_id?: string; client_secret?: string; auth_url?: string; token_url?: string; userinfo_url?: string; scopes?: string[] },
   ): { ok: true; updated: OAuthClientOverride } | { ok: false; status: number; code: string; message: string } {
     if (principal.role !== 'PLATFORM_ADMIN' && principal.role !== 'CONNECTOR_ADMIN') {
       return {
@@ -462,6 +464,7 @@ export class PluginOAuthManager {
 
     const override: OAuthClientOverride = {
       client_id: clientId,
+      client_secret: String(payload.client_secret || '').trim() || undefined,
       auth_url: payload.auth_url?.trim(),
       token_url: payload.token_url?.trim(),
       userinfo_url: payload.userinfo_url?.trim(),

@@ -12,6 +12,10 @@ import {
   Shield,
   Route,
   CloudSun,
+  Car,
+  Footprints,
+  Bike,
+  TrainFront,
   Loader2,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
@@ -37,6 +41,8 @@ interface AmapPlace {
   distance_m?: number;
   type?: string;
 }
+
+type RouteMode = 'driving' | 'walking' | 'bicycling' | 'transit';
 
 interface RouteInfo {
   origin: string;
@@ -100,6 +106,7 @@ export const AmapMapsView: React.FC = () => {
   const [loadingSearch, setLoadingSearch] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [distanceCalc, setDistanceCalc] = useState<RouteInfo | null>(null);
+  const [routeMode, setRouteMode] = useState<RouteMode>('driving');
   const [weather, setWeather] = useState<any>(null);
   const [mapReady, setMapReady] = useState<boolean>(false);
   const lastGeoRequest = useRef<number>(0);
@@ -302,11 +309,18 @@ export const AmapMapsView: React.FC = () => {
     }
   };
 
-  const handleCalculateRoute = async () => {
+  const routeModeLabel = (mode: RouteMode = routeMode) => {
+    if (mode === 'walking') return zh ? '步行' : 'Walking';
+    if (mode === 'bicycling') return zh ? '骑行' : 'Cycling';
+    if (mode === 'transit') return zh ? '公交 / 地铁' : 'Transit';
+    return zh ? '驾车' : 'Driving';
+  };
+
+  const handleCalculateRoute = async (mode: RouteMode = routeMode, destinationOverride?: AmapPlace | null) => {
     setLoadingRoute(true);
     setError(null);
     try {
-      let destination = selectedPoi;
+      let destination = destinationOverride || selectedPoi;
       if (!destination) {
         const airport: any = await apiFetch(
           `/workbench/poi?query=${encodeURIComponent(zh ? '机场' : 'airport')}&city=${encodeURIComponent(activeCity)}&limit=1`,
@@ -318,7 +332,8 @@ export const AmapMapsView: React.FC = () => {
         return;
       }
       const route: any = await apiFetch(
-        `/workbench/route?origin=${pointText(center.lng, center.lat)}&destination=${pointText(destination.longitude, destination.latitude)}&mode=driving`,
+        `/workbench/route?origin=${pointText(center.lng, center.lat)}&destination=${pointText(destination.longitude, destination.latitude)}` +
+          `&mode=${mode}&city=${encodeURIComponent(activeCity)}`,
       );
       const r = route?.route;
       if (!r) {
@@ -333,7 +348,7 @@ export const AmapMapsView: React.FC = () => {
         routeSteps: r.steps?.length ? r.steps : [zh ? '高德已返回路线，但未提供分段导航文本' : 'Amap returned a route without turn-by-turn text'],
       });
       setMarker(destination.longitude, destination.latitude, destination.name);
-      setSelectedPoi(destination);
+      if (destination !== selectedPoi) setSelectedPoi(destination);
       mapRef.current?.setView([destination.latitude, destination.longitude], 12);
     } catch (err: any) {
       setError(err?.message || (zh ? '高德路径规划失败' : 'Amap route planning failed'));
@@ -341,6 +356,11 @@ export const AmapMapsView: React.FC = () => {
       setLoadingRoute(false);
     }
   };
+
+  useEffect(() => {
+    if (!selectedPoi) return;
+    void handleCalculateRoute(routeMode, selectedPoi);
+  }, [routeMode, selectedPoi?.longitude, selectedPoi?.latitude]);
 
   const weatherText = weather?.current
     ? `${Math.round(Number(weather.current.temperature_c))}°C · ${weather.current.condition || ''}`
@@ -364,8 +384,8 @@ export const AmapMapsView: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-100/90 mt-1 max-w-2xl">
             {zh
-              ? '实时高德底图、地理编码、周边 POI 检索、驾车路径规划与高德实时天气'
-              : 'Live Amap tiles, geocoding, nearby POI search, driving routes, and real-time weather'}
+              ? '实时高德底图、地理编码、周边 POI 检索、驾车/步行/骑行/公交导航与高德实时天气'
+              : 'Live Amap tiles, geocoding, nearby POI search, driving/walking/cycling/transit routing, and real-time weather'}
           </p>
         </div>
 
@@ -502,13 +522,37 @@ export const AmapMapsView: React.FC = () => {
               ))}
             </div>
 
+            <div className="grid grid-cols-4 gap-1.5">
+              {([
+                { mode: 'driving' as RouteMode, label: zh ? '驾车' : 'Drive', Icon: Car },
+                { mode: 'walking' as RouteMode, label: zh ? '步行' : 'Walk', Icon: Footprints },
+                { mode: 'bicycling' as RouteMode, label: zh ? '骑行' : 'Cycle', Icon: Bike },
+                { mode: 'transit' as RouteMode, label: zh ? '公交' : 'Transit', Icon: TrainFront },
+              ]).map(({ mode, label, Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setRouteMode(mode)}
+                  className={`py-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                    routeMode === mode
+                      ? 'bg-[#00A971] border-[#00A971] text-white shadow-sm'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
             <button
-              onClick={handleCalculateRoute}
+              type="button"
+              onClick={() => void handleCalculateRoute()}
               disabled={loadingRoute}
               className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 disabled:opacity-60 border border-slate-200 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
               {loadingRoute ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Route className="w-3.5 h-3.5 text-[#3B5F82]" />}
-              <span>{zh ? '测算到选中 POI 的驾车路线' : 'Driving route to selected POI'}</span>
+              <span>{zh ? `测算到选中 POI 的${routeModeLabel()}路线` : `${routeModeLabel()} route to selected POI`}</span>
             </button>
 
             {distanceCalc && (
@@ -517,7 +561,7 @@ export const AmapMapsView: React.FC = () => {
                   <span className="truncate">{distanceCalc.origin} → {distanceCalc.destination}</span>
                   <span className="text-[#00875A] font-mono shrink-0">{distanceCalc.distance}</span>
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">{distanceCalc.duration}</div>
+                <div className="text-[11px] text-slate-500 font-mono">{routeModeLabel()} · {distanceCalc.duration}</div>
                 <ol className="text-[10px] text-slate-600 list-decimal pl-4 space-y-0.5 max-h-[160px] overflow-y-auto">
                   {distanceCalc.routeSteps.map((step, idx) => (
                     <li key={idx}>{step}</li>

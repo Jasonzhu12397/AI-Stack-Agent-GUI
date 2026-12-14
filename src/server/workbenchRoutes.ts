@@ -179,14 +179,25 @@ async function routeAmap(origin: [number, number], destination: [number, number]
   const type = ['walking', 'bicycling', 'transit'].includes(mode) ? mode : 'driving';
   const originText = `${origin[0].toFixed(6)},${origin[1].toFixed(6)}`;
   const destinationText = `${destination[0].toFixed(6)},${destination[1].toFixed(6)}`;
-  const url = type === 'transit'
-    ? `${AMAP_BASE}/v3/direction/transit/integrated?origin=${originText}&destination=${destinationText}` +
-      `&city=${encodeURIComponent(city || '')}&cityd=${encodeURIComponent(city || '')}&key=${encodeURIComponent(key)}`
-    : `${AMAP_BASE}/v3/direction/${type}?origin=${originText}&destination=${destinationText}` +
-      `&extensions=all&strategy=0&key=${encodeURIComponent(key)}`;
+  // Amap retired v3 bicycling; the live cycling service is only exposed on v4.
+  const url = type === 'bicycling'
+    ? `${AMAP_BASE}/v4/direction/bicycling?origin=${originText}&destination=${destinationText}&key=${encodeURIComponent(key)}`
+    : type === 'transit'
+      ? `${AMAP_BASE}/v3/direction/transit/integrated?origin=${originText}&destination=${destinationText}` +
+        `&city=${encodeURIComponent(city || '')}&cityd=${encodeURIComponent(city || '')}&key=${encodeURIComponent(key)}`
+      : `${AMAP_BASE}/v3/direction/${type}?origin=${originText}&destination=${destinationText}` +
+        `&extensions=all&strategy=0&key=${encodeURIComponent(key)}`;
   const body = await fetchJson(url);
-  if (!amapOk(body)) throw amapError(body, 'Amap route planning failed');
-  const path = type === 'transit' ? body?.route?.transits?.[0] : body?.route?.paths?.[0];
+  if (type === 'bicycling') {
+    if (body?.errcode !== 0) throw amapError(body, 'Amap bicycle route planning failed');
+  } else if (!amapOk(body)) {
+    throw amapError(body, 'Amap route planning failed');
+  }
+  const path = type === 'bicycling'
+    ? body?.data?.paths?.[0]
+    : type === 'transit'
+      ? body?.route?.transits?.[0]
+      : body?.route?.paths?.[0];
   if (!path) return null;
 
   let steps: string[] = [];

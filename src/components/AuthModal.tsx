@@ -141,6 +141,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
 
   if (!open) return null;
 
+  const runtimeCallback =
+    typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : 'http://localhost:3000/auth/callback';
+
   const handleStartOAuthLogin = async (prov: Pick<LoginOAuthProvider, 'plugin_id' | 'name' | 'name_zh' | 'oauth_ready' | 'client_configured' | 'secret_configured' | 'client_id_env' | 'client_secret_env' | 'dashboard_url' | 'redirect_uri' | 'dev_callback_uri'>) => {
     setErrorMsg(null);
     setOauthSetupNotice(null);
@@ -636,7 +639,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                       client_id_env: 'GITHUB_OAUTH_CLIENT_ID',
                       client_secret_env: 'GITHUB_OAUTH_CLIENT_SECRET',
                       dashboard_url: 'https://github.com/settings/developers',
-                      redirect_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+                      redirect_uri: runtimeCallback,
                     },
                     {
                       plugin_id: 'feishu_enterprise',
@@ -649,7 +652,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                       client_id_env: 'FEISHU_OAUTH_CLIENT_ID',
                       client_secret_env: 'FEISHU_OAUTH_CLIENT_SECRET',
                       dashboard_url: 'https://open.feishu.cn/app',
-                      redirect_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+                      redirect_uri: runtimeCallback,
                     },
                     {
                       plugin_id: 'dingtalk_enterprise',
@@ -662,7 +665,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                       client_id_env: 'DINGTALK_OAUTH_CLIENT_ID',
                       client_secret_env: 'DINGTALK_OAUTH_CLIENT_SECRET',
                       dashboard_url: 'https://open-dev.dingtalk.com/',
-                      redirect_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+                      redirect_uri: runtimeCallback,
                     },
                     {
                       plugin_id: 'slack_workspace',
@@ -675,7 +678,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                       client_id_env: 'SLACK_OAUTH_CLIENT_ID',
                       client_secret_env: 'SLACK_OAUTH_CLIENT_SECRET',
                       dashboard_url: 'https://api.slack.com/apps',
-                      redirect_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+                      redirect_uri: runtimeCallback,
                     },
                     {
                       plugin_id: 'custom_oauth_connector',
@@ -688,7 +691,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                       client_id_env: 'OAUTH_CLIENT_ID',
                       client_secret_env: 'OAUTH_CLIENT_SECRET',
                       dashboard_url: 'https://oauth.net/2/',
-                      redirect_uri: 'https://ais-dev-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback',
+                      redirect_uri: runtimeCallback,
                     },
                   ]
               ).map((prov) => {

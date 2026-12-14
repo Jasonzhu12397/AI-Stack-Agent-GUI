@@ -69,6 +69,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [editingPluginId, setEditingPluginId] = useState<string | null>(null);
   const [clientIdInput, setClientIdInput] = useState('');
+  const [clientSecretInput, setClientSecretInput] = useState('');
   const [scopesInput, setScopesInput] = useState('');
   const [authUrlInput, setAuthUrlInput] = useState('');
   const [tokenUrlInput, setTokenUrlInput] = useState('');
@@ -85,8 +86,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   const runtimeOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const currentCallbackUrl = providers[0]?.redirect_uri || `${runtimeOrigin}/auth/callback`;
-  const sharedCallbackUrl =
-    'https://ais-pre-qgxhjgjsaufjyenadvaadw-505567680088.us-east1.run.app/auth/callback';
+  const sharedCallbackUrl = providers[0]?.shared_callback_uri || currentCallbackUrl;
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -108,6 +108,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
         method: 'POST',
         body: {
           client_id: clientIdInput.trim(),
+          client_secret: clientSecretInput.trim() || undefined,
           scopes: scopesInput
             .split(/[\s,]+/)
             .map((s) => s.trim())
@@ -352,7 +353,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                 ? isZh ? '令牌已过期' : 'Expired'
                 : prov.status === 'NEEDS_AUTH'
                   ? isZh ? '待用户授权' : 'Authorization Required'
-                  : isZh ? '未配置 Client ID' : 'Client ID Unconfigured';
+                  : isZh ? '未配置 OAuth 凭据' : 'OAuth Credentials Unconfigured';
 
           const statusClass =
             prov.status === 'CONNECTED'
@@ -458,6 +459,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     onClick={() => {
                       setEditingPluginId(editingPluginId === prov.plugin_id ? null : prov.plugin_id);
                       setClientIdInput('');
+                      setClientSecretInput('');
                       setScopesInput(prov.scopes.join(' '));
                       setAuthUrlInput(prov.auth_url);
                       setTokenUrlInput(prov.token_url);
@@ -466,7 +468,7 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     className="ml-auto px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                   >
                     <Settings2 className="w-3 h-3" />
-                    <span>{isZh ? '登记 Client ID' : 'Register Client ID'}</span>
+                    <span>{isZh ? '登记 OAuth 凭据' : 'Register OAuth Credentials'}</span>
                   </button>
                 )}
               </div>
@@ -523,8 +525,8 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                   <div>
                     <label className="block text-[11px] text-slate-600 mb-1">
                       {isZh
-                        ? '公开 Client ID（Client Secret 请在服务端 AI Studio Secrets 设置）'
-                        : 'Public Client ID (configure Client Secret in server AI Studio Secrets)'}
+                        ? 'Client ID（公开标识，可安全保存在服务端）'
+                        : 'Client ID (public identifier, safe to store server-side)'}
                     </label>
                     <input
                       type="text"
@@ -533,6 +535,18 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                       onChange={(e) => setClientIdInput(e.target.value)}
                       placeholder={isZh ? '例如: Ov23liXXXXXXXXXXXXXX' : 'e.g. Ov23liXXXXXXXXXXXXXX'}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">
+                      {isZh ? 'Client Secret（仅保存在服务端，不回显、不下发浏览器）' : 'Client Secret (server-side only, never returned to the browser)'}
+                    </label>
+                    <input
+                      type="password"
+                      value={clientSecretInput}
+                      onChange={(e) => setClientSecretInput(e.target.value)}
+                      placeholder={prov.secret_configured ? (isZh ? '已配置，留空则不修改' : 'Configured; leave blank to keep') : '••••••••••••••••'}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
                   <div>
