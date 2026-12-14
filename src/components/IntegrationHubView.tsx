@@ -364,7 +364,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
   };
 
   const defaultPluginIds = [
-    'google_maps_platform',
+    'amap_integration',
     'global_weather_service',
     'feishu_lark_integration',
     'dingtalk_integration',
@@ -604,7 +604,7 @@ export const IntegrationHubView: React.FC<IntegrationHubViewProps> = ({
           {/* Plugin Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {plugins.map((plugin) => {
-              const isMaps = plugin.id === 'google_maps_platform';
+              const isMaps = plugin.id === 'amap_integration';
               const isWeather = plugin.id === 'global_weather_service';
               const isDomestic = plugin.category === 'DOMESTIC_APPS';
               const isCustom = !defaultPluginIds.includes(plugin.id);
