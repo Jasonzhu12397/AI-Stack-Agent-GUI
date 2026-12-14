@@ -2184,6 +2184,52 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.ListHosts()})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/bmh", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "BareMetalHost", "HOST_MANAGE")
+		if !ok {
+			return
+		}
+		var input metal3.RegisterHostInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid BareMetalHost enrollment payload: "+err.Error())
+			return
+		}
+		host, err := s.Metal3.RegisterHost(input)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:        actor.TenantID,
+			ProjectID:       actor.ActiveProjectID,
+			ActorID:         actor.ActorID,
+			ActorName:       actor.ActorName,
+			ActorRole:       actor.Role,
+			EventType:       "TOOL_CALL_EXECUTED",
+			TargetResource:  "BareMetalHost/" + host.Name,
+			Summary:         "Enrolled physical BareMetalHost " + host.Name + " into Metal3 inventory",
+			PayloadRedacted: map[string]interface{}{"host": host.Name, "bmc_address": host.BMCAddress, "role": host.AssignedRole},
+			Status:          "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": host})
+	})
+
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/bmh/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if _, ok := s.authorize(w, r, "BareMetalHost/"+name, "HOST_MANAGE"); !ok {
+			return
+		}
+		if err := s.Metal3.DeleteHost(name); err != nil {
+			status := http.StatusConflict
+			if strings.Contains(err.Error(), "not found") {
+				status = http.StatusNotFound
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "deleted": name})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/bmh/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		h, err := s.Metal3.GetHost(name)
@@ -2220,7 +2266,11 @@ func (s *Server) registerRoutes() {
 
 		host, err := s.Metal3.PowerAction(name, req.Action)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "Redfish") {
+				status = http.StatusBadGateway
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		s.Store.RecordAudit(&models.AuditEvent{

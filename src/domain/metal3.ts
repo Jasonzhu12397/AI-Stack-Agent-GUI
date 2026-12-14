@@ -12,6 +12,11 @@ import {
 } from '../contracts/metal3Versions';
 export { SUPPORTED_K8S_VERSIONS, type SupportedK8sVersion };
 import {
+  isRedfishLiveMode,
+  redfishInspect,
+  redfishSetPower,
+} from './redfishBmc';
+import {
   OsDistributionId,
   OsProfileId,
   validateBootTimeNoCloudConfig,
@@ -1756,10 +1761,22 @@ export class Metal3Engine {
     return entry;
   }
 
-  public setHostPower(hostName: string, action: 'on' | 'off' | 'reboot' | 'pxe-boot'): BareMetalHost {
+  public async setHostPower(hostName: string, action: 'on' | 'off' | 'reboot' | 'pxe-boot'): Promise<BareMetalHost> {
     const host = this.hosts.get(hostName);
     if (!host) {
       throw new Error(`BareMetalHost '${hostName}' not found`);
+    }
+
+    if (isRedfishLiveMode()) {
+      const result = await redfishSetPower(host.bmc_address, action);
+      this.addLog(
+        'ironic-redirect',
+        'redfish-bmc',
+        `Redfish ResetType ${result.resetType} accepted by BMC ${host.bmc_address}`,
+        'info',
+        `[redfish-bmc:live] POST ${result.systemPath}/Actions/ComputerSystem.Reset -> ${result.resetType} (HTTP ${result.httpStatus})`,
+        hostName
+      );
     }
 
     switch (action) {
@@ -1819,7 +1836,7 @@ export class Metal3Engine {
     return host;
   }
 
-  public triggerInspect(hostName: string): BareMetalHost {
+  public async triggerInspect(hostName: string): Promise<BareMetalHost> {
     const host = this.hosts.get(hostName);
     if (!host) {
       throw new Error(`BareMetalHost '${hostName}' not found`);
@@ -1836,6 +1853,29 @@ export class Metal3Engine {
       `[ironic-inspector:scan] Triggered LLDP switch port & PCIe probe on ${hostName}`,
       hostName
     );
+
+    if (isRedfishLiveMode()) {
+      const inspection = await redfishInspect(host.bmc_address);
+      host.hardware.vendor = inspection.manufacturer || host.hardware.vendor;
+      host.hardware.model = inspection.model || host.hardware.model;
+      if (inspection.coreCount) host.hardware.cores = inspection.coreCount;
+      else if (inspection.processorCount) host.hardware.cores = inspection.processorCount;
+      if (inspection.processorModel) host.hardware.cpu = inspection.processorModel;
+      if (inspection.memoryGiB) host.hardware.ram_gb = Math.round(inspection.memoryGiB);
+      host.provisioning_status = 'Available';
+      if (inspection.powerState === 'On') host.power_status = 'ON';
+      if (inspection.powerState === 'Off') host.power_status = 'OFF';
+      this.addLog(
+        'ironic-redirect',
+        'ironic-conductor',
+        `Redfish inventory completed for ${hostName}: ${inspection.manufacturer || 'unknown vendor'} ${inspection.model || ''}, ${host.hardware.cores} cores / ${host.hardware.ram_gb}GB RAM, health ${inspection.health || 'Unknown'}`,
+        'success',
+        `[ironic-inspector:live] GET ${inspection.systemPath} -> serial=${inspection.serialNumber || 'n/a'} bios=${inspection.biosVersion || 'n/a'} health=${inspection.health || 'n/a'}`,
+        hostName
+      );
+      host.last_inspection_at = new Date().toISOString();
+      return host;
+    }
 
     setTimeout(() => {
       if (this.hosts.has(hostName)) {

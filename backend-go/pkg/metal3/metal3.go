@@ -2,6 +2,7 @@ package metal3
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -582,7 +583,12 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
+	credentialsConfigured := strings.TrimSpace(os.Getenv("METAL3_BMC_USERNAME")) != "" && os.Getenv("METAL3_BMC_PASSWORD") != ""
 	return map[string]interface{}{
+		"bmc_execution": map[string]interface{}{
+			"mode":                   map[bool]string{true: "live", false: "simulation"}[bmcLiveMode()],
+			"credentials_configured": credentialsConfigured,
+		},
 		"eph_node":     e.ephNodeState,
 		"hosts_total":  len(e.hosts),
 		"alerts_count": len(e.alerts),
@@ -613,6 +619,22 @@ func (e *Engine) PowerAction(hostName, action string) (*models.BareMetalHost, er
 	host, exists := e.hosts[hostName]
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+
+	if bmcLiveMode() {
+		resetType, systemURL, statusCode, err := redfishSetPower(host.BMCAddress, action)
+		if err != nil {
+			return nil, fmt.Errorf("Redfish power action failed: %w", err)
+		}
+		e.controllerLogs = append([]map[string]interface{}{{
+			"id":         fmt.Sprintf("log_redfish_%d", time.Now().UnixNano()),
+			"timestamp":  time.Now().Format(time.RFC3339),
+			"stream":     "ironic-redirect",
+			"source":     "redfish-bmc",
+			"level":      "info",
+			"message":    fmt.Sprintf("Redfish ResetType %s accepted by %s (HTTP %d)", resetType, host.BMCAddress, statusCode),
+			"raw_output": fmt.Sprintf("[redfish-bmc:live] POST %s/Actions/ComputerSystem.Reset -> %s (HTTP %d)", systemURL, resetType, statusCode),
+		}}, e.controllerLogs...)
 	}
 
 	switch strings.ToLower(strings.TrimSpace(action)) {
@@ -793,7 +815,169 @@ func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
 	}
 	h.ProvisioningStatus = "Inspecting"
 	h.UpdatedAt = time.Now()
+
+	if bmcLiveMode() {
+		inventory, err := redfishInspect(h.BMCAddress)
+		if err != nil {
+			h.ProvisioningStatus = "Error"
+			return nil, fmt.Errorf("Redfish inspection failed: %w", err)
+		}
+		if inventory.Manufacturer != "" {
+			h.Hardware["vendor"] = inventory.Manufacturer
+		}
+		if inventory.Model != "" {
+			h.Hardware["model"] = inventory.Model
+		}
+		if inventory.ProcessorModel != "" {
+			h.Hardware["cpu"] = inventory.ProcessorModel
+		}
+		if inventory.CoreCount > 0 {
+			h.Hardware["cores"] = inventory.CoreCount
+			h.Hardware["cpu_cores"] = inventory.CoreCount
+		}
+		if inventory.TotalMemoryGiB > 0 {
+			h.Hardware["ram_gb"] = int(inventory.TotalMemoryGiB)
+			h.Hardware["memory_gb"] = int(inventory.TotalMemoryGiB)
+		}
+		if inventory.Health != "" {
+			h.Sensors["system_health"] = inventory.Health
+		}
+		if inventory.SerialNumber != "" {
+			h.Hardware["serial_number"] = inventory.SerialNumber
+		}
+		if inventory.BIOSVersion != "" {
+			h.FirmwareVersion = inventory.BIOSVersion
+		}
+		if strings.EqualFold(inventory.PowerState, "On") {
+			h.PowerStatus = "ON"
+		} else if strings.EqualFold(inventory.PowerState, "Off") {
+			h.PowerStatus = "OFF"
+		}
+		h.ProvisioningStatus = "Available"
+		e.controllerLogs = append([]map[string]interface{}{{
+			"id":         fmt.Sprintf("log_redfish_inspect_%d", time.Now().UnixNano()),
+			"timestamp":  time.Now().Format(time.RFC3339),
+			"stream":     "ironic-redirect",
+			"source":     "ironic-conductor",
+			"level":      "success",
+			"message":    fmt.Sprintf("Redfish inventory %s: %s %s, %d cores, %dGB RAM, health %s", h.Name, inventory.Manufacturer, inventory.Model, inventory.CoreCount, int(inventory.TotalMemoryGiB), inventory.Health),
+			"raw_output": fmt.Sprintf("[ironic-inspector:live] GET %s -> serial=%s bios=%s health=%s", inventory.SystemPath, inventory.SerialNumber, inventory.BIOSVersion, inventory.Health),
+		}}, e.controllerLogs...)
+	}
 	return h, nil
+}
+
+// RegisterHostInput is the enrollment payload for a physical BareMetalHost.
+type RegisterHostInput struct {
+	Name           string `json:"name"`
+	RackLocation   string `json:"rack_location"`
+	BMCAddress     string `json:"bmc_address"`
+	BMCProtocol    string `json:"bmc_protocol"`
+	BootMACAddress string `json:"boot_mac_address"`
+	AssignedRole   string `json:"assigned_role"`
+	Vendor         string `json:"vendor"`
+	Cores          int    `json:"cores"`
+	RAMGB          int    `json:"ram_gb"`
+}
+
+// RegisterHost enrolls a physical server into the authoritative Metal3 inventory.
+func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, error) {
+	name := strings.ToLower(strings.TrimSpace(input.Name))
+	if len(name) < 3 || len(name) > 63 || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		return nil, fmt.Errorf("Invalid BareMetalHost name. Must be 3-63 lowercase alphanumeric characters or hyphens")
+	}
+	bmcAddress := strings.TrimSpace(input.BMCAddress)
+	if bmcAddress == "" {
+		return nil, fmt.Errorf("BMC address is required")
+	}
+	if !strings.Contains(strings.ToLower(bmcAddress), "://") {
+		bmcAddress = "redfish-virtualmedia+https://" + bmcAddress + "/redfish/v1/Systems/System.Embedded.1"
+	}
+	mac := strings.ToLower(strings.TrimSpace(input.BootMACAddress))
+	if mac == "" {
+		return nil, fmt.Errorf("PXE boot MAC address is required")
+	}
+	role := strings.TrimSpace(input.AssignedRole)
+	switch role {
+	case "control-plane", "worker-gpu", "worker-compute", "unassigned":
+	default:
+		role = "worker-compute"
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, exists := e.hosts[name]; exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' already exists in inventory", name)
+	}
+	cores := input.Cores
+	if cores < 8 || cores > 512 {
+		cores = 64
+	}
+	ramGB := input.RAMGB
+	if ramGB < 32 || ramGB > 8192 {
+		ramGB = 512
+	}
+	vendor := strings.TrimSpace(input.Vendor)
+	if vendor == "" {
+		vendor = "Generic"
+	}
+	rack := strings.TrimSpace(input.RackLocation)
+	if rack == "" {
+		rack = fmt.Sprintf("Rack-E01-U%02d", len(e.hosts)%40+2)
+	}
+	protocol := strings.TrimSpace(input.BMCProtocol)
+	if protocol == "" {
+		protocol = "Redfish"
+	}
+	host := &models.BareMetalHost{
+		Name:                        name,
+		RackLocation:                rack,
+		BMCAddress:                  bmcAddress,
+		BMCProtocol:                 protocol,
+		BootMACAddress:              mac,
+		PowerStatus:                 "OFF",
+		ProvisioningStatus:          "Available",
+		AssignedRole:                role,
+		K8sVersion:                  "",
+		UpgradeStatus:               "IDLE",
+		BootImage:                   "ubuntu-24.04-metal3-k8s.qcow2",
+		ProvisioningProgressPercent: 0,
+		Hardware: map[string]interface{}{
+			"vendor":    vendor,
+			"cores":     cores,
+			"cpu_cores": cores,
+			"ram_gb":    ramGB,
+			"memory_gb": ramGB,
+			"gpus":      "None",
+		},
+		Sensors: map[string]interface{}{
+			"cpu_temp_c":    0,
+			"power_watts":   0,
+			"system_health": "UNKNOWN",
+		},
+		IPAddresses: map[string]string{
+			"bmc_ip": strings.TrimPrefix(strings.TrimPrefix(bmcAddress, "redfish-virtualmedia+https://"), "https://"),
+		},
+		SerialConsoleRecent: []string{fmt.Sprintf("[BMC] BareMetalHost %s enrolled into Metal3 inventory", name)},
+		UpdatedAt:           time.Now(),
+	}
+	e.hosts[name] = host
+	return host, nil
+}
+
+// DeleteHost removes a BareMetalHost from inventory when it is not attached to a cluster.
+func (e *Engine) DeleteHost(name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	host, exists := e.hosts[name]
+	if !exists {
+		return fmt.Errorf("BareMetalHost '%s' not found", name)
+	}
+	if host.TargetClusterID != nil && *host.TargetClusterID != "" {
+		return fmt.Errorf("BareMetalHost '%s' is still assigned to cluster %s", name, *host.TargetClusterID)
+	}
+	delete(e.hosts, name)
+	return nil
 }
 
 // DismissAlert marks a proactive alert as resolved.

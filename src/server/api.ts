@@ -13,6 +13,7 @@ import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
 import { PluginRegistry, WeatherEngine, DomesticAppDispatcher } from '../domain/plugins';
 import { globalMetal3Engine, SUPPORTED_KUBERNETES_VERSIONS, createDefaultSiteNetworkLLD } from '../domain/metal3';
+import { getBmcCredentials, isRedfishLiveMode } from '../domain/redfishBmc';
 import {
   globalTargetOsFactoryEngine,
   validateBootTimeNoCloudConfig,
@@ -3339,6 +3340,11 @@ apiRouter.get('/metal3/status', (req: Request, res: Response) => {
   const clusters = Array.from(globalMetal3Engine.clusters.values());
   res.json({
     data: {
+      bmc_execution: {
+        mode: isRedfishLiveMode() ? 'live' : 'simulation',
+        credentials_configured: getBmcCredentials() !== null,
+        tls_verification: (process.env.METAL3_BMC_TLS_INSECURE || 'true').toLowerCase() !== 'true',
+      },
       eph_node: {
         id: globalMetal3Engine.ephNode.id,
         name: globalMetal3Engine.ephNode.name,
@@ -3433,7 +3439,7 @@ apiRouter.delete('/metal3/bmh/:name', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/metal3/bmh/:name/power', (req: Request, res: Response) => {
+apiRouter.post('/metal3/bmh/:name/power', async (req: Request, res: Response) => {
   const { name } = req.params;
   const { action } = req.body;
   const principal = (req as any).principal;
@@ -3443,7 +3449,7 @@ apiRouter.post('/metal3/bmh/:name/power', (req: Request, res: Response) => {
   }
 
   try {
-    const updatedHost = globalMetal3Engine.setHostPower(name, action);
+    const updatedHost = await globalMetal3Engine.setHostPower(name, action);
 
     globalStore.recordAudit({
       trace_id: `tr_bmh_pwr_${Date.now()}`,
@@ -3461,17 +3467,21 @@ apiRouter.post('/metal3/bmh/:name/power', (req: Request, res: Response) => {
 
     res.json({ success: true, data: updatedHost });
   } catch (err: any) {
-    res.status(404).json({ error: { code: 'HOST_NOT_FOUND', message: err.message } });
+    const notFound = String(err?.message || '').includes('not found');
+    if (notFound) return res.status(404).json({ error: { code: 'HOST_NOT_FOUND', message: err.message } });
+    return res.status(502).json({ error: { code: 'BMC_EXECUTION_FAILED', message: err?.message || 'BMC power action failed.' } });
   }
 });
 
-apiRouter.post('/metal3/bmh/:name/inspect', (req: Request, res: Response) => {
+apiRouter.post('/metal3/bmh/:name/inspect', async (req: Request, res: Response) => {
   const { name } = req.params;
   try {
-    const updated = globalMetal3Engine.triggerInspect(name);
+    const updated = await globalMetal3Engine.triggerInspect(name);
     res.json({ success: true, data: updated });
   } catch (err: any) {
-    res.status(404).json({ error: { code: 'HOST_NOT_FOUND', message: err.message } });
+    const notFound = String(err?.message || '').includes('not found');
+    if (notFound) return res.status(404).json({ error: { code: 'HOST_NOT_FOUND', message: err.message } });
+    return res.status(502).json({ error: { code: 'BMC_EXECUTION_FAILED', message: err?.message || 'BMC inspection failed.' } });
   }
 });
 
