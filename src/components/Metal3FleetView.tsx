@@ -273,6 +273,47 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [bmhFleetNotice, setBmhFleetNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [bmhActionBusy, setBmhActionBusy] = useState<string | null>(null);
 
+  // Metal3 Automation (Ironic / VBMC) Configuration Modal State
+  const [showMetal3AutoModal, setShowMetal3AutoModal] = useState<boolean>(false);
+  const [metal3AutoBusy, setMetal3AutoBusy] = useState<boolean>(false);
+  const [metal3AutoError, setMetal3AutoError] = useState<string | null>(null);
+  const [metal3AutoNotice, setMetal3AutoNotice] = useState<string | null>(null);
+  const [metal3AutoAdvanced, setMetal3AutoAdvanced] = useState<boolean>(false);
+  const [metal3DiscoverBusy, setMetal3DiscoverBusy] = useState<boolean>(false);
+  const [metal3DiscoverResults, setMetal3DiscoverResults] = useState<Array<{
+    endpoint: string;
+    reachable: boolean;
+    authenticated: boolean;
+    node_count: number;
+    state: string;
+    detail?: string;
+  }>>([]);
+  const [metal3AutoForm, setMetal3AutoForm] = useState<{
+    execution_mode: 'auto' | 'live' | 'simulation';
+    ironic_endpoint: string;
+    ironic_username: string;
+    ironic_password: string;
+    default_image_url: string;
+    bmc_username: string;
+    bmc_password: string;
+    bmc_configured: boolean;
+    ironic_configured: boolean;
+    effective_mode: string;
+    secrets_storage: string;
+  }>({
+    execution_mode: 'auto',
+    ironic_endpoint: '',
+    ironic_username: '',
+    ironic_password: '',
+    default_image_url: '',
+    bmc_username: '',
+    bmc_password: '',
+    bmc_configured: false,
+    ironic_configured: false,
+    effective_mode: 'simulation',
+    secrets_storage: 'SERVER_VAULT',
+  });
+
   // Proactive Fleet Alerts State
   const [alerts, setAlerts] = useState<HostAlert[]>([]);
   const [remediatingAlertId, setRemediatingAlertId] = useState<string | null>(null);
@@ -1689,6 +1730,99 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     clusters[0];
 
   const isStandaloneImagesView = standaloneImageCenter && activeSubTab === 'images';
+
+  const openMetal3AutoModal = async () => {
+    setShowMetal3AutoModal(true);
+    setMetal3AutoError(null);
+    setMetal3AutoNotice(null);
+    setMetal3DiscoverResults([]);
+    setMetal3AutoBusy(true);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/runtime-config');
+      if (!res?.ok && res?.error) throw new Error(res.error.message || 'Failed to load Metal3 automation settings');
+      const data = res?.data || {};
+      setMetal3AutoForm((prev) => ({
+        ...prev,
+        execution_mode: data.execution_mode === 'live' || data.execution_mode === 'simulation' ? data.execution_mode : 'auto',
+        ironic_endpoint: data.ironic_endpoint || '',
+        ironic_username: data.ironic_username || '',
+        ironic_password: '',
+        default_image_url: data.default_image_url || '',
+        bmc_username: data.bmc_username || '',
+        bmc_password: '',
+        bmc_configured: Boolean(data.bmc_configured),
+        ironic_configured: Boolean(data.ironic_configured),
+        effective_mode: data.effective_mode || 'simulation',
+        secrets_storage: data.secrets_storage || 'SERVER_VAULT',
+      }));
+    } catch (err: any) {
+      setMetal3AutoError(err?.message || 'Failed to load Metal3 automation settings');
+    } finally {
+      setMetal3AutoBusy(false);
+    }
+  };
+
+  const discoverIronicEndpoints = async () => {
+    setMetal3DiscoverBusy(true);
+    setMetal3AutoError(null);
+    setMetal3AutoNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/runtime-config/discover');
+      if (!res?.ok && res?.error) throw new Error(res.error.message || 'Ironic discovery failed');
+      const candidates = res?.data?.candidates || [];
+      setMetal3DiscoverResults(candidates);
+      const firstReady = candidates.find((c: any) => c.state === 'ready');
+      if (firstReady?.endpoint) {
+        setMetal3AutoForm((prev) => ({ ...prev, ironic_endpoint: firstReady.endpoint, ironic_configured: true }));
+      }
+      setMetal3AutoNotice(
+        candidates.some((c: any) => c.state === 'ready')
+          ? language === 'zh' ? '已发现可用的 Ironic 控制面，点击地址即可自动填充。' : 'Ironic control plane discovered. Click an endpoint to fill it automatically.'
+          : language === 'zh' ? '暂未自动发现 Ironic；Ironic/VBMC 可能位于其他网段，可手动填写一次。' : 'No Ironic endpoint auto-detected. Enter it once if it runs on another subnet.',
+      );
+    } catch (err: any) {
+      setMetal3AutoError(err?.message || 'Ironic discovery failed');
+    } finally {
+      setMetal3DiscoverBusy(false);
+    }
+  };
+
+  const saveMetal3AutoConfig = async () => {
+    setMetal3AutoBusy(true);
+    setMetal3AutoError(null);
+    setMetal3AutoNotice(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/runtime-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          execution_mode: metal3AutoForm.execution_mode,
+          ironic_endpoint: metal3AutoForm.ironic_endpoint.trim(),
+          ironic_username: metal3AutoForm.ironic_username.trim(),
+          ironic_password: metal3AutoForm.ironic_password,
+          default_image_url: metal3AutoForm.default_image_url.trim(),
+          bmc_username: metal3AutoForm.bmc_username.trim(),
+          bmc_password: metal3AutoForm.bmc_password,
+        }),
+      });
+      if (!res?.ok && res?.error) throw new Error(res.error.message || 'Failed to save Metal3 automation settings');
+      const data = res?.data || {};
+      setMetal3AutoForm((prev) => ({
+        ...prev,
+        ironic_password: '',
+        bmc_password: '',
+        bmc_configured: Boolean(data.bmc_configured),
+        ironic_configured: Boolean(data.ironic_configured),
+        effective_mode: data.effective_mode || prev.effective_mode,
+      }));
+      setMetal3AutoNotice(language === 'zh' ? '已保存。Ironic / VBMC 控制凭据已加密存储，后续开关机、巡检、装机将自动走 Ironic。' : 'Saved. Ironic / VBMC credentials are encrypted and power, inspection, and provisioning now run automatically through Ironic.');
+      await fetchMetal3Data();
+    } catch (err: any) {
+      setMetal3AutoError(err?.message || 'Failed to save Metal3 automation settings');
+    } finally {
+      setMetal3AutoBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -3758,17 +3892,27 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   {t.bmhFleetDesc}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setBmhOnboardError(null);
-                  setShowBmhOnboardModal(true);
-                }}
-                className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{language === 'zh' ? '接入裸机服务器 (BMH)' : 'Onboard BareMetalHost'}</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBmhOnboardError(null);
+                    setShowBmhOnboardModal(true);
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{language === 'zh' ? '接入裸机服务器 (BMH)' : 'Onboard BareMetalHost'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openMetal3AutoModal()}
+                  className="px-3.5 py-2 rounded-lg border border-[#3B5F82]/30 bg-[#F3F7FB] hover:bg-[#E6EEF6] text-[#3B5F82] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition"
+                >
+                  <Sliders className="w-4 h-4" />
+                  <span>{language === 'zh' ? 'Ironic / VBMC 自动化' : 'Ironic / VBMC Automation'}</span>
+                </button>
+              </div>
             </div>
 
             {bmhFleetNotice && (
@@ -8207,6 +8351,208 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
           </div>
         );
       })()}
+
+      {showMetal3AutoModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-[#3B5F82]" />
+                  <span>{language === 'zh' ? 'Metal3 自动化接入 (Ironic / VBMC)' : 'Metal3 Automation (Ironic / VBMC)'}</span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {language === 'zh'
+                    ? 'Ironic 已通过 VBMC 管理节点时，无需再填写 BMC 账号。这里只需连接一次 Ironic，之后开关机、巡检、装机、重装全部自动执行。'
+                    : 'When Ironic already controls nodes through VBMC, BMC credentials are not required. Connect Ironic once and power, inspection, provisioning, and reprovisioning run automatically.'}
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowMetal3AutoModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {metal3AutoError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">{metal3AutoError}</div>}
+            {metal3AutoNotice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[#00875A]">{metal3AutoNotice}</div>}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? '运行模式' : 'Execution Mode'}</label>
+                <select
+                  value={metal3AutoForm.execution_mode}
+                  onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, execution_mode: e.target.value as 'auto' | 'live' | 'simulation' }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#3B5F82] focus:bg-white"
+                >
+                  <option value="auto">{language === 'zh' ? '自动（优先 Ironic，其次 BMC，最后仿真）' : 'Auto (Ironic first, then BMC, then simulation)'}</option>
+                  <option value="live">{language === 'zh' ? '强制真实执行' : 'Force live execution'}</option>
+                  <option value="simulation">{language === 'zh' ? '仅仿真（不接触硬件）' : 'Simulation only'}</option>
+                </select>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="text-[10px] text-slate-500">{language === 'zh' ? '当前生效链路' : 'Effective path'}</div>
+                <div className="font-mono font-bold text-[#00875A] mt-1">
+                  {metal3AutoForm.effective_mode === 'ironic'
+                    ? 'Ironic / VBMC'
+                    : metal3AutoForm.effective_mode === 'live'
+                      ? 'Direct Redfish BMC'
+                      : language === 'zh' ? 'Simulation' : 'Simulation'}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1">{metal3AutoForm.secrets_storage}</div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#3B5F82]/20 bg-[#F3F7FB] p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[#3B5F82]">{language === 'zh' ? 'Ironic 控制面（推荐，VBMC 自动受控）' : 'Ironic control plane (recommended for VBMC)'}</div>
+                  <div className="text-[11px] text-slate-500">{language === 'zh' ? '通常为 http://10.240.10.20:6385/v1，Ironic 内部已保存 VBMC/BMC 驱动凭据。' : 'Usually http://10.240.10.20:6385/v1. Ironic already stores the VBMC/BMC driver credentials.'}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={metal3DiscoverBusy}
+                  onClick={() => void discoverIronicEndpoints()}
+                  className="px-3 py-1.5 rounded-lg border border-[#3B5F82]/30 bg-white hover:bg-[#E6EEF6] text-[#3B5F82] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Radio className={`w-3.5 h-3.5 ${metal3DiscoverBusy ? 'animate-pulse' : ''}`} />
+                  <span>{metal3DiscoverBusy ? (language === 'zh' ? '扫描中…' : 'Scanning…') : language === 'zh' ? '自动发现' : 'Auto discover'}</span>
+                </button>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Ironic Endpoint</label>
+                <input
+                  type="url"
+                  value={metal3AutoForm.ironic_endpoint}
+                  onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, ironic_endpoint: e.target.value }))}
+                  placeholder="http://10.240.10.20:6385/v1"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'Ironic 用户名（可选）' : 'Ironic username (optional)'}</label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={metal3AutoForm.ironic_username}
+                    onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, ironic_username: e.target.value }))}
+                    placeholder={metal3AutoForm.ironic_configured ? (language === 'zh' ? '已保存，留空保持' : 'Saved, leave blank to keep') : ''}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'Ironic 密码（可选）' : 'Ironic password (optional)'}</label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={metal3AutoForm.ironic_password}
+                    onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, ironic_password: e.target.value }))}
+                    placeholder={metal3AutoForm.ironic_configured ? (language === 'zh' ? '已加密保存，留空保持' : 'Encrypted, leave blank to keep') : ''}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                  />
+                </div>
+              </div>
+              {metal3DiscoverResults.length > 0 && (
+                <div className="space-y-1.5">
+                  {metal3DiscoverResults.map((candidate) => (
+                    <button
+                      key={candidate.endpoint}
+                      type="button"
+                      onClick={() => setMetal3AutoForm((prev) => ({ ...prev, ironic_endpoint: candidate.endpoint }))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg border font-mono transition ${
+                        candidate.state === 'ready'
+                          ? 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#00875A]'
+                          : candidate.state === 'auth_required'
+                            ? 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">{candidate.endpoint}</span>
+                        <span className="text-[10px] uppercase font-semibold">{candidate.state}{candidate.state === 'ready' ? ` · ${candidate.node_count} nodes` : ''}</span>
+                      </div>
+                      {candidate.detail && <div className="text-[10px] mt-0.5 opacity-80">{candidate.detail}</div>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? '默认 OS 镜像地址（Ironic 装机用）' : 'Default OS image URL (Ironic provisioning)'}</label>
+              <input
+                type="text"
+                value={metal3AutoForm.default_image_url}
+                onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, default_image_url: e.target.value }))}
+                placeholder="https://images.metal3.local/ubuntu-24.04-metal3.qcow2"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82] focus:bg-white"
+              />
+            </div>
+
+            <div className="rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setMetal3AutoAdvanced((prev) => !prev)}
+                className="w-full px-3 py-2 flex items-center justify-between text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5"><Wrench className="w-3.5 h-3.5" />{language === 'zh' ? '高级：无 Ironic 时直连 BMC（可选）' : 'Advanced: direct BMC without Ironic (optional)'}</span>
+                <ChevronRight className={`w-3.5 h-3.5 transition ${metal3AutoAdvanced ? 'rotate-90' : ''}`} />
+              </button>
+              {metal3AutoAdvanced && (
+                <div className="px-3 pb-3 space-y-3 border-t border-slate-100 pt-3">
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'zh'
+                      ? '仅当没有 Ironic、需要本控制面直连 Redfish 时才填写。有 Ironic/VBMC 时请完全留空。'
+                      : 'Only fill this when there is no Ironic and this control plane must talk to Redfish directly. Leave it empty when Ironic/VBMC is present.'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'BMC 用户名' : 'BMC username'}</label>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        value={metal3AutoForm.bmc_username}
+                        onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, bmc_username: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#3B5F82] focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'BMC 密码' : 'BMC password'}</label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={metal3AutoForm.bmc_password}
+                        onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, bmc_password: e.target.value }))}
+                        placeholder={metal3AutoForm.bmc_configured ? (language === 'zh' ? '已加密保存，留空保持' : 'Encrypted, leave blank to keep') : ''}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#3B5F82] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#00875A]" />
+                {language === 'zh' ? '密码仅以 AES-256-GCM 加密写入服务端 Vault，不回显。' : 'Passwords are AES-256-GCM encrypted server-side and never echoed.'}
+              </div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setShowMetal3AutoModal(false)} className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium cursor-pointer">
+                  {language === 'zh' ? '关闭' : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  disabled={metal3AutoBusy}
+                  onClick={() => void saveMetal3AutoConfig()}
+                  className="px-4 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] disabled:opacity-50 text-white font-semibold cursor-pointer"
+                >
+                  {metal3AutoBusy ? (language === 'zh' ? '保存中…' : 'Saving…') : language === 'zh' ? '保存并自动接管' : 'Save & automate'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showBmhOnboardModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">

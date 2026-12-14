@@ -22,6 +22,16 @@ type bmcCredentials struct {
 	Timeout     time.Duration
 }
 
+func executionMode() string {
+	if ironicEnabled() {
+		return "ironic"
+	}
+	if bmcLiveMode() {
+		return "live"
+	}
+	return "simulation"
+}
+
 func bmcLiveMode() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("METAL3_BMC_EXECUTION"))) {
 	case "live":

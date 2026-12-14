@@ -26,12 +26,20 @@ type ironicClient struct {
 }
 
 func newIronicClient() (*ironicClient, error) {
-	endpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT")), "/")
+	raw := strings.TrimSpace(os.Getenv("IRONIC_ENDPOINT"))
+	if raw == "" {
+		return nil, fmt.Errorf("Ironic endpoint is not configured. Open Metal3 automation settings to connect Ironic")
+	}
+	return newIronicClientForEndpoint(raw)
+}
+
+func newIronicClientForEndpoint(raw string) (*ironicClient, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if endpoint == "" {
-		return nil, fmt.Errorf("Ironic endpoint is not configured. Set IRONIC_ENDPOINT to enable native Metal3 provisioning")
+		return nil, fmt.Errorf("Ironic endpoint is empty")
 	}
 	if parsed, err := url.Parse(endpoint); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("invalid IRONIC_ENDPOINT %q", endpoint)
+		return nil, fmt.Errorf("invalid Ironic endpoint %q", endpoint)
 	}
 	if !strings.HasSuffix(endpoint, "/v1") {
 		endpoint += "/v1"
@@ -190,4 +198,62 @@ func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) 
 		return "", fmt.Errorf("Ironic provision failed: %w", err)
 	}
 	return fmt.Sprintf("Ironic node %s (%s) accepted image %s", uuidValue, hostName, imageURL), nil
+}
+
+// ironicPowerAction executes out-of-band power through Ironic, so deployments
+// that already manage nodes with VBMC or vendor BMC drivers need no direct
+// Redfish credentials in this control plane.
+func ironicPowerAction(hostName, bmcAddress, action string) (string, error) {
+	target := ""
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "on", "power-on", "power_on":
+		target = "power on"
+	case "off", "power-off", "power_off", "force-off", "force_off":
+		target = "power off"
+	case "reboot", "restart", "force-restart", "force_restart", "power-cycle", "power_cycle":
+		target = "power cycle"
+	default:
+		return "", fmt.Errorf("Unsupported Ironic power action %q. Use on, off, or reboot", action)
+	}
+	client, err := newIronicClient()
+	if err != nil {
+		return "", err
+	}
+	node, err := client.findNode(hostName, bmcAddress)
+	if err != nil {
+		return "", err
+	}
+	uuidValue, _ := node["uuid"].(string)
+	if uuidValue == "" {
+		return "", fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	}
+	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/power", map[string]interface{}{"target": target}); err != nil {
+		return "", fmt.Errorf("Ironic power transition failed: %w", err)
+	}
+	return fmt.Sprintf("Ironic node %s (%s) accepted power target %q", uuidValue, hostName, target), nil
+}
+
+// ironicNodeSummary returns the minimal live node state used when direct
+// Redfish telemetry is not available on the Ironic-managed deployment.
+func ironicNodeSummary(hostName, bmcAddress string) (map[string]interface{}, error) {
+	client, err := newIronicClient()
+	if err != nil {
+		return nil, err
+	}
+	node, err := client.findNode(hostName, bmcAddress)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"mode":            "ironic",
+		"host_name":       hostName,
+		"uuid":            node["uuid"],
+		"power_state":     node["power_state"],
+		"provision_state": node["provision_state"],
+		"maintenance":     node["maintenance"],
+		"last_error":      node["last_error"],
+		"console_enabled": node["console_enabled"],
+		"driver":          node["driver"],
+		"properties":      node["properties"],
+	}, nil
 }

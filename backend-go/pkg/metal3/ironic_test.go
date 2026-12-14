@@ -2,6 +2,7 @@ package metal3
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,6 +47,11 @@ func TestIronicInspectAndProvision(t *testing.T) {
 			transitions = append(transitions, "provision")
 			_ = json.NewDecoder(r.Body).Decode(&provisionBody)
 			w.WriteHeader(http.StatusAccepted)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/nodes/11111111-2222-3333-4444-555555555555/states/power":
+			var powerBody map[string]interface{}
+			_ = json.NewDecoder(r.Body).Decode(&powerBody)
+			transitions = append(transitions, "power:"+fmt.Sprint(powerBody["target"]))
+			w.WriteHeader(http.StatusAccepted)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -76,5 +82,16 @@ func TestIronicInspectAndProvision(t *testing.T) {
 
 	if _, err := ironicProvisionHost("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", ""); err == nil {
 		t.Fatalf("expected missing image URL to be rejected")
+	}
+
+	transitions = nil
+	if _, err := ironicPowerAction("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "reboot"); err != nil {
+		t.Fatalf("ironic power: %v", err)
+	}
+	if len(transitions) != 1 || transitions[0] != "power:power cycle" {
+		t.Fatalf("unexpected power transitions: %v", transitions)
+	}
+	if _, err := ironicPowerAction("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "pxe-boot"); err == nil {
+		t.Fatalf("expected unsupported Ironic power action to be rejected")
 	}
 }

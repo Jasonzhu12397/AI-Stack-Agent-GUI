@@ -586,7 +586,7 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	credentialsConfigured := strings.TrimSpace(os.Getenv("METAL3_BMC_USERNAME")) != "" && os.Getenv("METAL3_BMC_PASSWORD") != ""
 	return map[string]interface{}{
 		"bmc_execution": map[string]interface{}{
-			"mode":                   map[bool]string{true: "live", false: "simulation"}[bmcLiveMode()],
+			"mode":                   executionMode(),
 			"credentials_configured": credentialsConfigured,
 		},
 		"ironic": map[string]interface{}{
@@ -630,7 +630,24 @@ func (e *Engine) PowerAction(hostName, action string) (*models.BareMetalHost, er
 	}
 
 	var liveLog map[string]interface{}
-	if bmcLiveMode() {
+	if ironicEnabled() {
+		if strings.EqualFold(strings.TrimSpace(action), "pxe-boot") {
+			return nil, fmt.Errorf("Ironic deployments must use the reprovision endpoint for PXE/OS installation, not a power action")
+		}
+		message, err := ironicPowerAction(hostName, bmcAddress, action)
+		if err != nil {
+			return nil, fmt.Errorf("Ironic power action failed: %w", err)
+		}
+		liveLog = map[string]interface{}{
+			"id":         fmt.Sprintf("log_ironic_power_%d", time.Now().UnixNano()),
+			"timestamp":  time.Now().Format(time.RFC3339),
+			"stream":     "ironic-redirect",
+			"source":     "ironic-conductor",
+			"level":      "info",
+			"message":    message,
+			"raw_output": "[ironic:live] POST /v1/nodes/{uuid}/states/power",
+		}
+	} else if bmcLiveMode() {
 		resetType, systemURL, statusCode, err := redfishSetPower(bmcAddress, action)
 		if err != nil {
 			return nil, fmt.Errorf("Redfish power action failed: %w", err)

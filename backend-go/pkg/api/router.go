@@ -2180,6 +2180,50 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.GetStatus()["eph_node"]})
 	})
 
+	s.Mux.HandleFunc("GET /api/v1/metal3/runtime-config", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/RuntimeConfig", "HOST_MANAGE"); !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": metal3.RuntimeConfigSnapshot()})
+	})
+
+	s.Mux.HandleFunc("PUT /api/v1/metal3/runtime-config", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "Metal3/RuntimeConfig", "HOST_MANAGE")
+		if !ok {
+			return
+		}
+		var input metal3.RuntimeConfigInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid Metal3 automation payload: "+err.Error())
+			return
+		}
+		snapshot, err := metal3.SaveRuntimeConfig(input)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:        actor.TenantID,
+			ProjectID:       actor.ActiveProjectID,
+			ActorID:         actor.ActorID,
+			ActorName:       actor.ActorName,
+			ActorRole:       actor.Role,
+			EventType:       "TOOL_CALL_EXECUTED",
+			TargetResource:  "Metal3/RuntimeConfig",
+			Summary:         "Updated Metal3 Ironic/VBMC automation configuration",
+			PayloadRedacted: map[string]interface{}{"execution_mode": input.ExecutionMode, "ironic_endpoint": input.IronicEndpoint},
+			Status:          "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": snapshot})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/runtime-config/discover", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/RuntimeConfig", "HOST_MANAGE"); !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": metal3.DiscoverIronic()})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/bmh", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.ListHosts()})
 	})
@@ -2247,7 +2291,11 @@ func (s *Server) registerRoutes() {
 		}
 		h, err := s.Metal3.InspectHost(name)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "Ironic") || strings.Contains(err.Error(), "Redfish") {
+				status = http.StatusBadGateway
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": h})
@@ -2267,7 +2315,7 @@ func (s *Server) registerRoutes() {
 		host, err := s.Metal3.PowerAction(name, req.Action)
 		if err != nil {
 			status := http.StatusBadRequest
-			if strings.Contains(err.Error(), "Redfish") {
+			if strings.Contains(err.Error(), "Redfish") || strings.Contains(err.Error(), "Ironic") {
 				status = http.StatusBadGateway
 			}
 			writeError(w, status, err.Error())
@@ -2299,7 +2347,7 @@ func (s *Server) registerRoutes() {
 		telem, err := s.Metal3.GetHostTelemetry(name)
 		if err != nil {
 			status := http.StatusNotFound
-			if strings.Contains(err.Error(), "Redfish") {
+			if strings.Contains(err.Error(), "Redfish") || strings.Contains(err.Error(), "Ironic") {
 				status = http.StatusBadGateway
 			}
 			writeError(w, status, err.Error())
@@ -2316,7 +2364,7 @@ func (s *Server) registerRoutes() {
 		host, err := s.Metal3.ReprovisionHost(name)
 		if err != nil {
 			status := http.StatusBadRequest
-			if strings.Contains(err.Error(), "Redfish") {
+			if strings.Contains(err.Error(), "Redfish") || strings.Contains(err.Error(), "Ironic") {
 				status = http.StatusBadGateway
 			}
 			writeError(w, status, err.Error())
