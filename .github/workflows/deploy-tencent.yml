@@ -19,7 +19,7 @@ jobs:
       - name: Build frontend
         run: npm run build
       - name: Package deployable files
-        run: tar czf /tmp/aiagent-v2-deploy.tgz dist src
+        run: tar czf /tmp/aiagent-v2-deploy.tgz dist src bin/agent-studio-go-server
       - name: Install SSH key
         run: |
           mkdir -p ~/.ssh
