@@ -60,7 +60,7 @@ const BUILTIN_PROVIDERS: Record<string, { name: string; base_url: string; defaul
   deepseek: {
     name: 'DeepSeek',
     base_url: 'https://api.deepseek.com/v1',
-    default_model: 'deepseek-chat',
+    default_model: 'deepseek-flash',
     api_key_env: 'DEEPSEEK_API_KEY',
     api_style: 'OPENAI',
   },

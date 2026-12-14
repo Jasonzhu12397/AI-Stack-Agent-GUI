@@ -161,7 +161,7 @@ test('callOpenAICompatibleChatCompletion: enforces server env keys & allowlisted
       ok: true,
       status: 200,
       json: async () => ({
-        model: 'deepseek-chat',
+        model: 'deepseek-flash',
         choices: [{ message: { content: 'Live DeepSeek completion' } }],
         usage: { prompt_tokens: 12, completion_tokens: 8 },
       }),
@@ -177,7 +177,7 @@ test('callOpenAICompatibleChatCompletion: enforces server env keys & allowlisted
   assert.equal(liveRes.ok, true);
   if (liveRes.ok) {
     assert.equal(calledUrl, 'https://api.deepseek.com/v1/chat/completions');
-    assert.equal(calledModel, 'deepseek-chat');
+    assert.equal(calledModel, 'deepseek-flash');
     assert.equal(liveRes.content, 'Live DeepSeek completion');
   }
 });
@@ -631,7 +631,7 @@ test('extractReadableApiError, getFallbackCandidateDecisions, and OpenAI transie
       status: 200,
       headers: { get: () => 'application/json' },
       json: async () => ({
-        model: 'deepseek-chat',
+        model: 'deepseek-flash',
         choices: [{ message: { content: 'Recovered after retry' } }],
       }),
     } as unknown as Response;

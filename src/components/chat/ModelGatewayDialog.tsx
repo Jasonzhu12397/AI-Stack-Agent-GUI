@@ -54,8 +54,8 @@ const PROVIDER_HINTS: Record<string, { label: string; model: string; hint: strin
   },
   deepseek: {
     label: 'DeepSeek',
-    model: 'deepseek-chat',
-    hint: '对话模型用 deepseek-chat，推理模型用 deepseek-reasoner。',
+    model: 'deepseek-flash',
+    hint: '日常对话用 deepseek-flash（V4.1 Flash）；复杂推理用 deepseek-v4-pro（V4 Pro）。',
   },
   qwen: {
     label: '通义千问 Qwen',
