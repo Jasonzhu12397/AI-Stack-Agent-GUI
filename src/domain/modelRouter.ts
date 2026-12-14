@@ -151,10 +151,10 @@ export const SEEDED_MODELS: ModelConfig[] = [
   },
   {
     id: 'doubao_pro_32k',
-    name: 'Doubao-1.5-Pro-32k (豆包)',
+    name: 'Doubao Seed 2.1 Pro (豆包)',
     provider: 'DOUBAO',
     provider_label: '字节豆包 (Doubao)',
-    model_string: 'doubao-1-5-pro-32k-250115',
+    model_string: 'doubao-seed-2-1-pro-260915',
     api_key_env: 'ARK_API_KEY',
     base_url: 'https://ark.cn-beijing.volces.com/api/v3',
     description: '火山引擎方舟 Doubao 旗舰大模型（需配合 ARK_API_KEY 或 DOUBAO_ENDPOINT_ID）',

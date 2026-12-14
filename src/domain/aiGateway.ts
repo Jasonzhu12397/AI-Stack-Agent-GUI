@@ -46,7 +46,7 @@ const BUILTIN_PROVIDERS: Record<string, { name: string; base_url: string; defaul
   doubao: {
     name: 'Doubao (豆包 / Ark)',
     base_url: 'https://ark.cn-beijing.volces.com/api/v3',
-    default_model: 'doubao-1-5-pro-32k-250115',
+    default_model: 'doubao-seed-2-1-pro-260915',
     api_key_env: 'ARK_API_KEY',
     api_style: 'OPENAI',
   },

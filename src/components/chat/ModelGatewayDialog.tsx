@@ -44,8 +44,8 @@ const PROVIDER_HINTS: Record<string, { label: string; model: string; hint: strin
   },
   doubao: {
     label: '字节豆包 Doubao',
-    model: 'ep-xxxxxxxx',
-    hint: '豆包必须填火山方舟「推理接入点 ID」（ep- 开头），不能填模型展示名。',
+    model: 'doubao-seed-2-1-pro-260915',
+    hint: '豆包推荐填火山方舟推理接入点 ID（ep- 开头）。若填模型 ID 提示 ModelNotOpen，请先在方舟控制台开通该模型。',
   },
   openai: {
     label: 'OpenAI',
