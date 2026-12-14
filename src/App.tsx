@@ -5,6 +5,7 @@ import { NavigationSidebar, WorkspaceSection } from './components/chat/Navigatio
 import { ChatHeader } from './components/chat/ChatHeader';
 import { MessageTimeline } from './components/chat/MessageTimeline';
 import { Composer, DraftAttachment } from './components/chat/Composer';
+import { ModelGatewayDialog } from './components/chat/ModelGatewayDialog';
 import { TaskDetailsDrawer } from './components/chat/TaskDetailsDrawer';
 import { shouldShowExecutionCard } from './components/chat/ExecutionCard';
 import { SkillItem } from './components/chat/SkillPicker';
@@ -106,6 +107,7 @@ function AppContent() {
   const [activeProjectId, setActiveProjectId] = useState<string>('proj_infra_ops');
   const [members, setMembers] = useState<UserMember[]>([]);
   const [models, setModels] = useState<ModelConfig[]>([]);
+  const [modelGatewayOpen, setModelGatewayOpen] = useState(false);
   const [tools, setTools] = useState<ToolDefinition[]>([]);
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -1251,6 +1253,7 @@ function AppContent() {
         }}
         activePersonalAgent={activePersonalAgent}
         onNewAgentSession={() => void handleCreateAgentSession()}
+        onOpenModelGateway={() => setModelGatewayOpen(true)}
         conversations={conversations}
         activeConversationId={activeConversationId}
         loadingConversations={loadingConversations}
@@ -1490,6 +1493,13 @@ function AppContent() {
         run={drawerRun}
         onClose={() => setDrawerRun(null)}
         onCancelRun={(rid) => void handleStopRun(rid)}
+      />
+
+      <ModelGatewayDialog
+        open={modelGatewayOpen}
+        onOpenChange={setModelGatewayOpen}
+        hideTrigger
+        onSaved={() => void fetchAllPlatformData()}
       />
 
       {/* Self-Registration & Login Modal (Mobile Phone / Email) */}

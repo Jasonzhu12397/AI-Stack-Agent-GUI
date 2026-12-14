@@ -22,6 +22,7 @@ import {
   HardDrive,
   SlidersHorizontal,
   Atom,
+  KeyRound,
 } from 'lucide-react';
 import { ConversationRecord, PersonalAgentProfile } from '../../contracts/chat';
 import { Principal, ProjectInfo } from '../../contracts/types';
@@ -43,6 +44,7 @@ interface NavigationSidebarProps {
   onSelectSection: (section: WorkspaceSection, workspaceSubtab?: string) => void;
   activePersonalAgent: PersonalAgentProfile | null;
   onNewAgentSession: () => void;
+  onOpenModelGateway: () => void;
   conversations: ConversationRecord[];
   activeConversationId: string | null;
   loadingConversations: boolean;
@@ -72,6 +74,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
   onSelectSection,
   activePersonalAgent,
   onNewAgentSession,
+  onOpenModelGateway,
   conversations,
   activeConversationId,
   loadingConversations,
@@ -188,6 +191,18 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
         >
           <Bot className={`w-4 h-4 shrink-0 ${activeSection === 'personal' ? 'text-[#2563EB]' : 'text-slate-500'}`} />
           <span>{isZh ? '个人代理与记忆' : 'Personal Agent'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenModelGateway();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        >
+          <KeyRound className="w-4 h-4 shrink-0 text-indigo-600" />
+          <span>{isZh ? '模型网关 · API Key' : 'Model Gateway · API Key'}</span>
         </button>
 
         <button

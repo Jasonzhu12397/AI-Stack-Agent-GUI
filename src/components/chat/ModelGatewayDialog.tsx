@@ -31,6 +31,9 @@ interface GatewayStatus {
 
 interface ModelGatewayDialogProps {
   onSaved?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 const PROVIDER_HINTS: Record<string, { label: string; model: string; hint: string }> = {
@@ -66,10 +69,20 @@ const PROVIDER_HINTS: Record<string, { label: string; model: string; hint: strin
   },
 };
 
-export const ModelGatewayDialog: React.FC<ModelGatewayDialogProps> = ({ onSaved }) => {
+export const ModelGatewayDialog: React.FC<ModelGatewayDialogProps> = ({
+  onSaved,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<GatewayStatus | null>(null);
@@ -159,6 +172,7 @@ export const ModelGatewayDialog: React.FC<ModelGatewayDialogProps> = ({ onSaved 
 
   return (
     <>
+      {!hideTrigger && (
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -168,6 +182,7 @@ export const ModelGatewayDialog: React.FC<ModelGatewayDialogProps> = ({ onSaved 
         <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
         <span>{isZh ? '模型配置' : 'Model setup'}</span>
       </button>
+      )}
 
       {open && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
