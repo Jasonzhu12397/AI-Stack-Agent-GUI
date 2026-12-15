@@ -558,6 +558,8 @@ type OmniDeployProgress struct {
 	ClusterID        string            `json:"cluster_id"`
 	ClusterName      string            `json:"cluster_name"`
 	Status           string            `json:"status"`
+	Mode             string            `json:"mode,omitempty"`
+	Error            string            `json:"error,omitempty"`
 	CurrentStepIndex int               `json:"current_step_index"`
 	TotalSteps       int               `json:"total_steps"`
 	ProgressPercent  int               `json:"progress_percent"`

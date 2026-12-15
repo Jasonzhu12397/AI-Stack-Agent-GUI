@@ -4934,113 +4934,23 @@ apiRouter.delete('/metal3/kube-ovn/subnets/:name', (req: Request, res: Response)
 });
 
 // Talos Omni Rapid Deployment Endpoints
-apiRouter.get('/metal3/omni/status', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: {
-      status: 'IDLE',
-      current_step: 0,
-      total_steps: 6,
-      progress_percent: 0,
-      steps: [
-        { id: 'step_1', name: 'Machine Declaration', name_zh: '声明式硬件机器清单校验', status: 'PENDING' },
-        { id: 'step_2', name: 'VirtualMedia Mount', name_zh: '带外 VirtualMedia 镜像挂载', status: 'PENDING' },
-        { id: 'step_3', name: 'Talos Kernel Boot', name_zh: '不可变只读 Linux 内核安全引导', status: 'PENDING' },
-        { id: 'step_4', name: 'PKI Certificate Exchange', name_zh: '双向 mTLS 证书自动交换与签发', status: 'PENDING' },
-        { id: 'step_5', name: 'Etcd Cluster Bootstrap', name_zh: '高可用 Etcd 集群法定人数自组网', status: 'PENDING' },
-        { id: 'step_6', name: 'Multi-CNI Mesh Ready', name_zh: 'Multi-CNI 高性能网络网状对齐', status: 'PENDING' },
-      ],
-      cluster_name: 'cluster-prod-gpu-k8s',
-      k8s_version: 'v1.31.2',
+// The Go control plane owns all deployment state. Never fabricate a completed
+// deployment when the Go backend is unavailable: fail loudly instead.
+const omniUnavailable = (res: Response) => {
+  res.status(503).json({
+    success: false,
+    error: {
+      code: 'GO_CONTROL_PLANE_UNAVAILABLE',
+      message: 'Metal3 部署控制面未就绪（Go 后端不可达），无法推进真实装机流水线。',
     },
   });
-});
+};
 
-apiRouter.post('/metal3/omni/deploy', (req: Request, res: Response) => {
-  const { cluster_name = 'cluster-prod-gpu-k8s', k8s_version = 'v1.31.2' } = req.body;
-  res.json({
-    success: true,
-    data: {
-      status: 'COMPLETED',
-      current_step: 6,
-      total_steps: 6,
-      progress_percent: 100,
-      cluster_name,
-      k8s_version,
-      steps: [
-        { id: 'step_1', name: 'Machine Declaration', name_zh: '声明式硬件机器清单校验', status: 'COMPLETED', duration_ms: 120 },
-        { id: 'step_2', name: 'VirtualMedia Mount', name_zh: '带外 VirtualMedia 镜像挂载', status: 'COMPLETED', duration_ms: 450 },
-        { id: 'step_3', name: 'Talos Kernel Boot', name_zh: '不可变只读 Linux 内核安全引导', status: 'COMPLETED', duration_ms: 800 },
-        { id: 'step_4', name: 'PKI Certificate Exchange', name_zh: '双向 mTLS 证书自动交换与签发', status: 'COMPLETED', duration_ms: 320 },
-        { id: 'step_5', name: 'Etcd Cluster Bootstrap', name_zh: '高可用 Etcd 集群法定人数自组网', status: 'COMPLETED', duration_ms: 600 },
-        { id: 'step_6', name: 'Multi-CNI Mesh Ready', name_zh: 'Multi-CNI 高性能网络网状对齐', status: 'COMPLETED', duration_ms: 410 },
-      ],
-    },
-  });
-});
-
-apiRouter.post('/metal3/omni/start', (req: Request, res: Response) => {
-  const { cluster_name = 'cluster-prod-gpu-k8s', k8s_version = 'v1.31.2' } = req.body;
-  res.json({
-    success: true,
-    data: {
-      status: 'IN_PROGRESS',
-      current_step: 1,
-      total_steps: 6,
-      progress_percent: 16,
-      cluster_name,
-      k8s_version,
-      steps: [
-        { id: 'step_1', name: 'Machine Declaration', name_zh: '声明式硬件机器清单校验', status: 'IN_PROGRESS' },
-        { id: 'step_2', name: 'VirtualMedia Mount', name_zh: '带外 VirtualMedia 镜像挂载', status: 'PENDING' },
-        { id: 'step_3', name: 'Talos Kernel Boot', name_zh: '不可变只读 Linux 内核安全引导', status: 'PENDING' },
-        { id: 'step_4', name: 'PKI Certificate Exchange', name_zh: '双向 mTLS 证书自动交换与签发', status: 'PENDING' },
-        { id: 'step_5', name: 'Etcd Cluster Bootstrap', name_zh: '高可用 Etcd 集群法定人数自组网', status: 'PENDING' },
-        { id: 'step_6', name: 'Multi-CNI Mesh Ready', name_zh: 'Multi-CNI 高性能网络网状对齐', status: 'PENDING' },
-      ],
-    },
-  });
-});
-
-apiRouter.post('/metal3/omni/step', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: {
-      status: 'IN_PROGRESS',
-      current_step: 2,
-      total_steps: 6,
-      progress_percent: 33,
-      steps: [
-        { id: 'step_1', name: 'Machine Declaration', name_zh: '声明式硬件机器清单校验', status: 'COMPLETED' },
-        { id: 'step_2', name: 'VirtualMedia Mount', name_zh: '带外 VirtualMedia 镜像挂载', status: 'IN_PROGRESS' },
-        { id: 'step_3', name: 'Talos Kernel Boot', name_zh: '不可变只读 Linux 内核安全引导', status: 'PENDING' },
-        { id: 'step_4', name: 'PKI Certificate Exchange', name_zh: '双向 mTLS 证书自动交换与签发', status: 'PENDING' },
-        { id: 'step_5', name: 'Etcd Cluster Bootstrap', name_zh: '高可用 Etcd 集群法定人数自组网', status: 'PENDING' },
-        { id: 'step_6', name: 'Multi-CNI Mesh Ready', name_zh: 'Multi-CNI 高性能网络网状对齐', status: 'PENDING' },
-      ],
-    },
-  });
-});
-
-apiRouter.post('/metal3/omni/reset', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: {
-      status: 'IDLE',
-      current_step: 0,
-      total_steps: 6,
-      progress_percent: 0,
-      steps: [
-        { id: 'step_1', name: 'Machine Declaration', name_zh: '声明式硬件机器清单校验', status: 'PENDING' },
-        { id: 'step_2', name: 'VirtualMedia Mount', name_zh: '带外 VirtualMedia 镜像挂载', status: 'PENDING' },
-        { id: 'step_3', name: 'Talos Kernel Boot', name_zh: '不可变只读 Linux 内核安全引导', status: 'PENDING' },
-        { id: 'step_4', name: 'PKI Certificate Exchange', name_zh: '双向 mTLS 证书自动交换与签发', status: 'PENDING' },
-        { id: 'step_5', name: 'Etcd Cluster Bootstrap', name_zh: '高可用 Etcd 集群法定人数自组网', status: 'PENDING' },
-        { id: 'step_6', name: 'Multi-CNI Mesh Ready', name_zh: 'Multi-CNI 高性能网络网状对齐', status: 'PENDING' },
-      ],
-    },
-  });
-});
+apiRouter.get('/metal3/omni/status', (_req: Request, res: Response) => omniUnavailable(res));
+apiRouter.post('/metal3/omni/deploy', (_req: Request, res: Response) => omniUnavailable(res));
+apiRouter.post('/metal3/omni/start', (_req: Request, res: Response) => omniUnavailable(res));
+apiRouter.post('/metal3/omni/step', (_req: Request, res: Response) => omniUnavailable(res));
+apiRouter.post('/metal3/omni/reset', (_req: Request, res: Response) => omniUnavailable(res));
 
 apiRouter.post('/metal3/omni/validate-yaml', (req: Request, res: Response) => {
   const { manifest = '' } = req.body;

@@ -30,6 +30,9 @@ type Engine struct {
 	dualNetwork     models.DualNetworkSpec
 	multiCNI        models.MultiCNISpec
 	omniDeploy      *models.OmniDeployProgress
+	omniRequest     models.OmniDeployRequest
+	omniHosts       []string
+	omniMode        string
 	EphPodAgent     *ephnode.EphNodeAgent
 	TargetPodAgent  *target.TargetClusterAgent
 	CNIManager      *cni.Manager

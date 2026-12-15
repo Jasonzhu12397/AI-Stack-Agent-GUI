@@ -2991,22 +2991,38 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		var req models.OmniDeployRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.TriggerOmniDeploy(&req)})
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid deployment request: "+err.Error())
+			return
+		}
+		progress, err := s.Metal3.StartOmniDeployV2(&req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": progress})
 	})
 	s.Mux.HandleFunc("POST /api/v1/metal3/omni/start", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/Omni/Start", "CLUSTER_MANAGE"); !ok {
 			return
 		}
 		var req models.OmniDeployRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.StartOmniDeploy(&req)})
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid deployment request: "+err.Error())
+			return
+		}
+		progress, err := s.Metal3.StartOmniDeployV2(&req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": progress})
 	})
 	s.Mux.HandleFunc("POST /api/v1/metal3/omni/step", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/Omni/Step", "CLUSTER_MANAGE"); !ok {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.NextOmniStep()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.NextOmniStepV2()})
 	})
 	s.Mux.HandleFunc("POST /api/v1/metal3/omni/reset", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/Omni/Reset", "CLUSTER_MANAGE"); !ok {

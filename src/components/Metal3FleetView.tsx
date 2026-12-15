@@ -1033,6 +1033,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         if (res.data.manifests) {
           setOmniManifests(res.data.manifests);
         }
+      } else if (res?.error?.message) {
+        setBmhFleetNotice({ type: 'error', message: res.error.message });
       }
       await fetchMetal3Data();
     } catch (err) {
@@ -1120,6 +1122,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       });
       if (res?.data) {
         setOmniProgress(res.data);
+      } else if (res?.error?.message) {
+        setBmhFleetNotice({ type: 'error', message: res.error.message });
       }
       await fetchMetal3Data();
     } catch (err) {
@@ -1138,6 +1142,9 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       });
       if (res?.data) {
         setOmniProgress(res.data);
+        if (res.data.status === 'FAILED' || res.data.error) {
+          setBmhFleetNotice({ type: 'error', message: res.data.error || 'Deployment step failed' });
+        }
       }
       await fetchMetal3Data();
     } catch (err) {
@@ -6469,26 +6476,40 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[#00875A] font-mono text-xs font-bold tabular-nums">
-                  Total Time: {omniProgress?.elapsed_time_sec || 98}s (Sub-2-Minute Ready)
+                <span className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono text-xs font-bold tabular-nums">
+                  Mode: {(omniProgress?.mode || 'live').toUpperCase()} · {omniProgress?.elapsed_time_sec ?? 0}s elapsed
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[#3B5F82] font-mono text-xs tabular-nums">
-                  {omniProgress?.progress_percent || 100}% Complete (Step {omniProgress?.current_step_index || 7}/7)
+                  {omniProgress?.progress_percent ?? 0}% Complete (Step {omniProgress?.current_step_index ?? 1}/7)
                 </span>
+                {omniProgress?.status === 'FAILED' && (
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-mono text-xs font-bold">
+                    FAILED
+                  </span>
+                )}
               </div>
             </div>
+
+            {omniProgress?.error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 font-mono">
+                {omniProgress.error}
+              </div>
+            )}
 
             {/* Stepper Timeline List */}
             <div className="space-y-3">
               {(omniProgress?.steps || []).map((step: any, idx: number) => {
                 const isRunning = step.status === 'RUNNING';
                 const isCompleted = step.status === 'COMPLETED';
+                const isFailed = step.status === 'FAILED';
 
                 return (
                   <div
                     key={step.id || idx}
                     className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs transition ${
-                      isRunning
+                      isFailed
+                        ? 'bg-rose-50 border-rose-300 shadow-2xs'
+                        : isRunning
                         ? 'bg-amber-50 border-amber-300 shadow-2xs'
                         : isCompleted
                         ? 'bg-slate-50 border-slate-200'
