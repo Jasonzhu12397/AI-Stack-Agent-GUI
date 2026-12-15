@@ -1,0 +1,21 @@
+name: Deploy Ollama CPU
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package Ollama profile
+        run: tar czf /tmp/ollama-deploy.tgz deploy/ollama
+      - name: Install SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
+          chmod 600 ~/.ssh/deploy_rsa
+          ssh-keyscan -H ${{ secrets.TENCENT_HOST }} >> ~/.ssh/known_hosts
+      - name: Upload and run
+        run: |
+          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/ollama-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/ollama-deploy.tgz
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "set -e; cd /opt/aiagent-v2; tar xzf /tmp/ollama-deploy.tgz; python3 deploy/ollama/deploy_ollama.py"

@@ -78,6 +78,13 @@ const BUILTIN_PROVIDERS: Record<string, { name: string; base_url: string; defaul
     api_key_env: 'GEMINI_API_KEY',
     api_style: 'GEMINI',
   },
+  ollama: {
+    name: 'Ollama (local CPU)',
+    base_url: 'http://127.0.0.1:11434/v1',
+    default_model: 'qwen2.5:1.5b-instruct-q4_K_M',
+    api_key_env: 'OLLAMA_API_KEY',
+    api_style: 'OPENAI',
+  },
   vllm: {
     name: 'vLLM (local GPU)',
     base_url: 'http://127.0.0.1:8000/v1',
@@ -211,7 +218,10 @@ export class AiGatewayService {
       },
       apiKey,
       source: envKey ? 'ENV' : stored?.api_key ? 'VAULT' : 'NONE',
-      usable: Boolean(apiKey) || Boolean(stored?.allow_no_auth) || (provider === 'vllm' && Boolean(configuredBaseUrl)),
+      usable:
+        Boolean(apiKey) ||
+        Boolean(stored?.allow_no_auth) ||
+        ((provider === 'vllm' || provider === 'ollama') && Boolean(configuredBaseUrl)),
     };
   }
 

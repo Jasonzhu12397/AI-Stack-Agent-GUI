@@ -348,6 +348,7 @@ export type ModelProviderType =
   | 'GOOGLE_GEMINI'
   | 'OPENAI_COMPATIBLE'
   | 'VLLM'
+  | 'OLLAMA'
   | 'FAKE';
 
 export interface ModelConfig {

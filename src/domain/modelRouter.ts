@@ -24,6 +24,27 @@ export const SEEDED_MODELS: ModelConfig[] = [
     is_fake: false,
   },
   {
+    id: 'model_ollama_qwen25_1_5b',
+    name: 'Qwen2.5 1.5B (本地 Ollama CPU)',
+    provider: 'OLLAMA',
+    provider_label: 'Local Ollama',
+    model_string: 'qwen2.5:1.5b-instruct-q4_K_M',
+    api_key_env: 'OLLAMA_API_KEY',
+    base_url: 'http://127.0.0.1:11434/v1',
+    description: '腾讯云 CPU 上运行的 Ollama OpenAI-compatible 推理服务；仅在 OLLAMA_BASE_URL 配置并且模型已拉取后可用。',
+    context_window: 32768,
+    cost_per_1k_input: 0,
+    cost_per_1k_output: 0,
+    capabilities: {
+      supports_structured_output: false,
+      supports_tools: false,
+      supports_vision: false,
+      supports_streaming: true,
+    },
+    is_active: true,
+    is_fake: false,
+  },
+  {
     id: 'model_vllm_qwen25_7b',
     name: 'Qwen2.5 7B (本地 vLLM)',
     provider: 'VLLM',
@@ -269,6 +290,7 @@ const MODEL_PROVIDER_TO_GATEWAY: Record<string, string> = {
   DOUBAO: 'doubao',
   QWEN: 'qwen',
   VLLM: 'vllm',
+  OLLAMA: 'ollama',
 };
 
 function gatewayRuntimeForModel(model: ModelConfig, env: Record<string, string | undefined>, tenantId?: string) {
@@ -303,8 +325,8 @@ export function enrichModelsWithEnv(
     const envKey = m.api_key_env && envCredentialAllowed(tenantId) ? Boolean(env[m.api_key_env]?.trim()) : false;
     const runtime = gatewayRuntimeForModel(m, env, tenantId);
     const keyConfigured =
-      m.provider === 'VLLM'
-        ? Boolean(env.VLLM_BASE_URL?.trim()) || Boolean(runtime?.usable)
+      m.provider === 'VLLM' || m.provider === 'OLLAMA'
+        ? Boolean((m.provider === 'VLLM' ? env.VLLM_BASE_URL : env.OLLAMA_BASE_URL)?.trim()) || Boolean(runtime?.usable)
         : envKey || Boolean(runtime?.apiKey);
     return {
       ...m,
