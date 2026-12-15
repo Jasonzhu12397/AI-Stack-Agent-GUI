@@ -749,7 +749,18 @@ export class TargetOsFactoryEngine {
       if (Array.isArray(parsed.buildJobs) && parsed.buildJobs.length > 0) {
         this.buildJobs.clear();
         for (const job of parsed.buildJobs) {
-          if (job?.id) this.buildJobs.set(job.id, job);
+          if (!job?.id) continue;
+          if (job.status === 'RUNNING') {
+            job.status = 'FAILED';
+            job.logs = Array.isArray(job.logs) ? job.logs : [];
+            job.logs.push({
+              ts: new Date().toISOString(),
+              stage: 'Failed',
+              level: 'error',
+              message: 'The control plane restarted before this build finished; rerun the build.',
+            });
+          }
+          this.buildJobs.set(job.id, job);
         }
       }
     } catch {

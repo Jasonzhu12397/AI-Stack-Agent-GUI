@@ -434,9 +434,12 @@ def sign_artifact(artifact: Path, key_path: Path, output: Path | None = None) ->
 def _download(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
+    print(f"[fetch] downloading {url}", flush=True)
     with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as target:
         shutil.copyfileobj(response, target)
     temporary.replace(destination)
+    size_mb = destination.stat().st_size / (1024 * 1024)
+    print(f"[fetch] downloaded {destination.name} ({size_mb:.1f} MiB)", flush=True)
 
 
 def fetch_assets(
@@ -454,6 +457,7 @@ def fetch_assets(
     assets_dir.mkdir(parents=True, exist_ok=True)
     fetched_binaries: dict[str, Any] = {}
     for name, spec in plan["binaries"].items():
+        print(f"[fetch] verifying binary {name} {spec['version']}", flush=True)
         destination = assets_dir / "bin" / name
         if not destination.is_file() or sha256_file(destination) != spec["sha256"]:
             downloader(spec["url"], destination)
@@ -468,6 +472,7 @@ def fetch_assets(
     base = plan["base_image"]
     fetched_base = None
     if base:
+        print(f"[fetch] preparing base image for {profile_name}", flush=True)
         suffix = ".iso" if base["format"] == "iso" else ".img"
         destination = assets_dir / "base" / f"{profile_name}-{base['codename']}{suffix}"
         if not destination.is_file() or sha256_file(destination) != base["sha256"]:
