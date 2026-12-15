@@ -20,7 +20,6 @@ import { AttachmentPicker } from './AttachmentPicker';
 import { ContextSelector } from './ContextSelector';
 import { SkillItem, SkillPicker } from './SkillPicker';
 import { PluginPicker, PublicOAuthProviderSummary } from './PluginPicker';
-import { ModelGatewayDialog } from './ModelGatewayDialog';
 import { apiFetch } from '../../utils/apiClient';
 import { useLanguage } from '../../context/LanguageContext';
 
@@ -69,7 +68,6 @@ interface ComposerProps {
   onStopRun: (runId: string) => void;
   onOpenCapabilitiesManager: () => void;
   onKnowledgeDocCreated?: () => void;
-  onModelsRefresh?: () => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -106,7 +104,6 @@ export const Composer: React.FC<ComposerProps> = ({
   onStopRun,
   onOpenCapabilitiesManager,
   onKnowledgeDocCreated,
-  onModelsRefresh,
 }) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
@@ -467,7 +464,6 @@ export const Composer: React.FC<ComposerProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <ModelGatewayDialog onSaved={onModelsRefresh} />
               {/* Auto / Multi-Provider Models (OpenAI, Qwen, Doubao, DeepSeek, Gemini) */}
               <select
                 aria-label={isZh ? '选择模型与推理档位' : 'Select model & reasoning tier'}
@@ -490,14 +486,13 @@ export const Composer: React.FC<ComposerProps> = ({
                     { key: 'GOOGLE_GEMINI', label: 'Google Gemini' },
                   ] as const
                 ).map((group) => {
-                  const items = models.filter((m) => m.provider === group.key);
+                  const items = models.filter((m) => m.provider === group.key && m.configured && m.is_active);
                   if (items.length === 0) return null;
                   return (
                     <optgroup key={group.key} label={group.label}>
                       {items.map((m) => (
                         <option key={m.id} value={`balanced::${m.id}`} disabled={!m.is_active}>
-                          {m.configured ? `${m.name} · ${m.model_string}` : m.name}{' '}
-                          {m.configured ? (isZh ? '(已配)' : '(Connected)') : (isZh ? '(需配置 Key)' : '(Key Required)')}
+                          {m.name} · {m.model_string}
                         </option>
                       ))}
                     </optgroup>

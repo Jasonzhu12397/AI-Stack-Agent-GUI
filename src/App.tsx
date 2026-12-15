@@ -1398,7 +1398,6 @@ function AppContent() {
                   navigateBrowser('capabilities');
                 }}
                 onKnowledgeDocCreated={() => void refreshKnowledgeCollections()}
-                onModelsRefresh={() => void fetchAllPlatformData()}
               />
             </div>
           )}
