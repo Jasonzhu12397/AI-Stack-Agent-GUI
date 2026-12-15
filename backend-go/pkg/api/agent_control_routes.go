@@ -12,6 +12,8 @@ import (
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 )
 
+var agentControlProcessStartedAt = time.Now().UTC().Format(time.RFC3339)
+
 func (s *Server) registerAgentControlRoutes() {
 	s.Mux.HandleFunc("/readyz", s.handleAgentControlReadyz)
 	s.Mux.HandleFunc("/api/v1/agent-control/agents", s.handleAgentRegister)
@@ -35,7 +37,7 @@ func (s *Server) handleAgentControlReadyz(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{"status": "unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ready", "service": "cloud-control-agent"})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ready", "service": "cloud-control-agent", "process_started_at": agentControlProcessStartedAt})
 }
 
 func (s *Server) agentControlReady(w http.ResponseWriter) bool {
