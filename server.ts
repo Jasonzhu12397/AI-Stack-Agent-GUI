@@ -163,8 +163,11 @@ async function startServer() {
         return fallbackToApiRouter();
       }
 
+      const isGoOwnedControlRoute =
+        targetPath.startsWith('/api/v1/agent-control/') ||
+        targetPath.startsWith('/api/v1/control/');
       const proxyReq = http.request(options, (proxyRes) => {
-        if (proxyRes.statusCode === 404 || proxyRes.statusCode === 405) {
+        if (!isGoOwnedControlRoute && (proxyRes.statusCode === 404 || proxyRes.statusCode === 405)) {
           proxyRes.resume();
           return fallbackToApiRouter();
         }
