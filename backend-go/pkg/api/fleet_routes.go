@@ -2,8 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
+
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 )
 
 // registerFleetRoutes exposes the advanced Metal3 fleet-machine contracts
@@ -66,6 +71,98 @@ func (s *Server) registerFleetRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fleet/machines/{name}/sol/stream", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if _, ok := s.authorize(w, r, "BareMetalHost/"+name+"/SOL", "HOST_VIEW"); !ok {
+			return
+		}
+		host, err := s.Fleet.Host(name)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		bmcEndpoint, _ := host["bmc_endpoint"].(string)
+		target, err := metal3.ResolveSOLTarget(bmcEndpoint, os.Getenv("METAL3_BMC_USERNAME"), os.Getenv("METAL3_BMC_PASSWORD"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		pw, pr, err := os.Pipe()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer pr.Close()
+		passwordFile, err := os.CreateTemp("", "metal3-sol-pass-*")
+		if err != nil {
+			pw.Close()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer os.Remove(passwordFile.Name())
+		if _, err := passwordFile.WriteString(target.Password); err != nil {
+			passwordFile.Close()
+			pw.Close()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		passwordFile.Close()
+		_ = os.Chmod(passwordFile.Name(), 0600)
+
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, "[SOL] attaching to %s over IPMI lanplus...\n", target.Host)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+
+		cmd := exec.CommandContext(r.Context(), "ipmitool", "-I", "lanplus", "-H", target.Host, "-U", target.Username, "-f", passwordFile.Name(), "sol", "activate")
+		cmd.Stdout = pw
+		cmd.Stderr = pw
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			pw.Close()
+			fmt.Fprintf(w, "[SOL] failed to open stdin: %v\n", err)
+			return
+		}
+		defer func() {
+			_ = stdin.Close()
+			_ = exec.Command("ipmitool", "-I", "lanplus", "-H", target.Host, "-U", target.Username, "-f", passwordFile.Name(), "sol", "deactivate").Run()
+		}()
+		if err := cmd.Start(); err != nil {
+			pw.Close()
+			fmt.Fprintf(w, "[SOL] failed to start ipmitool: %v\n", err)
+			return
+		}
+		pw.Close()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			buf := make([]byte, 4096)
+			for {
+				n, readErr := pr.Read(buf)
+				if n > 0 {
+					_, _ = w.Write(buf[:n])
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+				}
+				if readErr != nil {
+					return
+				}
+			}
+		}()
+		waitErr := cmd.Wait()
+		<-done
+		if waitErr != nil {
+			fmt.Fprintf(w, "\n[SOL] ipmitool exited: %v\n", waitErr)
+		} else {
+			fmt.Fprint(w, "\n[SOL] session ended\n")
+		}
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/fleet/machines/{name}/network/verify", func(w http.ResponseWriter, r *http.Request) {

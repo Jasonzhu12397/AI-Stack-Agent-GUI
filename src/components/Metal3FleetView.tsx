@@ -258,6 +258,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [selectedHost, setSelectedHost] = useState<BareMetalHost | null>(null);
   const [solConsoleBusy, setSolConsoleBusy] = useState<boolean>(false);
   const [solConsoleText, setSolConsoleText] = useState<{ host: string; text: string } | null>(null);
+  const solAbortRef = useRef<AbortController | null>(null);
   const [firmwareFormOpen, setFirmwareFormOpen] = useState<boolean>(false);
   const [firmwareTarget, setFirmwareTarget] = useState<string>('BIOS 4.15.2');
   const [firmwareImageURI, setFirmwareImageURI] = useState<string>('');
@@ -1244,6 +1245,60 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     } finally {
       setSyncingOmni(false);
     }
+  };
+
+  const handleConnectSol = async (hostName: string) => {
+    solAbortRef.current?.abort();
+    const controller = new AbortController();
+    solAbortRef.current = controller;
+    setSolConsoleBusy(true);
+    setSolConsoleText({ host: hostName, text: '[SOL] connecting to the BMC over IPMI lanplus...' });
+    try {
+      const token = getAuthSessionToken();
+      const actorId = getActiveActorHeader();
+      const headers: Record<string, string> = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(!token && actorId ? { 'X-Actor-ID': actorId } : {}),
+      };
+      const res = await fetch(`/api/v1/metal3/fleet/machines/${encodeURIComponent(hostName)}/sol/stream`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const detail = await res.text();
+        setSolConsoleText({ host: hostName, text: `[SOL] ERROR ${res.status}: ${detail}` });
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        if (text.length > 24000) text = text.slice(-24000);
+        setSolConsoleText({ host: hostName, text });
+      }
+      setSolConsoleText((prev) =>
+        prev?.host === hostName ? { host: hostName, text: `${prev.text}\n[SOL] stream closed` } : prev,
+      );
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        setSolConsoleText({ host: hostName, text: `[SOL] ERROR: ${err?.message || 'stream failed'}` });
+      }
+    } finally {
+      if (solAbortRef.current === controller) {
+        solAbortRef.current = null;
+        setSolConsoleBusy(false);
+      }
+    }
+  };
+
+  const handleDetachSol = () => {
+    solAbortRef.current?.abort();
+    solAbortRef.current = null;
+    setSolConsoleBusy(false);
+    setSolConsoleText((prev) => (prev ? { ...prev, text: `${prev.text}\n[SOL] detached by operator` } : prev));
   };
 
   const handleIronicConsole = async (hostName: string, enabled: boolean) => {
@@ -7482,16 +7537,16 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     <button
                       type="button"
                       disabled={solConsoleBusy}
-                      onClick={() => void handleIronicConsole(selectedHost.name, true)}
+                      onClick={() => void handleConnectSol(selectedHost.name)}
                       className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-[#3B5F82] text-[10px] font-mono flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <Radio className={`w-3 h-3 ${solConsoleBusy ? 'animate-pulse' : ''}`} />
-                      {language === 'zh' ? '连接 Ironic 控制台' : 'Attach Ironic console'}
+                      {language === 'zh' ? '实时串口连接' : 'Attach live SOL'}
                     </button>
                     <button
                       type="button"
                       disabled={solConsoleBusy}
-                      onClick={() => void handleIronicConsole(selectedHost.name, false)}
+                      onClick={handleDetachSol}
                       className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 text-[10px] font-mono cursor-pointer disabled:opacity-50"
                     >
                       {language === 'zh' ? '关闭' : 'Detach'}
