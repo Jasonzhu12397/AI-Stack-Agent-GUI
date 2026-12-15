@@ -158,7 +158,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [podOciVersion, setPodOciVersion] = useState<string>('v2.6.0');
   const [podOciArch, setPodOciArch] = useState<'amd64' | 'arm64'>('amd64');
   const [podOciBaseImage, setPodOciBaseImage] = useState<string>('registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04');
-  const [podOciPackages, setPodOciPackages] = useState<string>('ca-certificates,iproute2,ethtool');
+  const [podOciPackages, setPodOciPackages] = useState<string>('');
   const [podOciPorts, setPodOciPorts] = useState<string>('8080,9090');
   const [showPodAdvanced, setShowPodAdvanced] = useState<boolean>(false);
   const [buildingPodOci, setBuildingPodOci] = useState<boolean>(false);
@@ -854,22 +854,50 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
             .filter((n) => Number.isInteger(n) && n > 0),
         }),
       });
-      if (res?.ok && res?.data) {
-        const img: ManagedImageEntry = res.data;
-        setSelectedPodImageId(img.id);
-        setNotice({
-          type: 'success',
-          text: `Pod OCI 镜像「${img.name}」全自动构建并预热至 ${img.source_uri} (imagePullPolicy: Never)。`,
-          textEn: `Built & preheated Pod OCI image '${img.name}' -> ${img.source_uri} (imagePullPolicy: Never).`,
-        });
-        await handleRefreshAll();
-      } else {
+      const job = res?.data?.build_job;
+      if (!res?.ok || !job?.id) {
         setNotice({
           type: 'error',
-          text: res?.error?.message || 'Pod OCI 镜像构建失败',
-          textEn: res?.error?.message || 'Pod OCI build failed',
+          text: res?.error?.message || 'Pod OCI 构建命令下发失败',
+          textEn: res?.error?.message || 'Pod OCI build command was rejected',
         });
+        return;
       }
+      setNotice({
+        type: 'success',
+        text: `Pod OCI 构建命令已下发给 Agent（${job.id}），正在等待真实 buildah 结果。`,
+        textEn: `Pod OCI build command dispatched to the Agent (${job.id}); waiting for the real buildah result.`,
+      });
+      for (let attempt = 0; attempt < 240; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        const polled = await safeJsonFetch(`/api/v1/metal3/images/build-pod-oci/${encodeURIComponent(job.id)}`);
+        const current = polled?.data?.build_job;
+        if (current?.status === 'PASSED' && polled?.data?.image) {
+          setSelectedPodImageId(polled.data.image.id);
+          setNotice({
+            type: 'success',
+            text: `Pod OCI 镜像「${current.target_name}」由 Agent 真实构建并登记，镜像引用 ${polled.data.image.source_uri}。`,
+            textEn: `Pod OCI image '${current.target_name}' was built and registered by the Agent: ${polled.data.image.source_uri}.`,
+          });
+          await handleRefreshAll();
+          return;
+        }
+        if (current?.status === 'FAILED') {
+          const last = (current.logs || [])[(current.logs || []).length - 1]?.message || '请查看构建日志';
+          setNotice({
+            type: 'error',
+            text: `Pod OCI 构建失败：${last}`,
+            textEn: `Pod OCI build failed: ${last}`,
+          });
+          await handleRefreshAll();
+          return;
+        }
+      }
+      setNotice({
+        type: 'error',
+        text: `Pod OCI 构建任务 ${job.id} 在 20 分钟内未返回结果，请到构建任务里查看 Agent 日志。`,
+        textEn: `Pod OCI build ${job.id} did not return within 20 minutes; inspect the Agent logs.`,
+      });
     } finally {
       setBuildingPodOci(false);
     }

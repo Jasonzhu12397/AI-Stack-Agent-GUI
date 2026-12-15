@@ -1263,8 +1263,11 @@ def execute(
     if action == "target.pod_image.build":
         payload = command.get("payload") or {}
         try:
-            output = execute_pod_image_build(payload)
-        except PodImageBuildError as exc:
+            if payload.get("name") and payload.get("base_image"):
+                output = execute_custom_pod_oci_build(payload)
+            else:
+                output = execute_pod_image_build(payload)
+        except (PodImageBuildError, PodOciImageBuildError) as exc:
             return {
                 "status": "blocked",
                 "error_code": exc.code,

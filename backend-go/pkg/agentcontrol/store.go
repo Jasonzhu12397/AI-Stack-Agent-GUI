@@ -657,7 +657,7 @@ func (s *Service) tryDispatchLocked(onlyDeployment string) {
 		if onlyDeployment != "" && id != onlyDeployment {
 			continue
 		}
-		if dep.Phase == "completed" {
+		if dep.Phase == "completed" || strings.HasPrefix(dep.ID, "pod-build-") {
 			continue
 		}
 		skip := false

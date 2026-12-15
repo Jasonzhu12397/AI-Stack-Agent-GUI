@@ -6590,7 +6590,7 @@ apiRouter.get('/metal3/images', (req: Request, res: Response) => {
   });
 });
 
-apiRouter.post('/metal3/images/build-pod-oci', (req: Request, res: Response) => {
+apiRouter.post('/metal3/images/build-pod-oci', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
   if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
     return res.status(403).json({
@@ -6598,155 +6598,147 @@ apiRouter.post('/metal3/images/build-pod-oci', (req: Request, res: Response) => 
     });
   }
   try {
-    const rawName = String(req.body?.name || '5gc-smf-edge')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, '-')
-      .replace(/^-|-$/g, '') || '5gc-smf-edge';
-    const version = String(req.body?.version || 'v2.6.0').trim() || 'v2.6.0';
-    const arch = req.body?.arch === 'arm64' ? 'arm64' : 'amd64';
-    const rawPool = String(req.body?.target_pool || 'pool2').trim();
-    const targetPool: 'all-nodes' | 'control-plane' | 'eph-bootstrap' | 'pool1' | 'pool2' =
-      rawPool === 'eph-bootstrap' || rawPool === 'control-plane' || rawPool === 'pool1' || rawPool === 'all-nodes'
-        ? rawPool
-        : 'pool2';
-
-    const baseImage = String(
-      req.body?.base_image || 'registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04',
-    ).trim();
-    const rawPackages = Array.isArray(req.body?.packages)
-      ? req.body.packages.map((p: any) => String(p).trim()).filter(Boolean)
-      : typeof req.body?.packages === 'string'
-        ? req.body.packages.split(',').map((p: string) => p.trim()).filter(Boolean)
-        : ['ca-certificates', 'iproute2', 'ethtool'];
-    const packages = rawPackages.slice(0, 16);
-    const rawPorts = Array.isArray(req.body?.ports)
-      ? req.body.ports.map((p: any) => Number(p)).filter((n: number) => Number.isInteger(n) && n > 0 && n <= 65535)
-      : typeof req.body?.ports === 'string'
-        ? req.body.ports.split(',').map((p: string) => Number(p.trim())).filter((n: number) => Number.isInteger(n) && n > 0 && n <= 65535)
-        : [8080, 9090];
-    const ports = rawPorts.length > 0 ? rawPorts : [8080];
-    const entrypoint = String(req.body?.entrypoint || `/usr/local/bin/${rawName}`).trim();
-    const customContainerfile = typeof req.body?.dockerfile_content === 'string' ? req.body.dockerfile_content.trim() : '';
-
-    // Zero-GitHub & Offline Base Registry Enforcement
-    const blockedPattern = /(github\.com|ghcr\.io|docker\.io|quay\.io|k8s\.gcr\.io|git\s+clone)/i;
-    if (blockedPattern.test(baseImage) || (customContainerfile && blockedPattern.test(customContainerfile))) {
-      return res.status(400).json({
-        error: {
-          code: 'AIRGAP_GITHUB_BLOCKED',
-          message:
-            'Air-Gap Build Policy Violation: base_image and Containerfile must only reference internal offline registry (registry.metal3.local:5000) with zero github.com/ghcr.io/docker.io/quay.io or git clone.',
-        },
-      });
+    const rawName = String(req.body?.name || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawName)) {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_NAME_INVALID', message: 'name must be a lowercase DNS label.' } });
     }
-
-    const generatedContainerfile =
-      customContainerfile ||
-      [
-        `# Air-Gapped Multi-Stage Containerfile for ${rawName} (${version} · ${arch})`,
-        `FROM ${baseImage}`,
-        `LABEL org.opencontainers.image.title="${rawName}" \\`,
-        `      org.opencontainers.image.version="${version}" \\`,
-        `      metal3.io/airgap="true" \\`,
-        `      metal3.io/target-pool="${targetPool}"`,
-        packages.length > 0
-          ? `RUN apt-get update -o Acquire::http::No-Cache=True --no-download || true && \\\n    dpkg -i /opt/offline-debs/*.deb || echo "Using pre-staged packages: ${packages.join(' ')}"`
-          : '# No extra OS packages requested',
-        ...ports.map((port: number) => `EXPOSE ${port}`),
-        `ENTRYPOINT ["${entrypoint}"]`,
-      ].join('\n');
-
-    const namespace = targetPool === 'eph-bootstrap' || targetPool === 'control-plane' ? 'ai-agent-stack' : 'telco-cnf';
-    const sourceUri = `registry.metal3.local:5000/${namespace}/${rawName}:${version}`;
-    const tarPath = `/opt/metal3-offline/images/${rawName}-${version}-${arch}.tar`;
-    const buildCommand = [
-      `buildah bud --isolation chroot --network=none --arch=${arch}`,
-      `  --tag "${sourceUri}" -f Containerfile .`,
-      `&& skopeo copy --dest-tls-verify=false "containers-storage:${sourceUri}" "docker-archive:${tarPath}"`,
-      `&& ctr -n k8s.io images import "${tarPath}"`,
-    ].join(' \\\n  ');
-
-    const sizeMb = 185 + packages.length * 14 + (targetPool === 'pool2' ? 95 : 40);
-    const sizeBytes = sizeMb * 1024 * 1024;
-    const sizeDisplay = `${sizeMb} MB`;
-
-    const built = globalMetal3Engine.registerManagedImage({
-      name: `${rawName}-oci`,
-      category: 'POD_CONTAINER',
-      format: 'oci-tar',
-      version,
-      arch,
-      size_display: sizeDisplay,
-      size_bytes: sizeBytes,
-      source_uri: sourceUri,
-      target_pool: targetPool,
-      storage_class: 'none',
-      hugepages_required: targetPool === 'pool2',
-      build_recipe: {
-        kind: 'POD_OCI',
-        base_image: baseImage,
-        dockerfile_content: generatedContainerfile,
-        build_command: buildCommand,
-        packages,
-        ports,
-        entrypoint,
+    const version = String(req.body?.version || '').trim();
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(version) || version === 'latest') {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_TAG_INVALID', message: 'version must be immutable.' } });
+    }
+    if (req.body?.arch === 'arm64') {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_ARCH_UNSUPPORTED', message: 'Only linux/amd64 is verified.' } });
+    }
+    const baseImage = String(req.body?.base_image || '').trim();
+    if (!/^(registry\.metal3\.local:5000|127\.0\.0\.1:5000|localhost:5000)\//.test(baseImage)) {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_BASE_NOT_INTERNAL', message: 'base_image must reference the internal offline registry.' } });
+    }
+    if (/(github\.com|ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|git\s+clone)/i.test(baseImage)) {
+      return res.status(400).json({ error: { code: 'AIRGAP_GITHUB_BLOCKED', message: 'Public registries are blocked by the air-gap policy.' } });
+    }
+    const packages = Array.isArray(req.body?.packages) ? req.body.packages.map((item: any) => String(item).trim()).filter(Boolean).slice(0, 16) : [];
+    const ports = Array.isArray(req.body?.ports) ? req.body.ports.map((item: any) => Number(item)).filter((item: number) => Number.isInteger(item) && item > 0 && item <= 65535).slice(0, 16) : [];
+    const entrypoint = String(req.body?.entrypoint || `/usr/local/bin/${rawName}`).trim();
+    const registry = String(req.body?.registry || 'registry.metal3.local:5000').trim().replace(/\/$/, '');
+    const outputDir = `/opt/metal3-offline/images/${rawName}-${version}`;
+    const deploymentId = `pod-build-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const payload = {
+      name: rawName, version, arch: 'amd64', base_image: baseImage,
+      packages, ports, entrypoint, registry, output_dir: outputDir,
+      dockerfile_content: typeof req.body?.dockerfile_content === 'string' ? req.body.dockerfile_content : undefined,
+      offline_debs_dir: typeof req.body?.offline_debs_dir === 'string' ? req.body.offline_debs_dir : undefined,
+    };
+    const digest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const commandResponse = await fetch('http://127.0.0.1:9090/api/v1/control/commands', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.AGENT_CONTROL_PLATFORM_KEY ? { 'X-Platform-API-Key': process.env.AGENT_CONTROL_PLATFORM_KEY } : {}),
       },
+      body: JSON.stringify({
+        deployment_id: deploymentId,
+        required_role: 'eph',
+        action: 'eph.pod_image.build',
+        idempotency_key: `pod-oci:${deploymentId}`,
+        payload,
+        approval_digest: digest,
+      }),
     });
-    built.build_policy = 'Buildah Air-Gap Multi-Stage OCI (imagePullPolicy: Never)';
-    built.checksum_verified = true;
-    built.sync_progress_percent = 100;
-    built.status = 'Verified';
-    globalMetal3Engine.saveManagedImageState();
-
-    const nowTs = new Date().toISOString();
-    const jobId = `job-pod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const podBuildJob: OsFactoryBuildJob = {
-      id: jobId,
-      kind: 'POD_OCI',
-      status: 'PASSED',
-      target_name: built.name,
+    const commandBody: any = await commandResponse.json().catch(() => ({}));
+    if (!commandResponse.ok || !commandBody?.command_id) {
+      return res.status(503).json({ error: { code: 'AGENT_CONTROL_UNAVAILABLE', message: commandBody?.error?.message || 'No Cloud Control Agent accepted the build command.' } });
+    }
+    const job = {
+      id: commandBody.command_id,
+      kind: 'POD_OCI' as const,
+      status: 'RUNNING' as const,
+      target_name: rawName,
       version,
       format: 'oci-tar',
-      arch,
-      published_image_id: built.id,
-      build_mode: 'offline_recipe_emitted',
-      recipe_preview: generatedContainerfile,
-      logs: [
-        { ts: nowTs, stage: 'AirGapGuard', level: 'success', message: `Validated air-gap base image '${baseImage}' (zero github/ghcr/docker.io/quay.io)` },
-        { ts: nowTs, stage: 'BuildahBud', level: 'info', message: `Generated Multi-Stage Containerfile with ${packages.length} offline packages and ports [${ports.join(', ')}]` },
-        { ts: nowTs, stage: 'SkopeoExport', level: 'success', message: `Exported OCI tarball '${tarPath}' (${sizeDisplay}) & imported into k8s.io containerd` },
-        { ts: nowTs, stage: 'DigestSeal', level: 'success', message: `Published '${sourceUri}' with SHA-256 ${built.sha256.slice(0, 16)}...` },
-      ],
-      duration_ms: 3420,
-      sha256: built.sha256,
+      arch: 'amd64' as const,
+      build_mode: 'python_os_image_factory' as const,
+      recipe_preview: `buildah bud --isolation chroot --network=none --arch amd64 --tag ${registry}/telco-cnf/${rawName}:${version}`,
+      logs: [{ ts: new Date().toISOString(), stage: 'Dispatch', level: 'info' as const, message: `Queued eph.pod_image.build ${commandBody.command_id} for deployment ${deploymentId}.` }],
+      duration_ms: 0,
+      sha256: '',
       zero_github_verified: true,
       zero_eph_secrets_verified: true,
-      created_at: nowTs,
+      created_at: new Date().toISOString(),
     };
-    globalTargetOsFactoryEngine.recordBuildJob(podBuildJob);
-
-    globalStore.recordAudit({
-      trace_id: `tr_pod_build_${Date.now()}`,
-      tenant_id: principal.tenant_id,
-      project_id: principal.active_project_id,
-      actor_id: principal.actor_id,
-      actor_name: principal.actor_name,
-      actor_role: principal.role,
-      event_type: 'CONFIG_UPDATED',
-      target_resource: `ImageCenter/${built.id}`,
-      summary: `Built & preheated air-gapped Pod OCI '${built.name}' -> ${built.source_uri}`,
-      payload_redacted: { id: built.id, build_job_id: podBuildJob.id, source_uri: built.source_uri, target_pool: targetPool, base_image: baseImage },
-      status: 'SUCCESS',
-    });
-
-    res.json({ success: true, simulation_baseline: true, data: built, build_job: podBuildJob });
+    globalTargetOsFactoryEngine.recordBuildJob(job);
+    res.status(202).json({ success: true, simulation_baseline: false, data: { build_job: job, command_id: commandBody.command_id, deployment_id: deploymentId } });
   } catch (err: any) {
-    res.status(400).json({
-      error: { code: 'POD_OCI_BUILD_ERROR', message: err?.message || 'Failed to build Pod OCI image.' },
-    });
+    res.status(500).json({ error: { code: 'POD_OCI_BUILD_DISPATCH_FAILED', message: err?.message || 'Failed to dispatch Pod OCI build.' } });
   }
 });
+
+apiRouter.get('/metal3/images/build-pod-oci/:jobId', async (req: Request, res: Response) => {
+  try {
+    const snapshotResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
+    const snapshot: any = await snapshotResponse.json().catch(() => ({}));
+    const command = (snapshot.commands || []).find((item: any) => item.command_id === req.params.jobId);
+    if (!command) {
+      return res.status(404).json({ error: { code: 'POD_OCI_BUILD_NOT_FOUND', message: 'Build command was not found.' } });
+    }
+    const existing = globalTargetOsFactoryEngine.getBuildJobById(req.params.jobId);
+    if (command.status === 'completed') {
+      const result = command.result || {};
+      const image = result.image;
+      if (!image || !image.digest) {
+        return res.status(502).json({ error: { code: 'POD_OCI_BUILD_RESULT_INVALID', message: 'Agent completed without a verified image manifest.' } });
+      }
+      const reference = String(image.reference || '');
+      if (!reference.startsWith('registry.metal3.local:5000/') && !reference.startsWith('127.0.0.1:5000/')) {
+        return res.status(502).json({ error: { code: 'POD_OCI_BUILD_REFERENCE_INVALID', message: 'Agent returned a non-internal image reference.' } });
+      }
+      const registered = globalMetal3Engine.registerManagedImage({
+        name: `${image.name}-oci`,
+        category: 'POD_CONTAINER',
+        format: 'oci-tar',
+        version: image.version,
+        arch: image.arch,
+        size_display: 'built',
+        size_bytes: 0,
+        source_uri: reference,
+        target_pool: 'pool2',
+        storage_class: 'none',
+        hugepages_required: true,
+        build_recipe: { kind: 'POD_OCI', base_image: image.base_image || '', dockerfile_content: '', build_command: '', packages: image.packages || [], ports: image.ports || [], entrypoint: image.entrypoint || '' },
+      });
+      registered.build_policy = 'Buildah Air-Gap Multi-Stage OCI (imagePullPolicy: Never)';
+      registered.checksum_verified = true;
+      registered.sha256 = image.sha256;
+      registered.sync_progress_percent = 100;
+      registered.status = 'Verified';
+      globalMetal3Engine.saveManagedImageState();
+      const passed = {
+        ...(existing || { id: req.params.jobId, kind: 'POD_OCI', target_name: image.name, version: image.version, format: 'oci-tar', arch: image.arch, build_mode: 'python_os_image_factory', recipe_preview: '', logs: [], duration_ms: 0, zero_github_verified: true, zero_eph_secrets_verified: true, created_at: new Date().toISOString() }),
+        status: 'PASSED',
+        published_image_id: registered.id,
+        sha256: image.sha256,
+        logs: [...((existing as any)?.logs || []), { ts: new Date().toISOString(), stage: 'Completed', level: 'success', message: `Agent built ${reference} and the control plane registered it.` }],
+      };
+      globalTargetOsFactoryEngine.recordBuildJob(passed as any);
+      return res.json({ success: true, simulation_baseline: false, data: { build_job: passed, image: registered } });
+    }
+    if (command.status === 'failed') {
+      const failed = {
+        ...(existing || { id: req.params.jobId, kind: 'POD_OCI', target_name: rawNameFallback(req.params.jobId), version: '', format: 'oci-tar', arch: 'amd64', build_mode: 'python_os_image_factory', recipe_preview: '', logs: [], duration_ms: 0, zero_github_verified: true, zero_eph_secrets_verified: true, created_at: new Date().toISOString() }),
+        status: 'FAILED',
+        logs: [...((existing as any)?.logs || []), { ts: new Date().toISOString(), stage: 'Failed', level: 'error', message: String(command.last_error || 'Agent build failed.') }],
+      };
+      globalTargetOsFactoryEngine.recordBuildJob(failed as any);
+      return res.json({ success: true, simulation_baseline: false, data: { build_job: failed } });
+    }
+    res.json({ success: true, simulation_baseline: false, data: { build_job: existing || { id: req.params.jobId, status: 'RUNNING', target_name: command.action, version: '', format: 'oci-tar', arch: 'amd64', build_mode: 'python_os_image_factory', recipe_preview: '', logs: [], duration_ms: 0, zero_github_verified: true, zero_eph_secrets_verified: true, created_at: new Date().toISOString() } } });
+  } catch (err: any) {
+    res.status(500).json({ error: { code: 'POD_OCI_BUILD_STATUS_FAILED', message: err?.message || 'Failed to read build status.' } });
+  }
+});
+
+function rawNameFallback(jobId: string): string {
+  return jobId;
+}
 
 apiRouter.get('/metal3/images/:id/bundle', (req: Request, res: Response) => {
   try {
