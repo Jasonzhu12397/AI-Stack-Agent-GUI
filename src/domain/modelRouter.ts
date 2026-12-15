@@ -686,7 +686,8 @@ export async function callOpenAICompatibleChatCompletion(params: {
   const envKey = envCredentialAllowed(params.tenantId) ? env[model.api_key_env]?.trim() : '';
   const gatewayRuntime = gatewayRuntimeForModel(model, env, params.tenantId);
   const apiKey = envKey || gatewayRuntime?.apiKey || '';
-  if (!apiKey) {
+  const localNoAuthProvider = model.provider === 'OLLAMA' || model.provider === 'VLLM';
+  if (!apiKey && !localNoAuthProvider) {
     return {
       ok: false,
       code: 'MODEL_API_KEY_MISSING',
@@ -708,7 +709,10 @@ export async function callOpenAICompatibleChatCompletion(params: {
     };
   }
   const adminConfiguredHost = Boolean(gatewayRuntime?.baseUrl);
-  if (parsedBase.protocol !== 'https:' || (!ALLOWLISTED_PROVIDER_HOSTS.has(parsedBase.hostname) && !adminConfiguredHost)) {
+  const localHost =
+    localNoAuthProvider &&
+    (parsedBase.hostname === '127.0.0.1' || parsedBase.hostname === 'localhost');
+  if (!localHost && (parsedBase.protocol !== 'https:' || (!ALLOWLISTED_PROVIDER_HOSTS.has(parsedBase.hostname) && !adminConfiguredHost))) {
     return {
       ok: false,
       code: 'UNALLOWLISTED_PROVIDER_HOST',
