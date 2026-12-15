@@ -2205,9 +2205,15 @@ func (s *Server) registerRoutes() {
 		}
 		var input struct {
 			Target string `json:"target"`
+			Async  bool   `json:"async"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid scan payload: "+err.Error())
+			return
+		}
+		if input.Async {
+			job := metal3.StartContainerImageScan(input.Target)
+			writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": job})
 			return
 		}
 		result, err := metal3.ScanContainerImage(input.Target)
@@ -2220,6 +2226,18 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/images/scans/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageScan", "HOST_MANAGE"); !ok {
+			return
+		}
+		job, found := metal3.GetImageScanJob(r.PathValue("id"))
+		if !found {
+			writeError(w, http.StatusNotFound, "image scan job not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": job})
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/images/trust-root", func(w http.ResponseWriter, r *http.Request) {

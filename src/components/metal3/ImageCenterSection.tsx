@@ -495,15 +495,33 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
       const target = item.source_uri.startsWith('registry://')
         ? `docker://${item.source_uri.slice('registry://'.length)}`
         : item.source_uri;
-      const res = await safeJsonFetch('/api/v1/metal3/images/scan', {
+      const queued = await safeJsonFetch('/api/v1/metal3/images/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target }),
+        body: JSON.stringify({ target, async: true }),
       });
-      if (!res?.ok || !res?.data) {
-        throw new Error(res?.error?.message || 'Trivy scan failed');
+      if (!queued?.ok || !queued?.data?.id) {
+        throw new Error(queued?.error?.message || 'Trivy scan could not be queued');
       }
-      const data = res.data;
+      const jobId = String(queued.data.id);
+      let data: any = null;
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const polled = await safeJsonFetch(`/api/v1/metal3/images/scans/${encodeURIComponent(jobId)}`);
+        if (!polled?.ok || !polled?.data) {
+          throw new Error(polled?.error?.message || 'Trivy scan status is unavailable');
+        }
+        if (polled.data.status === 'SUCCEEDED') {
+          data = polled.data.result;
+          break;
+        }
+        if (polled.data.status === 'FAILED') {
+          throw new Error(polled.data.error || 'Trivy scan failed');
+        }
+      }
+      if (!data) {
+        throw new Error('Trivy scan did not finish within 6 minutes');
+      }
       setNotice({
         type: data.critical > 0 ? 'error' : 'success',
         text:
