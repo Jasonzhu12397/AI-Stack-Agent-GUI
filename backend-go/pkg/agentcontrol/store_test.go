@@ -88,3 +88,34 @@ func TestIdempotentCommandIsNotDuplicated(t *testing.T) {
 		t.Fatalf("idempotency key produced two commands: %s %s", a.ID, b.ID)
 	}
 }
+
+func TestSnapshotHidesCommandPayloadAndInspectReturnsIt(t *testing.T) {
+	s := newTestService(t)
+	if _, err := s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateDeployment("dep-1", "cluster-a", "eph-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSpec("dep-1", map[string]interface{}{"bmc_password": "super-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Claim(Agent{ID: "eph-1", Role: "eph"})
+	if err != nil || first == nil {
+		t.Fatalf("claim: %v %v", first, err)
+	}
+	commands := s.Snapshot()["commands"].([]*Command)
+	if len(commands) != 1 || commands[0].Payload != nil || commands[0].Result != nil {
+		t.Fatalf("snapshot leaked command payload or result: %+v", commands)
+	}
+	inspect, err := s.InspectCommand(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspect.Payload["bmc_password"] != "super-secret" {
+		t.Fatalf("inspect did not return the platform-only payload: %+v", inspect.Payload)
+	}
+	if inspect.Lease == nil || inspect.Lease.TokenHash != "" || inspect.Lease.PlainToken != "" {
+		t.Fatalf("inspect leaked lease credentials: %+v", inspect.Lease)
+	}
+}

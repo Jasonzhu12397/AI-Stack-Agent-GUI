@@ -6680,10 +6680,17 @@ apiRouter.post('/metal3/images/build-pod-oci', async (req: Request, res: Respons
 
 apiRouter.get('/metal3/images/build-pod-oci/:jobId', async (req: Request, res: Response) => {
   try {
-    const snapshotResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
-    const snapshot: any = await snapshotResponse.json().catch(() => ({}));
-    const command = (snapshot.commands || []).find((item: any) => item.command_id === req.params.jobId);
-    if (!command) {
+    const inspectResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/commands/inspect', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.AGENT_CONTROL_PLATFORM_KEY ? { 'X-Platform-API-Key': process.env.AGENT_CONTROL_PLATFORM_KEY } : {}),
+      },
+      body: JSON.stringify({ command_id: req.params.jobId }),
+    });
+    const inspectBody: any = await inspectResponse.json().catch(() => ({}));
+    const command = inspectBody.command;
+    if (!inspectResponse.ok || !command) {
       return res.status(404).json({ error: { code: 'POD_OCI_BUILD_NOT_FOUND', message: 'Build command was not found.' } });
     }
     const existing = globalTargetOsFactoryEngine.getBuildJobById(req.params.jobId);

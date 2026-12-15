@@ -19,6 +19,7 @@ func (s *Server) registerAgentControlRoutes() {
 	s.Mux.HandleFunc("/api/v1/agent-control/commands/claim", s.handleAgentClaim)
 	s.Mux.HandleFunc("/api/v1/agent-control/commands/lease/renew", s.handleAgentLeaseRenew)
 	s.Mux.HandleFunc("/api/v1/agent-control/commands/results", s.handleAgentResult)
+	s.Mux.HandleFunc("/api/v1/agent-control/commands/inspect", s.handlePlatformCommandInspect)
 	s.Mux.HandleFunc("/api/v1/agent-control/deployments/checkpoints", s.handleAgentCheckpoint)
 	s.Mux.HandleFunc("/api/v1/agent-control/snapshot", s.handleAgentControlSnapshot)
 	s.Mux.HandleFunc("/api/v1/control/deployments", s.handlePlatformDeployment)
@@ -254,6 +255,32 @@ func persistTargetKubeAccess(result map[string]interface{}) {
 		return
 	}
 	_ = metal3.SaveTargetKubeAccess(api, token, caPEM, insecure)
+}
+
+func (s *Server) handlePlatformCommandInspect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "POST required")
+		return
+	}
+	if !s.requirePlatformKey(w, r) {
+		return
+	}
+	if !s.agentControlReady(w) {
+		return
+	}
+	var input struct {
+		CommandID string `json:"command_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || strings.TrimSpace(input.CommandID) == "" {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_JSON", "command_id is required")
+		return
+	}
+	command, err := s.AgentControl.InspectCommand(input.CommandID)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "COMMAND_NOT_FOUND", "Command was not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"command": command})
 }
 
 func (s *Server) handleAgentCheckpoint(w http.ResponseWriter, r *http.Request) {

@@ -26,9 +26,10 @@ const (
 )
 
 var (
-	ErrUnauthorized = errors.New("agent identity is not authorized for this operation")
-	ErrLease        = errors.New("command lease is missing, expired or owned by another agent")
-	ErrCheckpoint   = errors.New("deployment checkpoint does not match the active phase and sequence")
+	ErrUnauthorized    = errors.New("agent identity is not authorized for this operation")
+	ErrLease           = errors.New("command lease is missing, expired or owned by another agent")
+	ErrCheckpoint      = errors.New("deployment checkpoint does not match the active phase and sequence")
+	ErrCommandNotFound = errors.New("command was not found")
 )
 
 type Agent struct {
@@ -781,6 +782,23 @@ func (s *Service) Deployment(id string) *Deployment {
 	return &copy
 }
 
+func (s *Service) InspectCommand(commandID string) (*Command, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cmd, ok := s.commands[commandID]
+	if !ok {
+		return nil, ErrCommandNotFound
+	}
+	copy := *cmd
+	if cmd.Lease != nil {
+		lease := *cmd.Lease
+		lease.TokenHash = ""
+		lease.PlainToken = ""
+		copy.Lease = &lease
+	}
+	return &copy, nil
+}
+
 func (s *Service) Snapshot() map[string]interface{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -798,6 +816,10 @@ func (s *Service) Snapshot() map[string]interface{} {
 	commands := make([]*Command, 0, len(s.commands))
 	for _, cmd := range s.commands {
 		copy := *cmd
+		// The snapshot is readable by the UI; command payloads and results may
+		// carry credentials (BMC passwords, target tokens), so never expose them.
+		copy.Payload = nil
+		copy.Result = nil
 		if cmd.Lease != nil {
 			lease := *cmd.Lease
 			lease.TokenHash = ""
