@@ -55,17 +55,24 @@ def apply_container() -> None:
     ])
 
 
-def wait_ready(timeout_seconds: int = 90) -> dict:
+def container_logs() -> str:
+    return run(["docker", "logs", "--tail", "40", CONTAINER], check=False).stdout
+
+
+def wait_ready(timeout_seconds: int = 120) -> dict:
     deadline = time.time() + timeout_seconds
     last_error = ""
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(f"{ENDPOINT}/api/tags", timeout=5) as response:
                 return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        except Exception as exc:  # urllib can surface raw connection resets.
             last_error = str(exc)
+            status = run(["docker", "inspect", "-f", "{{.State.Status}}", CONTAINER], check=False).stdout.strip()
+            if status == "exited":
+                raise SystemExit(f"OLLAMA_CONTAINER_EXITED\n{container_logs()}")
             time.sleep(3)
-    raise SystemExit(f"OLLAMA_NOT_READY: {last_error}")
+    raise SystemExit(f"OLLAMA_NOT_READY: {last_error}\n{container_logs()}")
 
 
 def ensure_model() -> None:
