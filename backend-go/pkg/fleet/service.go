@@ -32,15 +32,18 @@ type BMCConfig struct {
 }
 
 type FirmwareJob struct {
-	ID        string `json:"id"`
-	Host      string `json:"host"`
-	Target    string `json:"target"`
-	ImageURI  string `json:"image_uri,omitempty"`
-	Status    string `json:"status"`
-	Progress  int    `json:"progress"`
-	Message   string `json:"message"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID          string `json:"id"`
+	Host        string `json:"host"`
+	Target      string `json:"target"`
+	ImageURI    string `json:"image_uri,omitempty"`
+	Status      string `json:"status"`
+	Progress    int    `json:"progress"`
+	Message     string `json:"message"`
+	Mode        string `json:"mode,omitempty"`
+	TaskMonitor string `json:"task_monitor,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 type LifecycleReview struct {
@@ -81,6 +84,7 @@ func New(engine *metal3.Engine, path string) *Service {
 		},
 	}
 	s.load()
+	go s.firmwarePollLoop()
 	return s
 }
 
@@ -339,6 +343,10 @@ func (s *Service) progressLocked(job *FirmwareJob) *FirmwareJob {
 	if job.Status == "COMPLETED" || job.Status == "FAILED" {
 		return job
 	}
+	if job.Mode == "redfish" {
+		// Real Redfish jobs advance only from BMC task state.
+		return job
+	}
 	created, _ := time.Parse(time.RFC3339, job.CreatedAt)
 	elapsed := int(time.Since(created).Seconds())
 	progress := 5 + elapsed*3
@@ -362,18 +370,25 @@ func (s *Service) StartFirmwareJob(name, target, imageURI string) (*FirmwareJob,
 	if strings.TrimSpace(target) == "" {
 		return nil, fmt.Errorf("target version is required")
 	}
+	imageURI = strings.TrimSpace(imageURI)
+	task, err := s.engine.StartFirmwareUpgrade(name, imageURI)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	job := &FirmwareJob{
-		ID:        id("fw"),
-		Host:      name,
-		Target:    strings.TrimSpace(target),
-		ImageURI:  strings.TrimSpace(imageURI),
-		Status:    "IN_PROGRESS",
-		Progress:  5,
-		Message:   "Redfish SimpleUpdate task accepted.",
-		CreatedAt: now(),
-		UpdatedAt: now(),
+		ID:          id("fw"),
+		Host:        name,
+		Target:      strings.TrimSpace(target),
+		ImageURI:    imageURI,
+		Status:      "IN_PROGRESS",
+		Progress:    5,
+		Message:     task.Message,
+		Mode:        "redfish",
+		TaskMonitor: task.TaskMonitor,
+		CreatedAt:   now(),
+		UpdatedAt:   now(),
 	}
 	if s.data.FirmwareJobs[name] == nil {
 		s.data.FirmwareJobs[name] = map[string]*FirmwareJob{}

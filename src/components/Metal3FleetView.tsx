@@ -258,6 +258,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [selectedHost, setSelectedHost] = useState<BareMetalHost | null>(null);
   const [solConsoleBusy, setSolConsoleBusy] = useState<boolean>(false);
   const [solConsoleText, setSolConsoleText] = useState<{ host: string; text: string } | null>(null);
+  const [firmwareFormOpen, setFirmwareFormOpen] = useState<boolean>(false);
+  const [firmwareTarget, setFirmwareTarget] = useState<string>('BIOS 4.15.2');
+  const [firmwareImageURI, setFirmwareImageURI] = useState<string>('');
+  const [firmwareBusy, setFirmwareBusy] = useState<boolean>(false);
+  const [firmwareJobs, setFirmwareJobs] = useState<Array<{ id: string; status: string; progress: number; message: string; target: string; mode?: string }>>([]);
 
   // BareMetalHost Onboarding Modal State
   const [showBmhOnboardModal, setShowBmhOnboardModal] = useState<boolean>(false);
@@ -1411,6 +1416,57 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       });
     } finally {
       setBmhActionBusy(null);
+    }
+  };
+
+  const loadFirmwareInventory = async (hostName: string) => {
+    const res = await safeJsonFetch(`/api/v1/metal3/fleet/machines/${encodeURIComponent(hostName)}/firmware`);
+    if (res?.ok && res?.data?.jobs) {
+      setFirmwareJobs(res.data.jobs);
+    }
+  };
+
+  const toggleFirmwareForm = async (hostName: string) => {
+    if (!firmwareFormOpen) {
+      await loadFirmwareInventory(hostName);
+    }
+    setFirmwareFormOpen(!firmwareFormOpen);
+  };
+
+  // Real Redfish firmware upgrade via fleet firmware jobs
+  const handleFirmwareUpgrade = async (hostName: string) => {
+    if (!firmwareImageURI.trim()) {
+      setBmhFleetNotice({
+        type: 'error',
+        message: language === 'zh' ? '请填写固件镜像的 HTTPS 地址，BMC 需要从该地址拉取文件。' : 'Enter the HTTPS firmware image URI the BMC will pull.',
+      });
+      return;
+    }
+    setFirmwareBusy(true);
+    setBmhFleetNotice(null);
+    try {
+      const res = await safeJsonFetch(`/api/v1/metal3/fleet/machines/${encodeURIComponent(hostName)}/firmware/upgrades`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: firmwareTarget, image_uri: firmwareImageURI }),
+      });
+      if (!res?.ok && res?.error) {
+        throw new Error(res.error.message || (language === 'zh' ? 'Redfish 固件升级下发失败' : 'Redfish firmware upgrade failed'));
+      }
+      if (res?.data) {
+        setBmhFleetNotice({
+          type: 'success',
+          message:
+            language === 'zh'
+              ? `已向 ${hostName} 的 BMC 下发 SimpleUpdate，任务 ${res.data.id}，状态 ${res.data.status}。后台每 30 秒轮询真实 Redfish 任务进度。`
+              : `Submitted SimpleUpdate to ${hostName} BMC as job ${res.data.id} (${res.data.status}); live Redfish task polling runs every 30s.`,
+        });
+        await loadFirmwareInventory(hostName);
+      }
+    } catch (err: any) {
+      setBmhFleetNotice({ type: 'error', message: err?.message || (language === 'zh' ? '固件升级失败' : 'Firmware upgrade failed') });
+    } finally {
+      setFirmwareBusy(false);
     }
   };
 
@@ -7550,6 +7606,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 >
                   {reprovisioningHost ? 'Provisioning...' : (language === 'zh' ? '🔄 触发带外重镜像' : '🔄 Reprovision Host')}
                 </button>
+                <button
+                  onClick={() => void toggleFirmwareForm(selectedHost.name)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer"
+                >
+                  {language === 'zh' ? '固件升级 (Redfish)' : 'Firmware (Redfish)'}
+                </button>
                 {selectedHost.provisioning_status === 'ActiveInCluster' && selectedHost.assigned_role !== 'control-plane' && (
                   <button
                     onClick={() => {
@@ -7563,6 +7625,69 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   </button>
                 )}
               </div>
+
+              {firmwareFormOpen && (
+                <div className="w-full rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+                  <div className="text-[11px] font-semibold text-amber-900">
+                    {language === 'zh'
+                      ? `通过 ${selectedHost.name} 的 BMC 执行真实 Redfish SimpleUpdate`
+                      : `Real Redfish SimpleUpdate through the ${selectedHost.name} BMC`}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    <label className="text-[11px] text-slate-700">
+                      {language === 'zh' ? '目标版本标识' : 'Target version label'}
+                      <input
+                        value={firmwareTarget}
+                        onChange={event => setFirmwareTarget(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800 outline-none focus:border-amber-400"
+                      />
+                    </label>
+                    <label className="text-[11px] text-slate-700">
+                      {language === 'zh' ? '固件镜像 HTTPS 地址' : 'Firmware image HTTPS URI'}
+                      <input
+                        value={firmwareImageURI}
+                        onChange={event => setFirmwareImageURI(event.target.value)}
+                        placeholder="https://images.metal3.local/bios-4.15.2.bin"
+                        className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800 outline-none focus:border-amber-400"
+                      />
+                    </label>
+                  </div>
+                  {firmwareJobs.length > 0 && (
+                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                      {firmwareJobs.slice(0, 5).map(job => (
+                        <div key={job.id} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-amber-100 px-2 py-1 text-[10px] font-mono">
+                          <span className="text-slate-700 truncate">{job.id} · {job.target}</span>
+                          <span className={
+                            job.status === 'COMPLETED'
+                              ? 'text-emerald-700 font-bold'
+                              : job.status === 'FAILED'
+                                ? 'text-rose-700 font-bold'
+                                : 'text-amber-700 font-bold'
+                          }>
+                            {job.status} {job.progress}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-amber-800">
+                      {language === 'zh'
+                        ? '需要 BMC live 凭据；后台每 30 秒读取 Redfish TaskState / PercentComplete。'
+                        : 'Requires live BMC credentials; Redfish TaskState / PercentComplete is polled every 30s.'}
+                    </span>
+                    <button
+                      onClick={() => void handleFirmwareUpgrade(selectedHost.name)}
+                      disabled={firmwareBusy}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {firmwareBusy
+                        ? language === 'zh' ? '下发中...' : 'Submitting...'
+                        : language === 'zh' ? '下发固件升级' : 'Submit Upgrade'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <button
                 onClick={() => {

@@ -98,7 +98,11 @@ func (s *Server) registerFleetRoutes() {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		job, err := s.Fleet.StartFirmwareJob(name, req.Target, req.ImageURI)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			status := http.StatusBadRequest
+			if strings.Contains(err.Error(), "Redfish") || strings.Contains(err.Error(), "BMC") {
+				status = http.StatusBadGateway
+			}
+			writeError(w, status, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": job})

@@ -118,17 +118,22 @@ func newRedfishClient(credentials *bmcCredentials) *redfishClient {
 }
 
 func (c *redfishClient) request(method, target string, body interface{}) (int, map[string]interface{}, error) {
+	status, parsed, _, err := c.do(method, target, body)
+	return status, parsed, err
+}
+
+func (c *redfishClient) do(method, target string, body interface{}) (int, map[string]interface{}, http.Header, error) {
 	var payload []byte
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		payload = encoded
 	}
 	req, err := http.NewRequest(method, target, bytes.NewReader(payload))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.SetBasicAuth(c.credentials.Username, c.credentials.Password)
 	req.Header.Set("Accept", "application/json")
@@ -137,7 +142,7 @@ func (c *redfishClient) request(method, target string, body interface{}) (int, m
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("Redfish transport error for %s: %w", target, err)
+		return 0, nil, nil, fmt.Errorf("Redfish transport error for %s: %w", target, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -165,9 +170,9 @@ func (c *redfishClient) request(method, target string, body interface{}) (int, m
 				message = message[:200]
 			}
 		}
-		return resp.StatusCode, parsed, fmt.Errorf("Redfish %s %s failed (%d): %s", method, target, resp.StatusCode, message)
+		return resp.StatusCode, parsed, resp.Header, fmt.Errorf("Redfish %s %s failed (%d): %s", method, target, resp.StatusCode, message)
 	}
-	return resp.StatusCode, parsed, nil
+	return resp.StatusCode, parsed, resp.Header, nil
 }
 
 func (c *redfishClient) systemPath(address string) (string, error) {
