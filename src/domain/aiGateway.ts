@@ -194,7 +194,8 @@ export class AiGatewayService {
     const envKey = tenantId === bootstrapTenantId() ? String(process.env[apiKeyEnv] || '').trim() : '';
     const apiKey = stored?.api_key?.trim() || envKey || '';
     const envPrefix = builtin?.api_key_env.replace(/_API_KEY$/, '') || this.envPrefixFor(provider);
-    const baseUrl = stored?.base_url || String(process.env[`${envPrefix}_BASE_URL`] || '') || builtin?.base_url || '';
+    const configuredBaseUrl = stored?.base_url || String(process.env[`${envPrefix}_BASE_URL`] || '');
+    const baseUrl = configuredBaseUrl || builtin?.base_url || '';
     const defaultModel = builtin?.default_model || 'default';
     const model = stored?.model?.trim() || String(process.env[`${envPrefix}_MODEL`] || '') || defaultModel;
     return {
@@ -210,7 +211,7 @@ export class AiGatewayService {
       },
       apiKey,
       source: envKey ? 'ENV' : stored?.api_key ? 'VAULT' : 'NONE',
-      usable: Boolean(apiKey) || Boolean(stored?.allow_no_auth) || provider === 'vllm',
+      usable: Boolean(apiKey) || Boolean(stored?.allow_no_auth) || (provider === 'vllm' && Boolean(configuredBaseUrl)),
     };
   }
 
@@ -221,6 +222,7 @@ export class AiGatewayService {
     apiStyle: AiApiStyle;
     name: string;
     source: AiProviderInfo['source'];
+    usable: boolean;
   } | null {
     const eff = this.effective(String(providerId || '').trim().toLowerCase(), tenantId);
     if (!eff) return null;
@@ -231,6 +233,7 @@ export class AiGatewayService {
       apiStyle: eff.info.api_style,
       name: eff.info.name,
       source: eff.source,
+      usable: eff.usable,
     };
   }
 

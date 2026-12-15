@@ -304,7 +304,7 @@ export function enrichModelsWithEnv(
     const runtime = gatewayRuntimeForModel(m, env, tenantId);
     const keyConfigured =
       m.provider === 'VLLM'
-        ? Boolean(env.VLLM_BASE_URL?.trim()) || Boolean(runtime?.baseUrl)
+        ? Boolean(env.VLLM_BASE_URL?.trim()) || Boolean(runtime?.usable)
         : envKey || Boolean(runtime?.apiKey);
     return {
       ...m,
