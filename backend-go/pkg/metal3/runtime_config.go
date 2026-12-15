@@ -21,14 +21,18 @@ const runtimeConfigFile = ".data/metal3-runtime-config.json"
 const runtimeKeyFile = ".data/metal3-runtime-config.key"
 
 type runtimeConfigDisk struct {
-	UpdatedAt         string `json:"updated_at"`
-	ExecutionMode     string `json:"execution_mode"`
-	BMCUsername       string `json:"bmc_username"`
-	BMCPasswordEnc    string `json:"bmc_password_enc,omitempty"`
-	IronicEndpoint    string `json:"ironic_endpoint"`
-	IronicUsername    string `json:"ironic_username"`
-	IronicPasswordEnc string `json:"ironic_password_enc,omitempty"`
-	DefaultImageURL   string `json:"default_image_url"`
+	UpdatedAt          string `json:"updated_at"`
+	ExecutionMode      string `json:"execution_mode"`
+	BMCUsername        string `json:"bmc_username"`
+	BMCPasswordEnc     string `json:"bmc_password_enc,omitempty"`
+	IronicEndpoint     string `json:"ironic_endpoint"`
+	IronicUsername     string `json:"ironic_username"`
+	IronicPasswordEnc  string `json:"ironic_password_enc,omitempty"`
+	DefaultImageURL    string `json:"default_image_url"`
+	TargetKubeAPI      string `json:"target_kube_api"`
+	TargetKubeTokenEnc string `json:"target_kube_token_enc,omitempty"`
+	TargetKubeCAFile   string `json:"target_kube_ca_file"`
+	TargetKubeInsecure bool   `json:"target_kube_insecure"`
 }
 
 type RuntimeConfigInput struct {
@@ -39,8 +43,13 @@ type RuntimeConfigInput struct {
 	IronicUsername         string `json:"ironic_username"`
 	IronicPassword         string `json:"ironic_password"`
 	DefaultImageURL        string `json:"default_image_url"`
+	TargetKubeAPI          string `json:"target_kube_api"`
+	TargetKubeToken        string `json:"target_kube_token"`
+	TargetKubeCAFile       string `json:"target_kube_ca_file"`
+	TargetKubeInsecure     bool   `json:"target_kube_insecure"`
 	ClearBMCCredentials    bool   `json:"clear_bmc_credentials"`
 	ClearIronicCredentials bool   `json:"clear_ironic_credentials"`
+	ClearTargetKubeToken   bool   `json:"clear_target_kube_token"`
 }
 
 var runtimeConfigMu sync.Mutex
@@ -174,6 +183,10 @@ func applyRuntimeEnvironment(cfg *runtimeConfigDisk) error {
 	if err != nil {
 		return err
 	}
+	kubeToken, err := decryptSecret(cfg.TargetKubeTokenEnc)
+	if err != nil {
+		return err
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.ExecutionMode)) {
 	case "live":
 		_ = os.Setenv("METAL3_BMC_EXECUTION", "live")
@@ -188,6 +201,14 @@ func applyRuntimeEnvironment(cfg *runtimeConfigDisk) error {
 	setOrUnset("IRONIC_USERNAME", cfg.IronicUsername)
 	setOrUnset("IRONIC_PASSWORD", ironicPassword)
 	setOrUnset("METAL3_DEFAULT_IMAGE_URL", cfg.DefaultImageURL)
+	setOrUnset("OMNI_KUBE_API", cfg.TargetKubeAPI)
+	setOrUnset("OMNI_KUBE_TOKEN", kubeToken)
+	setOrUnset("OMNI_KUBE_CA_FILE", cfg.TargetKubeCAFile)
+	if cfg.TargetKubeInsecure {
+		_ = os.Setenv("OMNI_KUBE_INSECURE", "true")
+	} else {
+		_ = os.Unsetenv("OMNI_KUBE_INSECURE")
+	}
 	return nil
 }
 
@@ -231,16 +252,20 @@ func RuntimeConfigSnapshot() map[string]interface{} {
 	bmcConfigured := cfg.BMCUsername != "" && cfg.BMCPasswordEnc != ""
 	ironicConfigured := strings.TrimSpace(cfg.IronicEndpoint) != ""
 	return map[string]interface{}{
-		"execution_mode":    cfg.ExecutionMode,
-		"effective_mode":    executionMode(),
-		"bmc_configured":    bmcConfigured,
-		"bmc_username":      maskIdentity(cfg.BMCUsername),
-		"ironic_configured": ironicConfigured,
-		"ironic_endpoint":   cfg.IronicEndpoint,
-		"ironic_username":   maskIdentity(cfg.IronicUsername),
-		"default_image_url": cfg.DefaultImageURL,
-		"secrets_storage":   "AES-256-GCM SERVER_VAULT",
-		"updated_at":        cfg.UpdatedAt,
+		"execution_mode":         cfg.ExecutionMode,
+		"effective_mode":         executionMode(),
+		"bmc_configured":         bmcConfigured,
+		"bmc_username":           maskIdentity(cfg.BMCUsername),
+		"ironic_configured":      ironicConfigured,
+		"ironic_endpoint":        cfg.IronicEndpoint,
+		"ironic_username":        maskIdentity(cfg.IronicUsername),
+		"default_image_url":      cfg.DefaultImageURL,
+		"target_kube_api":        cfg.TargetKubeAPI,
+		"target_kube_configured": strings.TrimSpace(cfg.TargetKubeAPI) != "" && cfg.TargetKubeTokenEnc != "",
+		"target_kube_ca_file":    cfg.TargetKubeCAFile,
+		"target_kube_insecure":   cfg.TargetKubeInsecure,
+		"secrets_storage":        "AES-256-GCM SERVER_VAULT",
+		"updated_at":             cfg.UpdatedAt,
 	}
 }
 
@@ -278,10 +303,26 @@ func SaveRuntimeConfig(input RuntimeConfigInput) (map[string]interface{}, error)
 	if imageURL != "" && !strings.HasPrefix(imageURL, "http://") && !strings.HasPrefix(imageURL, "https://") && !strings.HasPrefix(imageURL, "registry://") {
 		return nil, fmt.Errorf("default_image_url must be an http(s) or registry URL")
 	}
+	targetKubeAPI := validateEndpoint(input.TargetKubeAPI)
+	if strings.TrimSpace(input.TargetKubeAPI) != "" && targetKubeAPI == "" {
+		return nil, fmt.Errorf("target_kube_api must be a valid http(s) URL")
+	}
 	cfg.ExecutionMode = mode
 	cfg.IronicEndpoint = endpoint
 	cfg.IronicUsername = strings.TrimSpace(input.IronicUsername)
 	cfg.DefaultImageURL = imageURL
+	cfg.TargetKubeAPI = targetKubeAPI
+	cfg.TargetKubeCAFile = strings.TrimSpace(input.TargetKubeCAFile)
+	cfg.TargetKubeInsecure = input.TargetKubeInsecure
+	if input.ClearTargetKubeToken {
+		cfg.TargetKubeTokenEnc = ""
+	} else if input.TargetKubeToken != "" {
+		encrypted, err := encryptSecret(input.TargetKubeToken)
+		if err != nil {
+			return nil, err
+		}
+		cfg.TargetKubeTokenEnc = encrypted
+	}
 	if input.ClearBMCCredentials {
 		cfg.BMCUsername = ""
 		cfg.BMCPasswordEnc = ""

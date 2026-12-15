@@ -456,6 +456,36 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
     }
   };
 
+  const handleScanImage = async (item: ManagedImageEntry) => {
+    setBusyId(item.id);
+    setNotice(null);
+    try {
+      const target = item.source_uri.startsWith('registry://')
+        ? `docker://${item.source_uri.slice('registry://'.length)}`
+        : item.source_uri;
+      const res = await safeJsonFetch('/api/v1/metal3/images/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      if (!res?.ok || !res?.data) {
+        throw new Error(res?.error?.message || 'Trivy scan failed');
+      }
+      const data = res.data;
+      setNotice({
+        type: data.critical > 0 ? 'error' : 'success',
+        text:
+          language === 'zh'
+            ? `「${item.name}」Trivy 扫描完成：Critical ${data.critical} / High ${data.high} / Medium ${data.medium} / Low ${data.low}，共 ${data.total} 个漏洞。`
+            : `Trivy scan for '${item.name}': Critical ${data.critical} / High ${data.high} / Medium ${data.medium} / Low ${data.low}, ${data.total} total.`,
+      });
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Trivy scan failed' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (item: ManagedImageEntry) => {
     setBusyId(item.id);
     setNotice(null);
@@ -1527,6 +1557,18 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
                           <Lock className="w-3 h-3" />
                           <span>{language === 'zh' ? '签名' : 'Sign'}</span>
                         </button>
+                        {item.category === 'POD_CONTAINER' && (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void handleScanImage(item)}
+                            aria-label={`${language === 'zh' ? 'Trivy 安全扫描' : 'Trivy security scan'} ${item.name}`}
+                            className="px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-[#3B5F82] border border-sky-200 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>{language === 'zh' ? '安全扫描' : 'Scan'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setDetailItem(item)}

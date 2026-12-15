@@ -302,6 +302,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     ironic_username: string;
     ironic_password: string;
     default_image_url: string;
+    target_kube_api: string;
+    target_kube_token: string;
+    target_kube_ca_file: string;
+    target_kube_insecure: boolean;
+    target_kube_configured: boolean;
     bmc_username: string;
     bmc_password: string;
     bmc_configured: boolean;
@@ -314,6 +319,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     ironic_username: '',
     ironic_password: '',
     default_image_url: '',
+    target_kube_api: '',
+    target_kube_token: '',
+    target_kube_ca_file: '',
+    target_kube_insecure: true,
+    target_kube_configured: false,
     bmc_username: '',
     bmc_password: '',
     bmc_configured: false,
@@ -1908,6 +1918,10 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
           ironic_username: metal3AutoForm.ironic_username.trim(),
           ironic_password: metal3AutoForm.ironic_password,
           default_image_url: metal3AutoForm.default_image_url.trim(),
+          target_kube_api: metal3AutoForm.target_kube_api.trim(),
+          target_kube_token: metal3AutoForm.target_kube_token,
+          target_kube_ca_file: metal3AutoForm.target_kube_ca_file.trim(),
+          target_kube_insecure: metal3AutoForm.target_kube_insecure,
           bmc_username: metal3AutoForm.bmc_username.trim(),
           bmc_password: metal3AutoForm.bmc_password,
         }),
@@ -8737,6 +8751,58 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 placeholder="https://images.metal3.local/ubuntu-24.04-metal3.qcow2"
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82] focus:bg-white"
               />
+            </div>
+
+            <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 space-y-3">
+              <div>
+                <div className="font-semibold text-[#3B5F82]">{language === 'zh' ? '目标 Kubernetes API（部署第 4～7 步校验）' : 'Target Kubernetes API (deployment steps 4-7)'}</div>
+                <div className="text-[11px] text-slate-500">
+                  {language === 'zh'
+                    ? '真实校验控制面、CAPI、Calico/Multus 与全部节点 Ready；Token 使用 AES-256-GCM 加密保存。'
+                    : 'Verifies the live control plane, CAPI, Calico/Multus pods, and every Ready node. The token is stored with AES-256-GCM.'}
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">API Endpoint</label>
+                <input
+                  type="url"
+                  value={metal3AutoForm.target_kube_api}
+                  onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, target_kube_api: e.target.value }))}
+                  placeholder="https://10.250.0.20:6443"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'Bearer Token' : 'Bearer token'}</label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={metal3AutoForm.target_kube_token}
+                    onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, target_kube_token: e.target.value }))}
+                    placeholder={metal3AutoForm.target_kube_configured ? (language === 'zh' ? '已加密保存，留空保持' : 'Encrypted, leave blank to keep') : ''}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">{language === 'zh' ? 'CA 文件路径（可选）' : 'CA file path (optional)'}</label>
+                  <input
+                    type="text"
+                    value={metal3AutoForm.target_kube_ca_file}
+                    onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, target_kube_ca_file: e.target.value }))}
+                    placeholder="/etc/kubernetes/pki/ca.crt"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#3B5F82]"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={metal3AutoForm.target_kube_insecure}
+                  onChange={(e) => setMetal3AutoForm((prev) => ({ ...prev, target_kube_insecure: e.target.checked }))}
+                />
+                {language === 'zh' ? '跳过 TLS 校验（仅自签集群内网调试）' : 'Skip TLS verification (self-signed lab clusters only)'}
+              </label>
             </div>
 
             <div className="rounded-lg border border-slate-200">

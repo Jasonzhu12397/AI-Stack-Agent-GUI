@@ -2180,6 +2180,29 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.GetStatus()["eph_node"]})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/images/scan", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageScan", "HOST_MANAGE"); !ok {
+			return
+		}
+		var input struct {
+			Target string `json:"target"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid scan payload: "+err.Error())
+			return
+		}
+		result, err := metal3.ScanContainerImage(input.Target)
+		if err != nil {
+			status := http.StatusBadGateway
+			if strings.Contains(err.Error(), "not installed") {
+				status = http.StatusServiceUnavailable
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/images/trust-root", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/ImageSigning", "HOST_MANAGE"); !ok {
 			return

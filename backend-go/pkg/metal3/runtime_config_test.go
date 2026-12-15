@@ -20,13 +20,16 @@ func TestRuntimeConfigEncryptsSecretsAndAppliesEnvironment(t *testing.T) {
 	t.Setenv("METAL3_BMC_EXECUTION", "")
 
 	snapshot, err := SaveRuntimeConfig(RuntimeConfigInput{
-		ExecutionMode:   "auto",
-		IronicEndpoint:  "http://10.240.10.20:6385/v1",
-		IronicUsername:  "ironic",
-		IronicPassword:  "ironic-secret",
-		DefaultImageURL: "https://images.metal3.local/ubuntu.qcow2",
-		BMCUsername:     "bmc-admin",
-		BMCPassword:     "bmc-secret",
+		ExecutionMode:      "auto",
+		IronicEndpoint:     "http://10.240.10.20:6385/v1",
+		IronicUsername:     "ironic",
+		IronicPassword:     "ironic-secret",
+		DefaultImageURL:    "https://images.metal3.local/ubuntu.qcow2",
+		BMCUsername:        "bmc-admin",
+		BMCPassword:        "bmc-secret",
+		TargetKubeAPI:      "https://10.250.0.20:6443",
+		TargetKubeToken:    "kube-secret-token",
+		TargetKubeInsecure: true,
 	})
 	if err != nil {
 		t.Fatalf("save runtime config: %v", err)
@@ -41,7 +44,7 @@ func TestRuntimeConfigEncryptsSecretsAndAppliesEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	if strings.Contains(string(raw), "bmc-secret") || strings.Contains(string(raw), "ironic-secret") {
+	if strings.Contains(string(raw), "bmc-secret") || strings.Contains(string(raw), "ironic-secret") || strings.Contains(string(raw), "kube-secret-token") {
 		t.Fatalf("runtime config file leaked plaintext secrets: %s", raw)
 	}
 
@@ -52,6 +55,9 @@ func TestRuntimeConfigEncryptsSecretsAndAppliesEnvironment(t *testing.T) {
 	}
 	if os.Getenv("IRONIC_ENDPOINT") != "http://10.240.10.20:6385/v1" || os.Getenv("IRONIC_PASSWORD") != "ironic-secret" {
 		t.Fatalf("runtime config was not applied to the environment")
+	}
+	if os.Getenv("OMNI_KUBE_API") != "https://10.250.0.20:6443" || os.Getenv("OMNI_KUBE_TOKEN") != "kube-secret-token" || os.Getenv("OMNI_KUBE_INSECURE") != "true" {
+		t.Fatalf("target Kubernetes config was not applied to the environment")
 	}
 
 	if _, err := SaveRuntimeConfig(RuntimeConfigInput{
