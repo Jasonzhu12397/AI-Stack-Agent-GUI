@@ -78,6 +78,13 @@ const BUILTIN_PROVIDERS: Record<string, { name: string; base_url: string; defaul
     api_key_env: 'GEMINI_API_KEY',
     api_style: 'GEMINI',
   },
+  vllm: {
+    name: 'vLLM (local GPU)',
+    base_url: 'http://127.0.0.1:8000/v1',
+    default_model: 'qwen2.5-7b-instruct',
+    api_key_env: 'VLLM_API_KEY',
+    api_style: 'OPENAI',
+  },
 };
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -203,7 +210,7 @@ export class AiGatewayService {
       },
       apiKey,
       source: envKey ? 'ENV' : stored?.api_key ? 'VAULT' : 'NONE',
-      usable: Boolean(apiKey) || Boolean(stored?.custom && stored.allow_no_auth),
+      usable: Boolean(apiKey) || Boolean(stored?.allow_no_auth) || provider === 'vllm',
     };
   }
 
