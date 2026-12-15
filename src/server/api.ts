@@ -5895,6 +5895,33 @@ apiRouter.post('/metal3/os-factory/builds', (req: Request, res: Response) => {
       error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to build Target OS Factory images.' },
     });
   }
+  if (process.env.OS_IMAGE_BUILD_MODE !== 'simulation') {
+    try {
+      const build_job = globalTargetOsFactoryEngine.startRealBuild(req.body || {}, process.cwd());
+      globalStore.recordAudit({
+        trace_id: `tr_os_real_build_${Date.now()}`,
+        tenant_id: principal.tenant_id,
+        project_id: principal.active_project_id,
+        actor_id: principal.actor_id,
+        actor_name: principal.actor_name,
+        actor_role: principal.role,
+        event_type: 'CONFIG_UPDATED',
+        target_resource: `TargetOsFactory/${build_job.id}`,
+        summary: `Started real offline image build ${build_job.profile} (${build_job.version})`,
+        payload_redacted: { build_job_id: build_job.id, profile: build_job.profile },
+        status: 'SUCCESS',
+      });
+      return res.status(202).json({
+        success: true,
+        simulation_baseline: false,
+        data: { build_job },
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        error: { code: 'OS_FACTORY_BUILD_ERROR', message: err?.message || 'Failed to start the real OS image factory.' },
+      });
+    }
+  }
   try {
     const { artifact, build_job } = globalTargetOsFactoryEngine.triggerBuild(req.body || {});
     const isVmDisk = artifact.profile === 'KUBEVIRT_WORKLOAD_VNF';

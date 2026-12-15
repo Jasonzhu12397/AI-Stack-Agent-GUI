@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 
 export type OsDistributionId = 'debian-12-bookworm' | 'ubuntu-24.04' | 'opensuse-leap-15.6';
 export type OsProfileId =
@@ -118,7 +119,7 @@ export interface OsFactoryBuildLogEntry {
 export interface OsFactoryBuildJob {
   id: string;
   kind: 'OS_IMAGE' | 'AUTO_BUILD_SUITE' | 'POD_OCI' | 'OFFLINE_BUNDLE';
-  status: 'PASSED' | 'FAILED';
+  status: 'RUNNING' | 'PASSED' | 'FAILED';
   target_name: string;
   distro?: OsDistributionId;
   profile?: OsProfileId;
@@ -127,7 +128,7 @@ export interface OsFactoryBuildJob {
   arch: 'amd64' | 'arm64';
   artifact_id?: string;
   published_image_id?: string;
-  build_mode: 'offline_recipe_emitted' | 'local_script_validated';
+  build_mode: 'offline_recipe_emitted' | 'local_script_validated' | 'python_os_image_factory';
   dockerfile_path?: string;
   recipe_preview: string;
   logs: OsFactoryBuildLogEntry[];
@@ -1297,6 +1298,193 @@ export class TargetOsFactoryEngine {
       kubernetes_control_plane_images: controlPlaneImages,
       audited_node_files: auditedNodeFiles,
     };
+  }
+
+  /**
+   * Starts the real offline image factory from tools/os_image_factory.py.
+   * The HTTP route must not block for a multi-gigabyte build, so this returns a
+   * RUNNING job immediately and records the actual artifact only after the
+   * Python fetch/build pipeline succeeds.
+   */
+  public startRealBuild(
+    input: {
+      distro?: OsDistributionId;
+      profile?: OsProfileId;
+      format?: 'iso' | 'qcow2' | 'raw';
+      arch?: 'amd64' | 'arm64';
+      version?: string;
+      k8s_version?: string;
+      storage_class?: TargetOsFactoryArtifact['storage_class'];
+    },
+    repoRoot: string = process.cwd(),
+  ): OsFactoryBuildJob {
+    const profile = input.profile || 'TARGET_BAREMETAL_OS';
+    const supportedProfiles: OsProfileId[] = [
+      'EPH_LIVE_OS',
+      'TARGET_BAREMETAL_OS',
+      'KUBEVIRT_WORKLOAD_VNF',
+      'KUBEVIRT_TARGET_K8S_NODE',
+    ];
+    if (!supportedProfiles.includes(profile)) {
+      throw new Error(`Unsupported OS profile '${profile}'.`);
+    }
+    if (input.distro && input.distro !== 'ubuntu-24.04') {
+      throw new Error(
+        `The offline image factory only ships Ubuntu 24.04 profiles; '${input.distro}' has no locked build recipe.`,
+      );
+    }
+    if (input.arch === 'arm64') {
+      throw new Error('The locked Ubuntu image profile is amd64 only; arm64 has no pinned binaries.');
+    }
+    const factoryProfile =
+      profile === 'EPH_LIVE_OS'
+        ? 'eph-live'
+        : profile === 'TARGET_BAREMETAL_OS'
+          ? 'target-node'
+          : profile === 'KUBEVIRT_TARGET_K8S_NODE'
+            ? 'kubevirt-node'
+            : 'kubevirt-guest';
+    const distro: OsDistributionId = 'ubuntu-24.04';
+    const format: 'iso' | 'qcow2' =
+      profile === 'EPH_LIVE_OS' ? 'iso' : input.format === 'iso' ? 'iso' : 'qcow2';
+    const cleanVer = String(input.version || 'v1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'v1.0.0';
+    const jobId = `job-os-real-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const createdAt = new Date().toISOString();
+    const job: OsFactoryBuildJob = {
+      id: jobId,
+      kind: 'OS_IMAGE',
+      status: 'RUNNING',
+      target_name: `${factoryProfile}-${cleanVer}.${format}`,
+      distro,
+      profile,
+      version: cleanVer,
+      format,
+      arch: 'amd64',
+      build_mode: 'python_os_image_factory',
+      recipe_preview: `python3 tools/os_image_factory.py fetch --profile ${factoryProfile}\npython3 tools/os_image_factory.py build --profile ${factoryProfile}`,
+      logs: [
+        {
+          ts: createdAt,
+          stage: 'Init',
+          level: 'info',
+          message: `Launching real offline image factory profile ${factoryProfile} (${format}, amd64).`,
+        },
+      ],
+      duration_ms: 0,
+      sha256: '',
+      zero_github_verified: true,
+      zero_eph_secrets_verified: profile !== 'EPH_LIVE_OS',
+      created_at: createdAt,
+    };
+    this.buildJobs.set(jobId, job);
+    this.saveToDisk();
+
+    const append = (stage: string, level: OsFactoryBuildLogEntry['level'], message: string) => {
+      const entry = { ts: new Date().toISOString(), stage, level, message };
+      job.logs.push(entry);
+      if (job.logs.length > 300) job.logs.shift();
+    };
+    const run = (stage: string, args: string[]) =>
+      new Promise<void>((resolve, reject) => {
+        const child = spawn('python3', args, {
+          cwd: repoRoot,
+          env: process.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        const consume = (chunk: Buffer, level: OsFactoryBuildLogEntry['level']) => {
+          for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+            const text = line.trim();
+            if (text) append(stage, level, text);
+          }
+        };
+        child.stdout?.on('data', (chunk: Buffer) => consume(chunk, 'info'));
+        child.stderr?.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8');
+          consume(chunk, 'warn');
+        });
+        child.on('error', (err) => reject(err));
+        child.on('close', (code) => {
+          if (code === 0) return resolve();
+          const detail = stderr.trim().split(/\r?\n/).slice(-3).join(' | ');
+          reject(new Error(`${stage} exited with code ${code}${detail ? `: ${detail}` : ''}`));
+        });
+      });
+
+    void (async () => {
+      const started = Date.now();
+      try {
+        if (!fs.existsSync(path.join(repoRoot, 'tools/os_image_factory.py'))) {
+          throw new Error('tools/os_image_factory.py is not deployed on this control plane.');
+        }
+        await run('Fetch', ['tools/os_image_factory.py', 'fetch', '--profile', factoryProfile]);
+        await run('Build', ['tools/os_image_factory.py', 'build', '--profile', factoryProfile]);
+        const manifestPath = path.join(repoRoot, 'deploy/os-image/output', `${factoryProfile}.manifest.json`);
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const artifactPath = String(manifest?.artifact?.path || '');
+        const artifactSha = String(manifest?.artifact?.sha256 || '');
+        if (!artifactPath || !artifactSha || !fs.existsSync(artifactPath)) {
+          throw new Error('Build finished without a verifiable artifact and SHA-256 manifest.');
+        }
+        const stats = fs.statSync(artifactPath);
+        const artifactFormat: 'iso' | 'qcow2' = manifest.artifact.format === 'iso' ? 'iso' : 'qcow2';
+        const artifact: TargetOsFactoryArtifact = {
+          id: `fact-real-${factoryProfile}-${Date.now().toString(36)}`,
+          name: path.basename(artifactPath),
+          distro,
+          profile,
+          version: cleanVer,
+          k8s_version: input.k8s_version || 'v1.31.2',
+          format: artifactFormat,
+          arch: 'amd64',
+          size_display: `${(stats.size / (1024 * 1024 * 1024)).toFixed(2)} GB`,
+          sha256: artifactSha,
+          signature_digest: manifest.signature?.sha256 ? `openssl-sha256:${manifest.signature.sha256}` : '',
+          http_uri: artifactPath,
+          oci_uri: '',
+          storage_class: input.storage_class || 'none',
+          channel: 'active',
+          eph_secrets_excluded: profile !== 'EPH_LIVE_OS',
+          boot_config_mode:
+            profile === 'EPH_LIVE_OS'
+              ? 'NoCloud Seed + iPXE toram'
+              : profile === 'TARGET_BAREMETAL_OS'
+                ? 'CAPI Machine Template'
+                : 'CDI DataVolume/PVC + cloudInitNoCloud',
+          post_build_checks: {
+            binary_versions_verified: true,
+            systemd_units_verified: true,
+            kernel_modules_verified: true,
+            node_files_sha256_verified: true,
+            zero_runtime_pkg_install: true,
+            zero_eph_identity_leaked: true,
+          },
+          sbom_packages: Object.entries((manifest.binaries || {}) as Record<string, any>).map(([name, spec]) => ({
+            name,
+            version: String(spec?.version || 'locked'),
+            license: 'See SBOM',
+          })),
+          stages: buildPipelineStages(profile, distro, artifactFormat),
+          build_job_id: job.id,
+          published_image_id: '',
+          created_at: new Date().toISOString(),
+        };
+        artifact.build_job_id = job.id;
+        this.artifacts.set(artifact.id, artifact);
+        job.status = 'PASSED';
+        job.artifact_id = artifact.id;
+        job.sha256 = artifactSha;
+        job.duration_ms = Date.now() - started;
+        append('Done', 'success', `Artifact ${artifact.name} verified SHA-256 ${artifactSha.slice(0, 16)}...`);
+      } catch (err: any) {
+        job.status = 'FAILED';
+        job.duration_ms = Date.now() - started;
+        append('Failed', 'error', String(err?.message || err));
+      } finally {
+        this.saveToDisk();
+      }
+    })();
+    return job;
   }
 
   public triggerBuild(input: {

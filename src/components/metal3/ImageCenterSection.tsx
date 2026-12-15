@@ -634,6 +634,50 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           storage_class: buildStorageClass,
         }),
       });
+      if (res?.ok && res?.data?.build_job && !res?.data?.artifact) {
+        const startedJob = res.data.build_job;
+        setNotice({
+          type: 'success',
+          text: `真实镜像构建已启动：${startedJob.id}。正在执行 Python 离线镜像工厂，可在构建任务中查看实时日志。`,
+          textEn: `Real image build started: ${startedJob.id}. The Python offline factory is running with live logs.`,
+        });
+        let finished = false;
+        for (let attempt = 0; attempt < 240; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          const polled = await safeJsonFetch(`/api/v1/metal3/os-factory/builds/${encodeURIComponent(startedJob.id)}`);
+          if (!polled?.ok || !polled?.data) break;
+          const job = polled.data;
+          if (job.status === 'PASSED') {
+            finished = true;
+            setNotice({
+              type: 'success',
+              text: `真实构建完成：${job.target_name}，SHA-256 ${String(job.sha256 || '').slice(0, 16)}…，已写入 OS 镜像制品库。`,
+              textEn: `Real build completed: ${job.target_name}, SHA-256 ${String(job.sha256 || '').slice(0, 16)}…, stored as an OS artifact.`,
+            });
+            await loadFactoryOverview();
+            break;
+          }
+          if (job.status === 'FAILED') {
+            finished = true;
+            const last = Array.isArray(job.logs) ? job.logs[job.logs.length - 1]?.message : '';
+            setNotice({
+              type: 'error',
+              text: `真实构建失败：${last || '请查看构建日志'}`,
+              textEn: `Real build failed: ${last || 'inspect the build job logs'}`,
+            });
+            await loadFactoryOverview();
+            break;
+          }
+        }
+        if (!finished) {
+          setNotice({
+            type: 'success',
+            text: `构建任务 ${startedJob.id} 仍在运行，已超过 20 分钟；可稍后在构建任务列表查看结果。`,
+            textEn: `Build job ${startedJob.id} is still running after 20 minutes; inspect it later in the build job list.`,
+          });
+        }
+        return;
+      }
       if (res?.ok && res?.data?.artifact) {
         const art: TargetOsFactoryArtifact = res.data.artifact;
         if (art.profile === 'TARGET_BAREMETAL_OS' || art.profile === 'EPH_LIVE_OS') {

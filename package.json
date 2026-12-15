@@ -13,7 +13,7 @@
     "test:go": "cd backend-go && go test -v ./...",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "(which go >/dev/null 2>&1 && cd backend-go && go test -v ./... || true) && tsx --test src/domain/*.test.ts src/server/*.test.ts src/context/*.test.ts",
+    "test": "(which go >/dev/null 2>&1 && cd backend-go && go test -v ./... || true) && OS_IMAGE_BUILD_MODE=simulation tsx --test src/domain/*.test.ts src/server/*.test.ts src/context/*.test.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
