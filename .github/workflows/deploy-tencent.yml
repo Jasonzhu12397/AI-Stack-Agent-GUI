@@ -18,12 +18,6 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build frontend
         run: npm run build
-      - name: Fetch Trivy scanner
-        run: |
-          curl --fail --location --retry 3 --retry-delay 2 \
-            --output /tmp/trivy.tar.gz \
-            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
-          test -s /tmp/trivy.tar.gz
       - name: Package deployable files
         run: tar czf /tmp/aiagent-v2-deploy.tgz dist src bin/agent-studio-go-server
       - name: Install SSH key
@@ -35,5 +29,4 @@ jobs:
       - name: Upload and restart
         run: |
           scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
-          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/trivy.tar.gz root@${{ secrets.TENCENT_HOST }}:/tmp/trivy.tar.gz
-          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "tar xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && chmod 0755 /usr/local/bin/trivy && /usr/local/bin/trivy --version && cd /opt/aiagent-v2 && tar xzf /tmp/aiagent-v2-deploy.tgz && systemctl restart aiagent-v2.service && sleep 3 && systemctl is-active aiagent-v2.service"
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "if ! /usr/local/bin/trivy --version >/dev/null 2>&1; then curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 -o /tmp/trivy.tar.gz https://gh-proxy.com/https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz && tar xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && chmod 0755 /usr/local/bin/trivy; fi && /usr/local/bin/trivy --version && cd /opt/aiagent-v2 && tar xzf /tmp/aiagent-v2-deploy.tgz && systemctl restart aiagent-v2.service && sleep 3 && systemctl is-active aiagent-v2.service"
