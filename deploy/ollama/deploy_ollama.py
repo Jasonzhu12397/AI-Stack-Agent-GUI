@@ -108,14 +108,14 @@ def main() -> None:
     after = wait_ready()
     update_env()
     restart_control_plane()
-    print(json.dumps({
+    print("OLLAMA_DEPLOY_RESULT=" + json.dumps({
         "status": "ready",
         "endpoint": ENDPOINT,
         "model": MODEL,
         "models_before": [item.get("name") for item in before.get("models", [])],
         "models_after": [item.get("name") for item in after.get("models", [])],
         "training": "not_supported_by_ollama",
-    }, ensure_ascii=False))
+    }, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,24 @@ jobs:
           echo "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
           chmod 600 ~/.ssh/deploy_rsa
           ssh-keyscan -H ${{ secrets.TENCENT_HOST }} >> ~/.ssh/known_hosts
-      - name: Upload and run
+      - name: Upload and start detached
         run: |
           scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/ollama-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/ollama-deploy.tgz
-          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "set -e; cd /opt/aiagent-v2; tar xzf /tmp/ollama-deploy.tgz; python3 deploy/ollama/deploy_ollama.py"
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "set -e; cd /opt/aiagent-v2; tar xzf /tmp/ollama-deploy.tgz; rm -f /tmp/ollama-deploy.log; nohup setsid python3 deploy/ollama/deploy_ollama.py > /tmp/ollama-deploy.log 2>&1 < /dev/null & echo started"
+      - name: Poll detached result
+        run: |
+          for attempt in $(seq 1 50); do
+            sleep 30
+            ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=15 root@${{ secrets.TENCENT_HOST }} "tail -n 40 /tmp/ollama-deploy.log" > /tmp/ollama-status.log 2>&1 || true
+            tail -n 5 /tmp/ollama-status.log
+            if grep -q "OLLAMA_DEPLOY_RESULT=" /tmp/ollama-status.log; then
+              grep "OLLAMA_DEPLOY_RESULT=" /tmp/ollama-status.log
+              exit 0
+            fi
+            if grep -qE "SystemExit|Traceback|OLLAMA_MODEL_PULL_FAILED|OLLAMA_CONTAINER_EXITED|OLLAMA_NOT_READY|DOCKER_NOT_INSTALLED" /tmp/ollama-status.log; then
+              cat /tmp/ollama-status.log
+              exit 1
+            fi
+          done
+          echo "Ollama deployment did not finish in 25 minutes"
+          exit 1
