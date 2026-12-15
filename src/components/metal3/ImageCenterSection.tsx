@@ -505,7 +505,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
       }
       const jobId = String(queued.data.id);
       let data: any = null;
-      for (let attempt = 0; attempt < 120; attempt += 1) {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
         const polled = await safeJsonFetch(`/api/v1/metal3/images/scans/${encodeURIComponent(jobId)}`);
         if (!polled?.ok || !polled?.data) {
@@ -520,7 +520,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
         }
       }
       if (!data) {
-        throw new Error('Trivy scan did not finish within 6 minutes');
+        throw new Error('Trivy scan did not finish within 20 minutes');
       }
       setNotice({
         type: data.critical > 0 ? 'error' : 'success',

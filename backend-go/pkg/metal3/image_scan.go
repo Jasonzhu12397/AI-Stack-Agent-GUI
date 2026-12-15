@@ -43,16 +43,16 @@ func ScanContainerImage(target string) (*ImageScanResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	started := time.Now()
-	cmd := exec.CommandContext(ctx, binary, "image", "--format", "json", "--no-progress", "--timeout", "5m", target)
+	cmd := exec.CommandContext(ctx, binary, "image", "--format", "json", "--no-progress", "--timeout", "15m", target)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return nil, fmt.Errorf("trivy scan timed out after 5 minutes")
+			return nil, fmt.Errorf("trivy scan timed out after 15 minutes")
 		}
 		message := strings.TrimSpace(stderr.String())
 		if message == "" {
