@@ -435,6 +435,38 @@ def _download(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
     print(f"[fetch] downloading {url}", flush=True)
+    curl = shutil.which("curl")
+    if curl:
+        completed = subprocess.run(
+            [
+                curl,
+                "--fail",
+                "--location",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "5",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "1800",
+                "--progress-bar",
+                "--output",
+                str(temporary),
+                url,
+            ],
+            check=False,
+        )
+        if completed.returncode == 0 and temporary.is_file() and temporary.stat().st_size > 0:
+            temporary.replace(destination)
+            size_mb = destination.stat().st_size / (1024 * 1024)
+            print(f"[fetch] downloaded {destination.name} ({size_mb:.1f} MiB)", flush=True)
+            return
+        print(
+            f"[fetch] curl failed with code {completed.returncode}; trying urllib",
+            flush=True,
+        )
+        temporary.unlink(missing_ok=True)
     with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as target:
         shutil.copyfileobj(response, target)
     temporary.replace(destination)
