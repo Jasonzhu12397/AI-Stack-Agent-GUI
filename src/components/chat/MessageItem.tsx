@@ -18,6 +18,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ExecutionCard, shouldShowExecutionCard } from './ExecutionCard';
 import { getActiveActorHeader, getAuthSessionToken } from '../../utils/apiClient';
 import { useLanguage } from '../../context/LanguageContext';
+import { formatChatAgentRole, shouldDisplayChatModel } from '../../domain/chatDisplay';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -45,10 +46,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const { language } = useLanguage();
   const isZh = language === 'zh';
   const modelId = String(message.model_id || '');
-  const placeholderModel =
-    !modelId ||
-    /fake|deterministic|sandbox/i.test(modelId) ||
-    modelId === 'auto';
+  // Auto routing and local fallback engines are control-plane implementation
+  // details. They must never leak into the user-facing chat transcript.
+  const placeholderModel = !shouldDisplayChatModel(modelId);
+  const displayAgentRole = formatChatAgentRole(message.run_details?.agent_role, isZh);
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -166,7 +167,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {/* Assistant header metadata */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span className="font-semibold text-slate-800">
-            {message.run_details?.agent_role || 'AI-Agent-Stack'}
+            {displayAgentRole}
           </span>
           {!placeholderModel && (
             <>

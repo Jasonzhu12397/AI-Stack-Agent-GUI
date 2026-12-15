@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ChatRunDetails } from '../../contracts/chat';
 import { useLanguage } from '../../context/LanguageContext';
+import { formatChatAgentRole } from '../../domain/chatDisplay';
 
 interface ExecutionCardProps {
   run: ChatRunDetails;
@@ -81,7 +82,7 @@ export const ExecutionCard: React.FC<ExecutionCardProps> = ({
             title={isZh ? '展开或收起执行步骤' : 'Toggle execution steps'}
           >
             {expandedSteps ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
-            <span>{run.agent_role}</span>
+            <span>{formatChatAgentRole(run.agent_role, isZh)}</span>
           </button>
           <span className="text-slate-300" aria-hidden="true">·</span>
           <span className={`font-medium ${statusTextColor}`}>{statusLabel}</span>
