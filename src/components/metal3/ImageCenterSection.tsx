@@ -493,7 +493,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
     setNotice(null);
     try {
       const target = item.source_uri.startsWith('registry://')
-        ? `docker://${item.source_uri.slice('registry://'.length)}`
+        ? item.source_uri.slice('registry://'.length)
         : item.source_uri;
       const queued = await safeJsonFetch('/api/v1/metal3/images/scan', {
         method: 'POST',

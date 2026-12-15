@@ -47,3 +47,17 @@ func TestResolveTrivyBinaryRejectsMissingExplicitPath(t *testing.T) {
 		t.Fatalf("expected missing TRIVY_BIN to fail instead of falling back silently")
 	}
 }
+
+func TestNormalizeScanTargetStripsLocalSchemePrefixes(t *testing.T) {
+	cases := map[string]string{
+		"docker://alpine:3.19":                         "alpine:3.19",
+		"registry://registry.metal3.local:5000/app:v1": "registry.metal3.local:5000/app:v1",
+		"alpine:3.19":                                  "alpine:3.19",
+		"  docker://alpine:3.19  ":                     "alpine:3.19",
+	}
+	for input, expected := range cases {
+		if got := normalizeScanTarget(input); got != expected {
+			t.Fatalf("normalizeScanTarget(%q) = %q, want %q", input, got, expected)
+		}
+	}
+}

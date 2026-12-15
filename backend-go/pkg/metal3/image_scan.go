@@ -35,9 +35,9 @@ type ScanArtifact struct {
 // ScanContainerImage runs a real Trivy scan. It never fabricates a clean result:
 // when Trivy is unavailable the caller receives an explicit error.
 func ScanContainerImage(target string) (*ImageScanResult, error) {
-	target = strings.TrimSpace(target)
+	target = normalizeScanTarget(target)
 	if target == "" {
-		return nil, fmt.Errorf("scan target is required (for example docker://registry.local/app:tag)")
+		return nil, fmt.Errorf("scan target is required (for example registry.local/app:tag)")
 	}
 	binary, err := resolveTrivyBinary()
 	if err != nil {
@@ -69,6 +69,20 @@ func ScanContainerImage(target string) (*ImageScanResult, error) {
 	result.DurationMs = time.Since(started).Milliseconds()
 	result.ScannedAt = time.Now().UTC().Format(time.RFC3339)
 	return result, nil
+}
+
+// normalizeScanTarget converts control-plane URI prefixes into the plain
+// container reference that Trivy expects. A "docker://" prefix makes Trivy
+// query a local Docker daemon instead of the remote registry.
+func normalizeScanTarget(target string) string {
+	value := strings.TrimSpace(target)
+	for _, prefix := range []string{"docker://", "registry://"} {
+		if strings.HasPrefix(value, prefix) {
+			value = strings.TrimPrefix(value, prefix)
+			break
+		}
+	}
+	return strings.TrimSpace(value)
 }
 
 // resolveTrivyBinary prefers an explicit operator-provided path, then PATH,
