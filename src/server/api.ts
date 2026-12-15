@@ -18,6 +18,7 @@ import {
   globalTargetOsFactoryEngine,
   validateBootTimeNoCloudConfig,
   type OsFactoryBuildJob,
+  type TargetOsFactoryArtifact,
 } from '../domain/targetOsFactory';
 import { globalTelemetryCollector, globalMCPRegistry } from '../domain/telemetryAndMcp';
 import { globalChatWorkspace } from '../domain/chatWorkspace';
@@ -6031,6 +6032,29 @@ apiRouter.post('/metal3/os-factory/auto-build-all', (req: Request, res: Response
       error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to run Full-Auto OS/Pod/VM build suite.' },
     });
   }
+  if (process.env.OS_IMAGE_BUILD_MODE !== 'simulation') {
+    try {
+      const build_job = globalTargetOsFactoryEngine.startRealAutoBuildSuite(req.body || {}, process.cwd());
+      globalStore.recordAudit({
+        trace_id: `tr_autobuild_real_${Date.now()}`,
+        tenant_id: principal.tenant_id,
+        project_id: principal.active_project_id,
+        actor_id: principal.actor_id,
+        actor_name: principal.actor_name,
+        actor_role: principal.role,
+        event_type: 'CONFIG_UPDATED',
+        target_resource: `TargetOsFactory/${build_job.id}`,
+        summary: `Started real offline OS image suite ${build_job.version}`,
+        payload_redacted: { build_job_id: build_job.id, version: build_job.version },
+        status: 'SUCCESS',
+      });
+      return res.status(202).json({ success: true, simulation_baseline: false, data: { build_job } });
+    } catch (err: any) {
+      return res.status(400).json({
+        error: { code: 'OS_FACTORY_AUTOBUILD_ERROR', message: err?.message || 'Full-Auto build suite failed.' },
+      });
+    }
+  }
   try {
     const suite = globalTargetOsFactoryEngine.triggerFullAutoBuildSuite(req.body || {});
     const registeredOsImages = suite.artifacts.map((art) => {
@@ -6133,6 +6157,74 @@ apiRouter.post('/metal3/os-factory/auto-build-all', (req: Request, res: Response
       error: { code: 'OS_FACTORY_AUTOBUILD_ERROR', message: err?.message || 'Full-Auto build suite failed.' },
     });
   }
+});
+
+
+apiRouter.get('/metal3/os-factory/auto-build-all/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to inspect Full-Auto build suites.' },
+    });
+  }
+  const job = globalTargetOsFactoryEngine.getBuildJobById(req.params.id);
+  if (!job) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Build suite job not found.' } });
+  }
+  const artifacts = (job.artifact_ids || [])
+    .map((id) => globalTargetOsFactoryEngine.getArtifactById(id))
+    .filter((art): art is TargetOsFactoryArtifact => Boolean(art));
+  const registered: any[] = [];
+  if (job.status === 'PASSED') {
+    const existing = globalMetal3Engine.getManagedImagesOverview().items;
+    for (const art of artifacts) {
+      const already = existing.find((img) => img.name === art.name && img.source_uri === art.http_uri);
+      if (already) {
+        registered.push(already);
+        continue;
+      }
+      const isVmDisk = art.profile === 'KUBEVIRT_WORKLOAD_VNF';
+      const targetPool =
+        art.profile === 'EPH_LIVE_OS'
+          ? 'eph-bootstrap'
+          : art.profile === 'TARGET_BAREMETAL_OS'
+            ? 'control-plane'
+            : 'pool1';
+      const img = globalMetal3Engine.registerManagedImage({
+        name: art.name,
+        category: isVmDisk ? 'VM_DISK' : 'K8S_NODE_OS',
+        format: art.format,
+        version: art.version,
+        arch: art.arch,
+        size_display: art.size_display,
+        source_uri: art.http_uri,
+        target_pool: targetPool,
+        storage_class: art.storage_class,
+        k8s_version: art.k8s_version,
+        hugepages_required: isVmDisk,
+      });
+      img.build_policy = `Python Offline Factory (${art.distro}, ${art.profile})`;
+      img.sha256 = art.sha256;
+      img.checksum_verified = true;
+      img.sync_progress_percent = 100;
+      img.status = 'Verified';
+      globalTargetOsFactoryEngine.linkArtifactPublishedImage(art.id, img.id);
+      registered.push(img);
+    }
+    globalMetal3Engine.saveManagedImageState();
+  }
+  res.json({
+    success: true,
+    simulation_baseline: false,
+    data: {
+      build_job: job,
+      os_artifacts: artifacts,
+      registered_os_images: registered,
+      pod_oci_images: [],
+      warnings: job.status === 'PASSED' ? ['Pod OCI images are not built by the OS image factory.'] : [],
+      stages: job.logs.map((entry) => ({ step: entry.stage, status: entry.level.toUpperCase(), detail: entry.message })),
+    },
+  });
 });
 
 apiRouter.post('/metal3/os-factory/deploy', (req: Request, res: Response) => {

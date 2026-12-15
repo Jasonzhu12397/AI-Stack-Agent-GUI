@@ -127,6 +127,7 @@ export interface OsFactoryBuildJob {
   format: string;
   arch: 'amd64' | 'arm64';
   artifact_id?: string;
+  artifact_ids?: string[];
   published_image_id?: string;
   build_mode: 'offline_recipe_emitted' | 'local_script_validated' | 'python_os_image_factory';
   dockerfile_path?: string;
@@ -1852,6 +1853,143 @@ export class TargetOsFactoryEngine {
       artifacts,
       release_manifest: this.buildUnifiedReleaseManifest(),
     };
+  }
+
+  /**
+   * Runs the four offline OS image profiles sequentially through the real
+   * Python factory. Pod OCI images are intentionally not fabricated here: they
+   * require a buildah/registry pipeline and are reported as a separate gap.
+   */
+  public startRealAutoBuildSuite(
+    input?: {
+      version?: string;
+      k8s_version?: string;
+      arch?: 'amd64' | 'arm64';
+      storage_class?: 'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none';
+    },
+    repoRoot: string = process.cwd(),
+  ): OsFactoryBuildJob {
+    if (input?.arch === 'arm64') {
+      throw new Error('The locked offline image profiles are amd64 only; arm64 has no pinned assets.');
+    }
+    const version = String(input?.version || 'v1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'v1.0.0';
+    const k8sVersion = String(input?.k8s_version || 'v1.31.2').trim();
+    const storageClass = input?.storage_class || 'rook-ceph-rbd-external';
+    const specs: Array<{
+      profile: OsProfileId;
+      format: 'iso' | 'qcow2';
+      storage_class: 'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none';
+    }> = [
+      { profile: 'EPH_LIVE_OS', format: 'iso', storage_class: 'none' },
+      { profile: 'TARGET_BAREMETAL_OS', format: 'qcow2', storage_class: 'none' },
+      { profile: 'KUBEVIRT_TARGET_K8S_NODE', format: 'qcow2', storage_class: storageClass },
+      { profile: 'KUBEVIRT_WORKLOAD_VNF', format: 'qcow2', storage_class: storageClass },
+    ];
+    const suiteId = `job-os-suite-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const job: OsFactoryBuildJob = {
+      id: suiteId,
+      kind: 'AUTO_BUILD_SUITE',
+      status: 'RUNNING',
+      target_name: `offline-os-suite-${version}`,
+      version,
+      format: 'iso+qcow2',
+      arch: 'amd64',
+      build_mode: 'python_os_image_factory',
+      recipe_preview: specs.map((s) => `python3 tools/os_image_factory.py fetch --profile ${s.profile}`).join('\n'),
+      logs: [
+        {
+          ts: new Date().toISOString(),
+          stage: 'Init',
+          level: 'info',
+          message: `Starting real OS image suite ${version} with ${specs.length} profiles (sequential).`,
+        },
+      ],
+      duration_ms: 0,
+      sha256: '',
+      zero_github_verified: true,
+      zero_eph_secrets_verified: true,
+      artifact_ids: [],
+      created_at: new Date().toISOString(),
+    };
+    this.buildJobs.set(suiteId, job);
+    this.saveToDisk();
+
+    void (async () => {
+      const started = Date.now();
+      const artifactIds: string[] = [];
+      try {
+        for (const spec of specs) {
+          const child = this.startRealBuild(
+            {
+              profile: spec.profile,
+              format: spec.format,
+              version,
+              k8s_version: k8sVersion,
+              storage_class: spec.storage_class,
+            },
+            repoRoot,
+          );
+          job.logs.push({
+            ts: new Date().toISOString(),
+            stage: spec.profile,
+            level: 'info',
+            message: `Started child build ${child.id}.`,
+          });
+          while (child.status === 'RUNNING') {
+            if (Date.now() - started > 4 * 60 * 60 * 1000) {
+              throw new Error(`${spec.profile} exceeded the four-hour suite deadline.`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+          }
+          if (child.status !== 'PASSED' || !child.artifact_id) {
+            const last = child.logs[child.logs.length - 1]?.message || 'unknown build failure';
+            throw new Error(`${spec.profile} failed: ${last}`);
+          }
+          artifactIds.push(child.artifact_id);
+          job.artifact_ids = [...artifactIds];
+          job.logs.push({
+            ts: new Date().toISOString(),
+            stage: spec.profile,
+            level: 'success',
+            message: `Completed artifact ${child.artifact_id} (${child.sha256.slice(0, 16)}...).`,
+          });
+          this.saveToDisk();
+        }
+        const artifacts = artifactIds
+          .map((id) => this.artifacts.get(id))
+          .filter((a): a is TargetOsFactoryArtifact => Boolean(a));
+        job.status = 'PASSED';
+        job.sha256 = crypto
+          .createHash('sha256')
+          .update(artifacts.map((a) => a.sha256).join(':'))
+          .digest('hex');
+        job.duration_ms = Date.now() - started;
+        job.logs.push({
+          ts: new Date().toISOString(),
+          stage: 'Done',
+          level: 'success',
+          message: `OS image suite completed with ${artifacts.length} verified artifacts.`,
+        });
+        job.logs.push({
+          ts: new Date().toISOString(),
+          stage: 'Pod OCI',
+          level: 'warn',
+          message: 'Pod OCI images were not built: this control plane has no buildah/registry pipeline configured.',
+        });
+      } catch (err: any) {
+        job.status = 'FAILED';
+        job.duration_ms = Date.now() - started;
+        job.logs.push({
+          ts: new Date().toISOString(),
+          stage: 'Failed',
+          level: 'error',
+          message: String(err?.message || err),
+        });
+      } finally {
+        this.saveToDisk();
+      }
+    })();
+    return job;
   }
 
   public getArtifactById(id: string): TargetOsFactoryArtifact | undefined {

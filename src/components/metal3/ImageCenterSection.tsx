@@ -746,6 +746,57 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           storage_class: buildStorageClass,
         }),
       });
+      if (res?.ok && res?.data?.build_job && !res?.data?.os_artifacts) {
+        const suite = res.data.build_job;
+        setNotice({
+          type: 'success',
+          text: `真实 OS 镜像套件已启动：${suite.id}。四个 Profile 将按顺序执行，可在构建任务中查看日志。`,
+          textEn: `Real OS image suite started: ${suite.id}. Four profiles run sequentially with live logs.`,
+        });
+        let finished = false;
+        for (let attempt = 0; attempt < 360; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          const polled = await safeJsonFetch(`/api/v1/metal3/os-factory/auto-build-all/${encodeURIComponent(suite.id)}`);
+          if (!polled?.ok || !polled?.data) break;
+          const job = polled.data.build_job;
+          if (job.status === 'PASSED') {
+            finished = true;
+            setAutoBuildReport({
+              build_run_id: job.id,
+              version: job.version,
+              os_count: (polled.data.os_artifacts || []).length,
+              pod_count: (polled.data.pod_oci_images || []).length,
+              stages: polled.data.stages || [],
+            });
+            setNotice({
+              type: 'success',
+              text: `离线 OS 镜像套件完成：${(polled.data.os_artifacts || []).length} 个制品已验签入库。Pod OCI 镜像未构建，控制面未配置 buildah/Registry 流水线。`,
+              textEn: `Offline OS suite completed: ${(polled.data.os_artifacts || []).length} verified artifacts registered. Pod OCI images were not built because no buildah/registry pipeline is configured.`,
+            });
+            await handleRefreshAll();
+            break;
+          }
+          if (job.status === 'FAILED') {
+            finished = true;
+            const last = (job.logs || [])[(job.logs || []).length - 1]?.message || '请查看构建日志';
+            setNotice({
+              type: 'error',
+              text: `离线 OS 镜像套件失败：${last}`,
+              textEn: `Offline OS suite failed: ${last}`,
+            });
+            await handleRefreshAll();
+            break;
+          }
+        }
+        if (!finished) {
+          setNotice({
+            type: 'success',
+            text: `套件 ${suite.id} 仍在运行，已超过 30 分钟；可稍后在构建任务列表查看。`,
+            textEn: `Suite ${suite.id} is still running after 30 minutes; inspect it later in the build job list.`,
+          });
+        }
+        return;
+      }
       if (res?.ok && res?.data) {
         const d = res.data;
         const builtBm = (d.os_artifacts || []).find((a: any) => a.profile === 'TARGET_BAREMETAL_OS');
