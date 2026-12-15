@@ -347,6 +347,7 @@ export type ModelProviderType =
   | 'DEEPSEEK'
   | 'GOOGLE_GEMINI'
   | 'OPENAI_COMPATIBLE'
+  | 'VLLM'
   | 'FAKE';
 
 export interface ModelConfig {

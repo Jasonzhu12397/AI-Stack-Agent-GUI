@@ -24,6 +24,27 @@ export const SEEDED_MODELS: ModelConfig[] = [
     is_fake: false,
   },
   {
+    id: 'model_vllm_qwen25_7b',
+    name: 'Qwen2.5 7B (本地 vLLM)',
+    provider: 'VLLM',
+    provider_label: 'Local vLLM',
+    model_string: 'qwen2.5-7b-instruct',
+    api_key_env: 'VLLM_API_KEY',
+    base_url: 'http://127.0.0.1:8000/v1',
+    description: '本地 GPU 上的 OpenAI-compatible vLLM 推理服务；仅在 VLLM_BASE_URL 配置后出现在可用目录。',
+    context_window: 32768,
+    cost_per_1k_input: 0,
+    cost_per_1k_output: 0,
+    capabilities: {
+      supports_structured_output: true,
+      supports_tools: true,
+      supports_vision: false,
+      supports_streaming: true,
+    },
+    is_active: true,
+    is_fake: false,
+  },
+  {
     id: 'model_gemini_4_hydrogen',
     name: 'Gemini 4 Hydrogen (Flash)',
     provider: 'GOOGLE_GEMINI',
@@ -247,6 +268,7 @@ const MODEL_PROVIDER_TO_GATEWAY: Record<string, string> = {
   DEEPSEEK: 'deepseek',
   DOUBAO: 'doubao',
   QWEN: 'qwen',
+  VLLM: 'vllm',
 };
 
 function gatewayRuntimeForModel(model: ModelConfig, env: Record<string, string | undefined>, tenantId?: string) {
@@ -280,7 +302,10 @@ export function enrichModelsWithEnv(
     }
     const envKey = m.api_key_env && envCredentialAllowed(tenantId) ? Boolean(env[m.api_key_env]?.trim()) : false;
     const runtime = gatewayRuntimeForModel(m, env, tenantId);
-    const keyConfigured = envKey || Boolean(runtime?.apiKey);
+    const keyConfigured =
+      m.provider === 'VLLM'
+        ? Boolean(env.VLLM_BASE_URL?.trim()) || Boolean(runtime?.baseUrl)
+        : envKey || Boolean(runtime?.apiKey);
     return {
       ...m,
       configured: keyConfigured,
