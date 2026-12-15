@@ -22,7 +22,7 @@ jobs:
         run: |
           curl --fail --location --retry 3 --retry-delay 2 \
             --output /tmp/trivy.tar.gz \
-            https://github.com/aquasecurity/trivy/releases/download/v0.58.2/trivy_0.58.2_Linux-64bit.tar.gz
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
           tar xzf /tmp/trivy.tar.gz -C /tmp trivy
           chmod 0755 /tmp/trivy
       - name: Package deployable files
