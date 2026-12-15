@@ -1386,7 +1386,7 @@ export class TargetOsFactoryEngine {
     };
     const run = (stage: string, args: string[]) =>
       new Promise<void>((resolve, reject) => {
-        const child = spawn('python3', args, {
+        const child = spawn('python3', ['-u', ...args], {
           cwd: repoRoot,
           env: process.env,
           stdio: ['ignore', 'pipe', 'pipe'],
