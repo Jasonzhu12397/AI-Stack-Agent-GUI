@@ -254,6 +254,52 @@ def _configure_in_cluster_kubeconfig() -> None:
     os.environ["KUBECONFIG"] = path
 
 
+def _discover_target_kube_access() -> dict[str, Any] | None:
+    """Publish a short-lived, read-only target credential to the control plane.
+
+    The control plane stores the token encrypted and never returns it through
+    the agent-control snapshot. The token is minted by the in-cluster
+    service-account TokenRequest API, so it remains scoped and expiring.
+    """
+    host = os.environ.get("TARGET_KUBE_API", "").strip()
+    if not host:
+        service_host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
+        service_port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS", "443").strip()
+        if not service_host:
+            return None
+        host = f"https://{service_host}:{service_port}"
+    token = os.environ.get("TARGET_KUBE_TOKEN", "").strip()
+    if not token:
+        issued = _run_read_only(
+            [
+                "kubectl",
+                "create",
+                "token",
+                "target-agent",
+                "-n",
+                "ai-agent-system",
+                "--duration=24h",
+            ],
+            timeout=30,
+        )
+        if not issued.get("available"):
+            return None
+        token = str(issued.get("stdout", "")).strip()
+    if not token:
+        return None
+    ca_pem = ""
+    ca_path = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    if os.path.isfile(ca_path):
+        with open(ca_path, encoding="utf-8") as stream:
+            ca_pem = stream.read()
+    return {
+        "api": host,
+        "token": token,
+        "ca_pem": ca_pem,
+        "insecure": not bool(ca_pem),
+    }
+
+
 def _run_read_only(
     command: list[str],
     timeout: int = 20,
@@ -2547,6 +2593,13 @@ def main() -> int:
                                         "output": {"phase": checkpoint_phase},
                                         "side_effects": outcome.get("side_effects", False),
                                     }
+                            if (
+                                outcome["status"] == "succeeded"
+                                and command.get("action") == "target.handoff.evaluate"
+                            ):
+                                kube_access = _discover_target_kube_access()
+                                if kube_access is not None:
+                                    outcome["output"]["target_kube_access"] = kube_access
                             if not leader_guard.lost.is_set():
                                 client.report_result(
                                     _result(command, settings.agent_id, outcome, started_at)

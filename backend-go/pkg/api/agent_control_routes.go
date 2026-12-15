@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/agentcontrol"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/metal3"
 )
 
 func (s *Server) registerAgentControlRoutes() {
@@ -231,7 +232,28 @@ func (s *Server) handleAgentResult(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, status, "RESULT_REJECTED", err.Error())
 		return
 	}
+	if accepted {
+		persistTargetKubeAccess(result)
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"accepted": accepted})
+}
+
+// persistTargetKubeAccess turns the Target Agent's scoped credential report
+// into an encrypted runtime configuration entry. Credentials are never echoed
+// back through the snapshot API.
+func persistTargetKubeAccess(result map[string]interface{}) {
+	access, ok := result["target_kube_access"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	api, _ := access["api"].(string)
+	token, _ := access["token"].(string)
+	caPEM, _ := access["ca_pem"].(string)
+	insecure, _ := access["insecure"].(bool)
+	if strings.TrimSpace(api) == "" || strings.TrimSpace(token) == "" {
+		return
+	}
+	_ = metal3.SaveTargetKubeAccess(api, token, caPEM, insecure)
 }
 
 func (s *Server) handleAgentCheckpoint(w http.ResponseWriter, r *http.Request) {

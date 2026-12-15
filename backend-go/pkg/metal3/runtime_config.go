@@ -449,3 +449,55 @@ func DiscoverIronicWithCandidates(extra []string) map[string]interface{} {
 		"scanned_at": time.Now().UTC().Format(time.RFC3339),
 	}
 }
+
+// SaveTargetKubeAccess persists a target-cluster credential discovered by the
+// Target Agent without touching Ironic, BMC, or image settings. The token is
+// encrypted at rest with the same key used by SaveRuntimeConfig.
+func SaveTargetKubeAccess(api, token, caPEM string, insecure bool) error {
+	api = validateEndpoint(api)
+	token = strings.TrimSpace(token)
+	if api == "" {
+		return fmt.Errorf("target_kube_api must be a valid http(s) URL")
+	}
+	if token == "" {
+		return fmt.Errorf("target_kube_token must not be empty")
+	}
+	runtimeConfigMu.Lock()
+	defer runtimeConfigMu.Unlock()
+	cfg, err := readRuntimeConfig()
+	if err != nil {
+		return err
+	}
+	encrypted, err := encryptSecret(token)
+	if err != nil {
+		return err
+	}
+	cfg.TargetKubeAPI = api
+	cfg.TargetKubeTokenEnc = encrypted
+	cfg.TargetKubeInsecure = insecure
+	if strings.TrimSpace(caPEM) != "" {
+		caPath := filepath.Join(filepath.Dir(runtimeConfigPath()), "target-kube-ca.crt")
+		if err := os.MkdirAll(filepath.Dir(caPath), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(caPath, []byte(caPEM), 0o600); err != nil {
+			return err
+		}
+		cfg.TargetKubeCAFile = caPath
+	} else {
+		cfg.TargetKubeCAFile = ""
+	}
+	cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := runtimeConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return err
+	}
+	return applyRuntimeEnvironment(cfg)
+}

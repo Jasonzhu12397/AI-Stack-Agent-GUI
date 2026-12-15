@@ -29,6 +29,35 @@ roleRef:
   kind: Role
   name: target-agent-leader-election
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: target-agent-token-issuer
+  namespace: ai-agent-system
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["target-agent"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["target-agent"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: target-agent-token-issuer
+  namespace: ai-agent-system
+subjects:
+  - kind: ServiceAccount
+    name: target-agent
+    namespace: ai-agent-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: target-agent-token-issuer
+---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -380,6 +409,8 @@ spec:
               value: REPLACE_WITH_TARGET_CAPI_NAMESPACE
             - name: CAPI_PIVOT_SOURCE_KUBECONFIG
               value: /var/run/secrets/ai-agent/source-operator/config
+            - name: TARGET_KUBE_API
+              value: REPLACE_WITH_TARGET_KUBE_API
             - name: AGENT_INSTANCE_ID
               valueFrom:
                 fieldRef:

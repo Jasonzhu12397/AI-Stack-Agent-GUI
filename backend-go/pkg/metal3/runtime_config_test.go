@@ -82,3 +82,38 @@ func TestRuntimeConfigRejectsLiveModeWithoutAnyControlPlane(t *testing.T) {
 		t.Fatalf("expected live mode without credentials to fail, got %v", err)
 	}
 }
+
+func TestSaveTargetKubeAccessPreservesOtherRuntimeSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("METAL3_RUNTIME_CONFIG_PATH", filepath.Join(dir, "config.json"))
+	t.Setenv("METAL3_RUNTIME_KEY_PATH", filepath.Join(dir, "config.key"))
+	t.Setenv("METAL3_CONFIG_ENCRYPTION_KEY", "")
+	if _, err := SaveRuntimeConfig(RuntimeConfigInput{
+		ExecutionMode:   "simulation",
+		IronicEndpoint:  "http://10.240.10.20:6385/v1",
+		DefaultImageURL: "https://images.metal3.local/ubuntu.qcow2",
+	}); err != nil {
+		t.Fatalf("seed runtime config: %v", err)
+	}
+	if err := SaveTargetKubeAccess("https://10.250.0.20:6443", "ephemeral-target-token", "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n", false); err != nil {
+		t.Fatalf("save target access: %v", err)
+	}
+	snapshot := RuntimeConfigSnapshot()
+	if snapshot["target_kube_configured"] != true {
+		t.Fatalf("target access was not persisted: %v", snapshot)
+	}
+	if snapshot["ironic_endpoint"] != "http://10.240.10.20:6385/v1" {
+		t.Fatalf("target access update cleared Ironic settings: %v", snapshot)
+	}
+	caPath := filepath.Join(dir, "target-kube-ca.crt")
+	if _, err := os.Stat(caPath); err != nil {
+		t.Fatalf("target CA was not written: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if strings.Contains(string(raw), "ephemeral-target-token") {
+		t.Fatalf("target token leaked in plaintext: %s", raw)
+	}
+}
