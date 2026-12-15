@@ -7,7 +7,6 @@ import {
   ThumbsDown,
   Download,
   FileText,
-  BookOpen,
   AlertCircle,
   Edit3,
   RefreshCw,
@@ -18,7 +17,6 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ExecutionCard, shouldShowExecutionCard } from './ExecutionCard';
 import { getActiveActorHeader, getAuthSessionToken } from '../../utils/apiClient';
 import { useLanguage } from '../../context/LanguageContext';
-import { formatChatAgentRole, shouldDisplayChatModel } from '../../domain/chatDisplay';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -45,11 +43,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
-  const modelId = String(message.model_id || '');
-  // Auto routing and local fallback engines are control-plane implementation
-  // details. They must never leak into the user-facing chat transcript.
-  const placeholderModel = !shouldDisplayChatModel(modelId);
-  const displayAgentRole = formatChatAgentRole(message.run_details?.agent_role, isZh);
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -112,27 +105,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             </div>
           )}
 
-          {/* Context & Knowledge summary (clean inline metadata) */}
-          {((message.knowledge_refs && message.knowledge_refs.length > 0) ||
-            (message.skills_used && message.skills_used.length > 0) ||
-            (message.tools_used && message.tools_used.length > 0)) && (
-            <div className="flex flex-wrap justify-end items-center gap-2 text-[11px] text-slate-500">
-              {message.knowledge_refs && message.knowledge_refs.length > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  <BookOpen className="w-3 h-3 text-[#3B5F82]" />
-                  {isZh ? '资料引用: ' : 'Knowledge: '}
-                  {message.knowledge_refs.map((k) => k.title).join(isZh ? '、' : ', ')}
-                </span>
-              )}
-              {message.skills_used && message.skills_used.length > 0 && (
-                <span>{isZh ? '技能: ' : 'Skills: '}{message.skills_used.join(', ')}</span>
-              )}
-              {message.tools_used && message.tools_used.length > 0 && (
-                <span>{isZh ? '插件: ' : 'Plugins: '}{message.tools_used.join(', ')}</span>
-              )}
-            </div>
-          )}
-
           {/* User actions */}
           <div className="flex items-center gap-2 text-[11px] text-slate-500 opacity-85 group-hover:opacity-100">
             <button
@@ -164,38 +136,38 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   return (
     <div className="flex justify-start group">
       <div className="max-w-4xl w-full space-y-2">
-        {/* Assistant header metadata */}
+        {/* Minimal chat status: no agent, provider or model labels. */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-          <span className="font-semibold text-slate-800">
-            {displayAgentRole}
+          <span
+            className={
+              message.status === 'streaming'
+                ? 'text-[#2563EB] font-medium'
+                : message.status === 'failed'
+                ? 'text-rose-600 font-medium'
+                : message.status === 'cancelled'
+                ? 'text-amber-600 font-medium'
+                : 'text-slate-500'
+            }
+          >
+            {message.status === 'streaming'
+              ? isZh ? '正在思考…' : 'Thinking…'
+              : message.status === 'failed'
+              ? isZh ? '处理失败' : 'Failed'
+              : message.status === 'cancelled'
+              ? isZh ? '已停止' : 'Stopped'
+              : message.status === 'waiting_confirmation'
+              ? isZh ? '等待确认' : 'Waiting for confirmation'
+              : isZh ? '已处理' : 'Processed'}
           </span>
-          {!placeholderModel && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-slate-500">{message.model_id}</span>
-            </>
-          )}
-          {message.status === 'streaming' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-[#2563EB] font-medium">{isZh ? '正在流式生成' : 'Streaming'}</span>
-              {!showExecutionCard && message.run_id && onCancelRun && (
-                <button
-                  type="button"
-                  onClick={() => onCancelRun(message.run_id!)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium transition-colors"
-                >
-                  <Square className="w-2.5 h-2.5" />
-                  <span>{isZh ? '停止' : 'Stop'}</span>
-                </button>
-              )}
-            </>
-          )}
-          {message.status === 'cancelled' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-600 font-medium">{isZh ? '已停止' : 'Stopped'}</span>
-            </>
+          {message.status === 'streaming' && !showExecutionCard && message.run_id && onCancelRun && (
+            <button
+              type="button"
+              onClick={() => onCancelRun(message.run_id!)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium transition-colors"
+            >
+              <Square className="w-2.5 h-2.5" />
+              <span>{isZh ? '停止' : 'Stop'}</span>
+            </button>
           )}
         </div>
 
@@ -246,8 +218,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             <MarkdownRenderer content={message.content} />
           </div>
         ) : message.status === 'streaming' ? (
-          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 shadow-2xs">
-            {isZh ? '正在思考并生成回复…' : 'Thinking and generating response…'}
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-2xs" aria-label={isZh ? '正在思考' : 'Thinking'}>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse [animation-delay:120ms]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse [animation-delay:240ms]" />
+            </span>
           </div>
         ) : null}
 
