@@ -6629,6 +6629,12 @@ apiRouter.post('/metal3/images/build-pod-oci', async (req: Request, res: Respons
       offline_debs_dir: typeof req.body?.offline_debs_dir === 'string' ? req.body.offline_debs_dir : undefined,
     };
     const digest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const agentsResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
+    const agentsBody: any = await agentsResponse.json().catch(() => ({}));
+    const readyEph = (agentsBody.agents || []).find((agent: any) => agent.role === 'eph' && agent.readiness === 'ready');
+    if (!readyEph) {
+      return res.status(409).json({ error: { code: 'POD_OCI_BUILD_NO_AGENT', message: 'No ready EPH Agent is registered; start the Agent before dispatching a Pod OCI build.' } });
+    }
     const commandResponse = await fetch('http://127.0.0.1:9090/api/v1/control/commands', {
       method: 'POST',
       headers: {
