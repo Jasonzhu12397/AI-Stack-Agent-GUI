@@ -18,6 +18,13 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Build frontend
         run: npm run build
+      - name: Fetch Trivy scanner
+        run: |
+          curl --fail --location --retry 3 --retry-delay 2 \
+            --output /tmp/trivy.tar.gz \
+            https://github.com/aquasecurity/trivy/releases/download/v0.58.2/trivy_0.58.2_Linux-64bit.tar.gz
+          tar xzf /tmp/trivy.tar.gz -C /tmp trivy
+          chmod 0755 /tmp/trivy
       - name: Package deployable files
         run: tar czf /tmp/aiagent-v2-deploy.tgz dist src bin/agent-studio-go-server
       - name: Install SSH key
@@ -29,4 +36,5 @@ jobs:
       - name: Upload and restart
         run: |
           scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
-          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "cd /opt/aiagent-v2 && tar xzf /tmp/aiagent-v2-deploy.tgz && systemctl restart aiagent-v2.service && sleep 3 && systemctl is-active aiagent-v2.service"
+          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/trivy root@${{ secrets.TENCENT_HOST }}:/usr/local/bin/trivy
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "chmod 0755 /usr/local/bin/trivy && /usr/local/bin/trivy --version && cd /opt/aiagent-v2 && tar xzf /tmp/aiagent-v2-deploy.tgz && systemctl restart aiagent-v2.service && sleep 3 && systemctl is-active aiagent-v2.service"

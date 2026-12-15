@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -38,9 +39,9 @@ func ScanContainerImage(target string) (*ImageScanResult, error) {
 	if target == "" {
 		return nil, fmt.Errorf("scan target is required (for example docker://registry.local/app:tag)")
 	}
-	binary, err := exec.LookPath("trivy")
+	binary, err := resolveTrivyBinary()
 	if err != nil {
-		return nil, fmt.Errorf("trivy is not installed on the control plane")
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -68,6 +69,26 @@ func ScanContainerImage(target string) (*ImageScanResult, error) {
 	result.DurationMs = time.Since(started).Milliseconds()
 	result.ScannedAt = time.Now().UTC().Format(time.RFC3339)
 	return result, nil
+}
+
+// resolveTrivyBinary prefers an explicit operator-provided path, then PATH,
+// then the standard location used by the deployment workflow.
+func resolveTrivyBinary() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv("TRIVY_BIN")); configured != "" {
+		if info, err := os.Stat(configured); err == nil && !info.IsDir() {
+			return configured, nil
+		}
+		return "", fmt.Errorf("TRIVY_BIN points to an unavailable file: %s", configured)
+	}
+	if binary, err := exec.LookPath("trivy"); err == nil {
+		return binary, nil
+	}
+	for _, candidate := range []string{"/usr/local/bin/trivy", "/usr/bin/trivy"} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("trivy is not installed on the control plane")
 }
 
 func parseTrivyReport(raw []byte) (*ImageScanResult, error) {
