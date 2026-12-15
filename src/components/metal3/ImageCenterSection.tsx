@@ -386,6 +386,38 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
     setBusyId(item.id);
     setNotice(null);
     try {
+      if (action === 'verify') {
+        if (!/^https?:\/\//i.test(item.source_uri)) {
+          throw new Error(
+            language === 'zh'
+              ? '该镜像没有可下载的 http(s) 源地址，无法计算真实 SHA-256。'
+              : 'This image has no downloadable http(s) source, so a real SHA-256 cannot be computed.',
+          );
+        }
+        const digestRes = await safeJsonFetch('/api/v1/metal3/images/remote-digest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: item.source_uri }),
+        });
+        if (!digestRes?.ok || !digestRes?.data) {
+          throw new Error(digestRes?.error?.message || 'Remote digest failed');
+        }
+        const expected = item.sha256.replace(/^sha256:/i, '').toLowerCase();
+        const actual = String(digestRes.data.sha256 || '').toLowerCase();
+        const matched = expected === actual;
+        setNotice({
+          type: matched ? 'success' : 'error',
+          text:
+            language === 'zh'
+              ? matched
+                ? `「${item.name}」远端 SHA-256 校验通过：${actual}`
+                : `「${item.name}」SHA-256 不匹配，期望 ${expected || '(空)'}，实际 ${actual}`
+              : matched
+                ? `Remote SHA-256 verified for '${item.name}': ${actual}`
+                : `SHA-256 mismatch for '${item.name}': expected ${expected || '(empty)'}, got ${actual}`,
+        });
+        return;
+      }
       const res = await safeJsonFetch(`/api/v1/metal3/images/${encodeURIComponent(item.id)}/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

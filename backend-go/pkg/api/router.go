@@ -2180,6 +2180,25 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.GetStatus()["eph_node"]})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/images/remote-digest", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Metal3/ImageDigest", "HOST_MANAGE"); !ok {
+			return
+		}
+		var input struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid digest payload: "+err.Error())
+			return
+		}
+		result, err := metal3.ComputeRemoteSHA256(input.URL)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/images/scan", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Metal3/ImageScan", "HOST_MANAGE"); !ok {
 			return
