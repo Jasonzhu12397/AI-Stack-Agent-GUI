@@ -1,0 +1,90 @@
+package agentcontrol
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func newTestService(t *testing.T) *Service {
+	t.Helper()
+	s, err := New(filepath.Join(t.TempDir(), "agent-control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestCommandLifecycleAdvancesDeployment(t *testing.T) {
+	s := newTestService(t)
+	if _, err := s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Heartbeat(Agent{ID: "target-1", Role: "target", ClusterID: "cluster-a"}, 1, "ready", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateDeployment("dep-1", "cluster-a", "eph-1", "target-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSpec("dep-1", map[string]interface{}{"cluster_name": "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Claim(Agent{ID: "eph-1", Role: "eph"})
+	if err != nil || first == nil {
+		t.Fatalf("first claim: %v %v", first, err)
+	}
+	if first.Action != "eph.preflight" || first.Payload["cluster_name"] != "demo" {
+		t.Fatalf("unexpected first command: %+v", first)
+	}
+	token := first.Lease.PlainToken
+	deployment, err := s.PersistCheckpoint(Agent{ID: "eph-1", Role: "eph"}, "dep-1", first.ID, first.Lease.ID, token, "not_started", 0, "eph_single_node_ready", map[string]interface{}{"ok": true}, "digest-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Phase != "eph_single_node_ready" || deployment.Sequence != 1 {
+		t.Fatalf("checkpoint did not advance: %+v", deployment)
+	}
+	accepted, err := s.Result(Agent{ID: "eph-1", Role: "eph"}, first.ID, first.Lease.ID, token, "succeeded", "", map[string]interface{}{"ok": true}, false)
+	if err != nil || !accepted {
+		t.Fatalf("result: %v %v", accepted, err)
+	}
+	next, err := s.Claim(Agent{ID: "eph-1", Role: "eph"})
+	if err != nil || next == nil {
+		t.Fatalf("next claim: %v %v", next, err)
+	}
+	if next.Action != "eph.controlstack.apply" {
+		t.Fatalf("expected controlstack command, got %s", next.Action)
+	}
+}
+
+func TestCheckpointRejectsStaleSequenceAndLease(t *testing.T) {
+	s := newTestService(t)
+	_, _ = s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil)
+	_, _ = s.CreateDeployment("dep-1", "", "eph-1", "")
+	first, err := s.Claim(Agent{ID: "eph-1", Role: "eph"})
+	if err != nil || first == nil {
+		t.Fatal("claim failed")
+	}
+	token := first.Lease.PlainToken
+	if _, err := s.PersistCheckpoint(Agent{ID: "eph-1", Role: "eph"}, "dep-1", first.ID, first.Lease.ID, token, "not_started", 9, "eph_single_node_ready", nil, ""); err != ErrCheckpoint {
+		t.Fatalf("stale sequence must be rejected, got %v", err)
+	}
+	if _, err := s.PersistCheckpoint(Agent{ID: "eph-1", Role: "eph"}, "dep-1", first.ID, first.Lease.ID, "wrong-token", "not_started", 0, "eph_single_node_ready", nil, ""); err != ErrLease {
+		t.Fatalf("wrong token must be rejected, got %v", err)
+	}
+}
+
+func TestIdempotentCommandIsNotDuplicated(t *testing.T) {
+	s := newTestService(t)
+	_, _ = s.CreateDeployment("dep-1", "", "eph-1", "")
+	a, err := s.Enqueue("dep-1", "eph-1", "eph", "eph.preflight", "same-key", map[string]interface{}{}, "0123456789012345678901234567890123456789012345678901234567890123", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Enqueue("dep-1", "eph-1", "eph", "eph.preflight", "same-key", map[string]interface{}{}, "0123456789012345678901234567890123456789012345678901234567890123", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID != b.ID {
+		t.Fatalf("idempotency key produced two commands: %s %s", a.ID, b.ID)
+	}
+}

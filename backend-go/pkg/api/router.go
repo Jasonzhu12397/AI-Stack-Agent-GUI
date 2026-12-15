@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/agentcontrol"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/cni"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/connectors"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/dag"
@@ -27,34 +28,38 @@ import (
 
 // Server holds all Go microservices and HTTP routing handlers.
 type Server struct {
-	Store       *store.Store
-	Policy      *policy.PolicyEngine
-	Metal3      *metal3.Engine
-	Fleet       *fleet.Service
-	Infra       *infra.Service
-	Connectors  *connectors.Registry
-	Telemetry   *telemetry.Collector
-	MCP         *mcp.Registry
-	RateLimiter *RateLimiter
-	Mux         *http.ServeMux
+	Store        *store.Store
+	Policy       *policy.PolicyEngine
+	Metal3       *metal3.Engine
+	Fleet        *fleet.Service
+	Infra        *infra.Service
+	Connectors   *connectors.Registry
+	Telemetry    *telemetry.Collector
+	MCP          *mcp.Registry
+	RateLimiter  *RateLimiter
+	AgentControl *agentcontrol.Service
+	Mux          *http.ServeMux
 }
 
 func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Server {
+	agentControl, _ := agentcontrol.New(os.Getenv("AGENT_CONTROL_STORE_PATH"))
 	srv := &Server{
-		Store:       s,
-		Policy:      policy.NewPolicyEngine(),
-		Metal3:      m3,
-		Fleet:       fleet.New(m3, ""),
-		Infra:       infra.New(""),
-		Connectors:  conn,
-		Telemetry:   telemetry.NewCollector(m3),
-		MCP:         mcp.NewRegistry(),
-		RateLimiter: NewRateLimiter(DefaultRateLimitConfig()),
-		Mux:         http.NewServeMux(),
+		Store:        s,
+		Policy:       policy.NewPolicyEngine(),
+		Metal3:       m3,
+		Fleet:        fleet.New(m3, ""),
+		Infra:        infra.New(""),
+		Connectors:   conn,
+		Telemetry:    telemetry.NewCollector(m3),
+		MCP:          mcp.NewRegistry(),
+		RateLimiter:  NewRateLimiter(DefaultRateLimitConfig()),
+		AgentControl: agentControl,
+		Mux:          http.NewServeMux(),
 	}
 	srv.registerRoutes()
 	srv.registerFleetRoutes()
 	srv.registerInfraRoutes()
+	srv.registerAgentControlRoutes()
 	return srv
 }
 

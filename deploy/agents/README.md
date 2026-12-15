@@ -65,10 +65,12 @@ All three Target replicas share one logical Agent UUID and installation/cluster 
 
 ## Cloud Control database provisioning
 
-The Cloud Control Agent creates its tables on startup. Before Agents can connect, register their identities in `agent_control_agents` and create a deployment record in `agent_control_deployments` with `phase='not_started'`, `sequence=0` and an empty JSON state. The Agent UUID, role, installation UUID and (for Target only) cluster UUID must match the mTLS certificate and Agent environment. Target Agent checkpoints are persisted through `POST /api/v1/agent-control/deployments/checkpoints`; updates are compare-and-swap protected by the current phase/sequence and the active command lease.
+The Go Cloud Control Agent persists agents, deployments, commands and checkpoints in `AGENT_CONTROL_STORE_PATH` (default `.data/agent-control.json`) with atomic replacement. Agents auto-register on their first heartbeat, or an administrator can call `POST /api/v1/agent-control/agents`. A deployment is created with `POST /api/v1/control/deployments`; from then on the broker automatically dispatches the next lifecycle action after each accepted checkpoint. Platform commands use `POST /api/v1/control/commands` and must include a 64-character `approval_digest`; set `AGENT_CONTROL_PLATFORM_KEY` to require `X-Platform-API-Key` on those routes. Target Agent checkpoints are persisted through `POST /api/v1/agent-control/deployments/checkpoints`; updates are compare-and-swap protected by the current phase/sequence and the active command lease.
+
+The broker exposes `/readyz`, heartbeats, command claim, lease renewal, results, checkpoints, and a read-only `GET /api/v1/agent-control/snapshot`. The Python Agent bytes are unchanged: it claims `POST /api/v1/agent-control/commands/claim`, renews through `commands/lease/renew`, persists checkpoints, and reports through `commands/results`. Client certificates are still terminated by the cloud load balancer; the Go process trusts the authenticated proxy and must not be exposed directly to the internet.
 
 The Cloud Control API accepts:
-- `POST /api/v1/agent-control/heartbeats` from registered EPH/Target Agents.
+- `POST /api/v1/agent-control/heartbeats` from registered EPH/Target Agents. Unregistered agents are enrolled on first heartbeat; role mismatches are rejected.
 - `POST /api/v1/agent-control/commands/claim` from registered EPH/Target Agents.
 - `POST /api/v1/agent-control/commands/lease/renew` from the current lease holder.
 - `POST /api/v1/agent-control/commands/results` from the current lease holder.

@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -431,6 +432,70 @@ def sign_artifact(artifact: Path, key_path: Path, output: Path | None = None) ->
     return {"path": str(signature), "sha256": sha256_file(signature)}
 
 
+def asset_sources(url: str) -> list[str]:
+    """Return internal mirror candidates first, then the pinned external URL.
+
+    ``OFFLINE_ASSET_MIRROR_MAP`` is a JSON object of external URL prefix to
+    internal prefix, e.g. ``{"https://dl.k8s.io/": "https://mirror/k8s/"}``.
+    ``OFFLINE_ASSET_INTERNAL_BASE`` is a simpler mirror root that prefixes the
+    original host and path. ``OFFLINE_ASSET_PREFER=external`` skips mirrors.
+    """
+
+    prefer = os.environ.get("OFFLINE_ASSET_PREFER", "auto").strip().lower()
+    if prefer == "external":
+        return [url]
+    candidates: list[str] = []
+    raw_map = os.environ.get("OFFLINE_ASSET_MIRROR_MAP", "").strip()
+    if raw_map:
+        try:
+            mapping = json.loads(raw_map)
+        except ValueError:
+            mapping = {}
+        if isinstance(mapping, dict):
+            for prefix, replacement in mapping.items():
+                if not isinstance(prefix, str) or not isinstance(replacement, str):
+                    continue
+                if url.startswith(prefix) and replacement.strip():
+                    candidates.append(replacement.rstrip("/") + "/" + url[len(prefix):].lstrip("/"))
+    bases = [
+        item.strip().rstrip("/")
+        for item in os.environ.get("OFFLINE_ASSET_INTERNAL_BASES", "").split(",")
+        if item.strip()
+    ]
+    single = os.environ.get("OFFLINE_ASSET_INTERNAL_BASE", "").strip().rstrip("/")
+    if single and single not in bases:
+        bases.insert(0, single)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme and parsed.netloc:
+        for base in bases:
+            candidates.append(f"{base}/{parsed.netloc}/{parsed.path.lstrip('/')}")
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in candidates + [url]:
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
+def _download_verified(url: str, destination: Path, sha256: str, downloader: Callable[[str, Path], None]) -> None:
+    errors: list[str] = []
+    for source in asset_sources(url):
+        try:
+            downloader(source, destination)
+        except Exception as exc:  # noqa: BLE001 - every source falls through
+            errors.append(f"{source}: {type(exc).__name__}")
+            continue
+        if sha256_file(destination) == sha256:
+            if source != url:
+                print(f"[fetch] served from internal mirror {source}", flush=True)
+            return
+        errors.append(f"{source}: sha256 mismatch")
+        destination.unlink(missing_ok=True)
+    detail = "; ".join(errors) if errors else "no source"
+    raise OsImageError(f"OS_IMAGE_ASSET_SOURCE_EXHAUSTED:{url}:{detail}")
+
+
 def _download(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
@@ -492,7 +557,7 @@ def fetch_assets(
         print(f"[fetch] verifying binary {name} {spec['version']}", flush=True)
         destination = assets_dir / "bin" / name
         if not destination.is_file() or sha256_file(destination) != spec["sha256"]:
-            downloader(spec["url"], destination)
+            _download_verified(spec["url"], destination, spec["sha256"], downloader)
         actual = sha256_file(destination)
         if actual != spec["sha256"]:
             raise OsImageError(f"OS_IMAGE_BINARY_DIGEST_MISMATCH:{name}")
@@ -508,7 +573,7 @@ def fetch_assets(
         suffix = ".iso" if base["format"] == "iso" else ".img"
         destination = assets_dir / "base" / f"{profile_name}-{base['codename']}{suffix}"
         if not destination.is_file() or sha256_file(destination) != base["sha256"]:
-            downloader(base["url"], destination)
+            _download_verified(base["url"], destination, base["sha256"], downloader)
         actual = sha256_file(destination)
         if actual != base["sha256"]:
             raise OsImageError("OS_IMAGE_BASE_IMAGE_DIGEST_MISMATCH")

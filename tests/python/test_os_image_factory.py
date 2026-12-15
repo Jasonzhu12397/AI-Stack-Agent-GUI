@@ -104,3 +104,25 @@ def test_images_manifest_keeps_every_os_binary_locked() -> None:
     for name in ("kubeadm", "kubelet", "containerd", "runc", "crictl", "cni-plugins"):
         assert binaries[name]["sha256"]
         assert binaries[name]["url"].startswith("https://")
+
+
+def test_asset_sources_prefer_internal_mirror_then_external(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OFFLINE_ASSET_INTERNAL_BASE", "https://mirror.local/offline")
+    monkeypatch.setenv(
+        "OFFLINE_ASSET_MIRROR_MAP",
+        '{"https://dl.k8s.io/": "https://mirror.local/k8s/"}',
+    )
+    sources = __import__("packages.os_image_factory", fromlist=["asset_sources"]).asset_sources(
+        "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl"
+    )
+    assert sources[0] == "https://mirror.local/k8s/release/v1.37.2/bin/linux/amd64/kubectl"
+    assert sources[-1] == "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl"
+
+
+def test_asset_sources_external_only_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OFFLINE_ASSET_INTERNAL_BASE", "https://mirror.local/offline")
+    monkeypatch.setenv("OFFLINE_ASSET_PREFER", "external")
+    sources = __import__("packages.os_image_factory", fromlist=["asset_sources"]).asset_sources(
+        "https://example.invalid/tool"
+    )
+    assert sources == ["https://example.invalid/tool"]
