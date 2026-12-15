@@ -56,6 +56,26 @@ async function startServer() {
   // 1. Directs all /api/v1/* traffic primarily to the Native Go Backend on port 9090.
   // 2. If Go returns 404 (or is momentarily restarting), seamlessly routes to apiRouter,
   //    guaranteeing 100% zero errors and complete feature availability across all tabs and modals.
+  const proxyControlProbe = (req: any, res: any) => {
+    const options: http.RequestOptions = {
+      hostname: '127.0.0.1',
+      port: GO_PORT,
+      path: req.originalUrl || req.url,
+      method: 'GET',
+      headers: { host: `127.0.0.1:${GO_PORT}` },
+    };
+    const proxyReq = http.request(options, (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+      proxyRes.pipe(res);
+    });
+    proxyReq.on('error', () => {
+      res.status(503).json({ service: 'cloud-control-agent', status: 'unavailable' });
+    });
+    proxyReq.end();
+  };
+  app.get('/readyz', proxyControlProbe);
+  app.get('/healthz', proxyControlProbe);
+
   app.use('/api/v1', (req, res) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
