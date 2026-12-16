@@ -3,7 +3,7 @@ set -euo pipefail
 
 BUNDLE_ROOT="${BUNDLE_ROOT:-/opt/metal3-offline}"
 RELEASE_LOCK="${RELEASE_LOCK:-${BUNDLE_ROOT}/release-lock.json}"
-CNI_MANIFEST="${EPH_CNI_MANIFEST:-${BUNDLE_ROOT}/manifests/eph-cni.yaml}"
+
 CRI_SOCKET="${CRI_SOCKET:-unix:///run/containerd/containerd.sock}"
 POD_CIDR="${EPH_POD_CIDR:-10.244.0.0/16}"
 SERVICE_CIDR="${EPH_SERVICE_CIDR:-10.96.0.0/12}"
@@ -13,19 +13,24 @@ for binary in /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/
   [[ -x "${binary}" ]] || { echo "[ERROR] Required pre-baked binary is missing: ${binary}" >&2; exit 1; }
 done
 [[ -s "${RELEASE_LOCK}" ]] || { echo "[ERROR] Candidate Release Lock is missing: ${RELEASE_LOCK}" >&2; exit 1; }
-[[ -s "${CNI_MANIFEST}" ]] || {
-  echo "[ERROR] Offline EPH CNI manifest is missing: ${CNI_MANIFEST}" >&2
-  echo "A kubeadm control plane without its offline CNI cannot host CAPI, BMO, or CAPM3 controllers." >&2
-  exit 1
-}
-
-KUBERNETES_VERSION="$(python3 - "${RELEASE_LOCK}" <<'PY'
+readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK}" <<'PY'
 import json
 import sys
 lock = json.load(open(sys.argv[1], encoding="utf-8"))
 print(lock["kubernetes_version"])
+print(lock["calico_version"])
 PY
-)"
+)
+KUBERNETES_VERSION="${RELEASE_VALUES[0]}"
+CALICO_VERSION="${RELEASE_VALUES[1]}"
+CALICO_RELEASE_DIR="${BUNDLE_ROOT}/staged-releases/manifests/calico/${CALICO_VERSION}"
+CALICO_OPERATOR_MANIFEST="${CALICO_RELEASE_DIR}/tigera-operator.yaml"
+CALICO_CUSTOM_TEMPLATE="${CALICO_RELEASE_DIR}/custom-resources.yaml"
+[[ -s "${CALICO_OPERATOR_MANIFEST}" && -s "${CALICO_CUSTOM_TEMPLATE}" ]] || {
+  echo "[ERROR] Staged offline Calico ${CALICO_VERSION} manifests are missing." >&2
+  echo "Run metal3_release_manager.py stage and verify before building the EPH OS image." >&2
+  exit 1
+}
 if [[ ! "${KUBERNETES_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "[ERROR] Invalid Kubernetes version in candidate lock: ${KUBERNETES_VERSION}" >&2
   exit 1
@@ -125,11 +130,21 @@ fi
 
 install -m 0600 /etc/kubernetes/admin.conf /etc/kubernetes/eph-admin.conf
 export KUBECONFIG=/etc/kubernetes/admin.conf
-kubectl apply -f "${CNI_MANIFEST}"
+kubectl apply -f "${CALICO_OPERATOR_MANIFEST}"
+kubectl -n tigera-operator rollout status deployment/tigera-operator --timeout=300s
+sed "s/__EPH_POD_CIDR__/${POD_CIDR}/g" "${CALICO_CUSTOM_TEMPLATE}" \
+  > /run/eph-bootstrap/calico-custom-resources.yaml
+if grep -q "__EPH_POD_CIDR__" /run/eph-bootstrap/calico-custom-resources.yaml; then
+  echo "[ERROR] Calico Pod CIDR placeholder was not rendered." >&2
+  exit 1
+fi
+kubectl apply -f /run/eph-bootstrap/calico-custom-resources.yaml
+kubectl -n calico-system rollout status daemonset/calico-node --timeout=600s
+kubectl -n calico-system rollout status deployment/calico-kube-controllers --timeout=600s
 NODE_NAME="$(hostname)"
 kubectl wait --for=condition=Ready "node/${NODE_NAME}" --timeout=300s
 kubectl taint nodes "${NODE_NAME}" node-role.kubernetes.io/control-plane- 2>/dev/null || true
 kubectl label node "${NODE_NAME}" node-role.kubernetes.io/bootstrap=true --overwrite
 kubectl get nodes -o wide
 
-echo "[EPH bootstrap][READY] Single-node EPH Kubernetes ${KUBERNETES_VERSION} is Ready with the selected offline CNI."
+echo "[EPH bootstrap][READY] Single-node EPH Kubernetes ${KUBERNETES_VERSION} is Ready with Calico ${CALICO_VERSION}."
