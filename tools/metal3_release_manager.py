@@ -143,6 +143,19 @@ def latest_stable(releases: list[dict[str, Any]], minor: str | None = None) -> d
     return max(candidates, key=lambda item: version_tuple(item["tag"]))
 
 
+def latest_release_for_minor(
+    releases: list[dict[str, Any]], minor: str, allow_prerelease: bool
+) -> dict[str, Any]:
+    candidates = [
+        item for item in releases
+        if version_minor(item["tag"]) == minor
+        and (item["stable"] or allow_prerelease)
+    ]
+    if not candidates:
+        raise ReleaseError(f"no release found for minor {minor}")
+    return max(candidates, key=lambda item: version_tuple(item["tag"]))
+
+
 def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: bool) -> dict[str, Any]:  # noqa: E501
     for release in releases:
         if release["tag"] == tag:
@@ -321,14 +334,26 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     all_releases = {component: list_releases(component) for component in REPOSITORIES}
     support_windows = get_support_windows()
     capi_k8s_matrix = get_capi_k8s_matrix()
-    capm3_default = latest_in_supported_window(all_releases["capm3"], support_windows["capm3"])
-    capm3_minor = version_minor(capm3_default["tag"])
+    capm3_default = latest_in_supported_window(
+        all_releases["capm3"], support_windows["capm3"]
+    )
+    capm3_tag = args.capm3 or capm3_default["tag"]
+    capm3_minor = version_minor(capm3_tag)
+    bmo_minor = f"0.{version_tuple(capm3_tag)[1]}"
     defaults = {
-        "capm3": capm3_default["tag"],
-        "ipam": latest_stable(all_releases["ipam"], capm3_minor)["tag"],
-        "bmo": latest_stable(all_releases["bmo"], f"0.{capm3_minor.split('.')[1]}")["tag"],
-        "capi": latest_stable(all_releases["capi"], capm3_minor)["tag"],
-        "ironic": latest_in_supported_window(all_releases["ironic"], support_windows["ironic"])["tag"],  # noqa: E501
+        "capm3": capm3_tag,
+        "ipam": latest_release_for_minor(
+            all_releases["ipam"], capm3_minor, args.allow_prerelease
+        )["tag"],
+        "bmo": latest_release_for_minor(
+            all_releases["bmo"], bmo_minor, args.allow_prerelease
+        )["tag"],
+        "capi": latest_release_for_minor(
+            all_releases["capi"], capm3_minor, args.allow_prerelease
+        )["tag"],
+        "ironic": latest_in_supported_window(
+            all_releases["ironic"], support_windows["ironic"]
+        )["tag"],
     }
     selected = {key: getattr(args, key) or value for key, value in defaults.items()}
     releases = {
