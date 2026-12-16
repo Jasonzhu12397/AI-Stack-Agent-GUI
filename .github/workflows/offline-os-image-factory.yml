@@ -69,7 +69,8 @@ jobs:
           STAGE
       - name: Build Offline Agent OCI Archive
         run: |
-          mkdir -p deploy/metal3-offline/images deploy/offline/assets/bin
+          mkdir -p deploy/metal3-offline/images deploy/offline/assets/bin deploy/offline/assets/wheels
+          python3 -m pip download --only-binary=:all: --dest deploy/offline/assets/wheels             "httpx>=0.27,<1.0" "pydantic>=2.8,<3.0" "PyYAML>=6.0,<7.0" "Jinja2>=3.1,<4.0"
           cp deploy/metal3-offline/k8s-bins/clusterctl deploy/offline/assets/bin/clusterctl
           cp deploy/metal3-offline/k8s-bins/kubectl deploy/offline/assets/bin/kubectl
           docker build -t registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0             -f deploy/offline/Dockerfile.eph-agent .
