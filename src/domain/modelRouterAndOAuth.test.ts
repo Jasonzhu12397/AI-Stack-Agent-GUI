@@ -218,8 +218,10 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
   const adminCfg = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
     client_id: 'gh_client_public_123',
     scopes: ['repo', 'read:user'],
+    client_secret: 'must_never_be_persisted_or_returned',
   });
   assert.equal(adminCfg.ok, true);
+  assert.equal(JSON.stringify(adminCfg).includes('must_never_be_persisted_or_returned'), false);
 
   // RBAC: AUDITOR and revoked principals cannot initiate OAuth
   const auditorBlocked = mgr.createAuthorizationUrl(AUDITOR_PRINCIPAL, 'github_repo_connector', origin, {});
@@ -227,8 +229,18 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
   const revokedBlocked = mgr.createAuthorizationUrl(REVOKED_PRINCIPAL, 'github_repo_connector', origin, {});
   assert.equal(revokedBlocked.ok, false);
 
-  // Valid PKCE authorization URL
-  const authInit = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'github_repo_connector', origin, {});
+  // Plugin authorization must fail closed until both server-side credentials exist.
+  const missingPluginSecret = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'github_repo_connector', origin, {});
+  assert.equal(missingPluginSecret.ok, false);
+  if (!missingPluginSecret.ok) {
+    assert.equal(missingPluginSecret.status, 412);
+    assert.ok(missingPluginSecret.details?.required_env?.includes('GITHUB_OAUTH_CLIENT_SECRET'));
+  }
+
+  // Valid PKCE authorization URL requires the server-side Client Secret.
+  const authInit = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'github_repo_connector', origin, {
+    GITHUB_OAUTH_CLIENT_SECRET: 'gh_secret_keep_on_server',
+  });
   assert.equal(authInit.ok, true);
   if (!authInit.ok) throw new Error('expected authInit ok');
 
