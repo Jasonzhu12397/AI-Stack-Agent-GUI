@@ -2740,10 +2740,9 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         {/* Tab: Unified K8s / Pod / VM Image Center */}
         <button
           onClick={() => {
+            setActiveSubTab('images');
             if (onNavigateWorkspaceTab) {
               onNavigateWorkspaceTab('metal3-images');
-            } else {
-              setActiveSubTab('images');
             }
           }}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
@@ -6475,8 +6474,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
           onQuickDeployPod={(img) => {
             setPrefillPodImage(img);
             pendingJumpRef.current = 'hybrid-pools';
+            setActiveSubTab('hybrid-pools');
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
-            else setActiveSubTab('hybrid-pools');
           }}
           onInspectDeployedTarget={(target) => {
             if (target === 'BAREMETAL_OS') {
@@ -6484,13 +6483,13 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
             }
             const nextSub = target === 'BAREMETAL_OS' ? 'cluster' : target === 'KUBEVIRT_VM' ? 'kubevirt' : 'hybrid-pools';
             pendingJumpRef.current = nextSub;
+            setActiveSubTab(nextSub);
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
-            else setActiveSubTab(nextSub);
           }}
           onOpenNetworkLld={() => {
             pendingJumpRef.current = 'multicni';
+            setActiveSubTab('multicni');
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
-            else setActiveSubTab('multicni');
           }}
         />
       )}
