@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import os
 import re
@@ -512,66 +513,68 @@ def _inventory_digest(identities: list[dict[str, str]]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _ensure_target_kubeconfig() -> str:
-    configured = os.environ.get("CAPI_PIVOT_TARGET_KUBECONFIG") or os.environ.get("KUBECONFIG")
+def _ensure_target_kubeconfig(payload: dict[str, Any]) -> str:
+    configured = os.environ.get("CAPI_PIVOT_TARGET_KUBECONFIG")
     if configured:
         configured_path = Path(configured)
         if not configured_path.is_file():
             raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_MISSING")
         return str(configured_path)
-    path = TARGET_KUBECONFIG_PATH
-    if path.is_file():
-        return str(path)
-    host = os.environ.get("KUBERNETES_SERVICE_HOST")
-    port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
-    token_path = SERVICE_ACCOUNT_DIR / "token"
-    ca_path = SERVICE_ACCOUNT_DIR / "ca.crt"
+
+    secret_name = payload.get("target_kubeconfig_secret") or os.environ.get(
+        "CAPI_PIVOT_TARGET_KUBECONFIG_SECRET"
+    )
+    namespace = payload.get("namespace") or os.environ.get(
+        "CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_NAMESPACE"
+    )
+    if not isinstance(secret_name, str) or not secret_name.strip():
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_REQUIRED")
+    if not isinstance(namespace, str) or not namespace.strip():
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_NAMESPACE_REQUIRED")
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?", secret_name):
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_INVALID")
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?", namespace):
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_NAMESPACE_INVALID")
+
     try:
-        port_number = int(port)
-    except (TypeError, ValueError) as exc:
-        raise CapiPivotError(
-            "CAPI_PIVOT_TARGET_IN_CLUSTER_CREDENTIALS_UNAVAILABLE"
-        ) from exc
-    if (
-        not isinstance(host, str)
-        or not host
-        or any(character.isspace() or character in "/?#" for character in host)
-        or not 1 <= port_number <= 65535
-        or not token_path.is_file()
-        or not ca_path.is_file()
-    ):
-        raise CapiPivotError("CAPI_PIVOT_TARGET_IN_CLUSTER_CREDENTIALS_UNAVAILABLE")
-    server_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
-    document = {
-        "apiVersion": "v1",
-        "kind": "Config",
-        "clusters": [{
-            "name": "target-in-cluster",
-            "cluster": {
-                "server": f"https://{server_host}:{port_number}",
-                "certificate-authority": str(ca_path),
-            },
-        }],
-        "users": [{
-            "name": "target-agent",
-            "user": {"tokenFile": str(token_path)},
-        }],
-        "contexts": [{
-            "name": "target-agent@target-in-cluster",
-            "context": {
-                "cluster": "target-in-cluster",
-                "user": "target-agent",
-            },
-        }],
-        "current-context": "target-agent@target-in-cluster",
-    }
+        completed = subprocess.run(
+            [
+                "kubectl",
+                "--kubeconfig",
+                os.environ.get("KUBECONFIG", ""),
+                "-n",
+                namespace,
+                "get",
+                "secret",
+                secret_name,
+                "-o",
+                "json",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_READ_FAILED") from exc
+    if completed.returncode != 0:
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_NOT_READY")
+    try:
+        secret = json.loads(completed.stdout)
+        encoded = secret.get("data", {}).get("value")
+        if not isinstance(encoded, str) or not encoded:
+            raise ValueError("CAPI kubeconfig secret data.value is missing")
+        kubeconfig_bytes = base64.b64decode(encoded, validate=True)
+        if not kubeconfig_bytes.strip():
+            raise ValueError("CAPI kubeconfig secret is empty")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_INVALID") from exc
+
+    path = TARGET_KUBECONFIG_PATH
     temporary_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path.write_text(
-            yaml.safe_dump(document, sort_keys=False),
-            encoding="utf-8",
-        )
+        temporary_path.write_bytes(kubeconfig_bytes)
         temporary_path.chmod(0o600)
         temporary_path.replace(path)
     except OSError as exc:
@@ -605,7 +608,7 @@ def _validate_pivot_inputs(command: dict[str, Any]) -> tuple[dict[str, Any], str
     source = os.environ.get("CAPI_PIVOT_SOURCE_KUBECONFIG", "")
     if not Path(source).is_file():
         raise CapiPivotError("CAPI_PIVOT_SOURCE_KUBECONFIG_MISSING")
-    target = _ensure_target_kubeconfig()
+    target = _ensure_target_kubeconfig(payload)
     return payload, source, target
 
 
