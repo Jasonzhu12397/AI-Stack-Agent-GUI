@@ -874,6 +874,36 @@ test('PluginOAuthManager: Feishu uses app_id authorization and app_access_token 
   assert.equal(callback.ok, true);
   assert.equal(requested.length, 2);
   assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'feishu_enterprise'), true);
+
+  const refreshFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url);
+    if (target.endsWith('/auth/v3/app_access_token/internal')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ app_access_token: 'app_access_refresh_token' }),
+      } as unknown as Response;
+    }
+    assert.equal(target, 'https://open.feishu.cn/open-apis/authen/v1/oidc/refresh_access_token');
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer app_access_refresh_token');
+    const body = JSON.parse(String(init?.body || '{}'));
+    assert.equal(body.grant_type, 'refresh_token');
+    assert.equal(body.refresh_token, 'feishu_user_refresh_token');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: 0,
+        data: {
+          access_token: 'feishu_refreshed_access_token',
+          refresh_token: 'feishu_rotated_refresh_token',
+          expires_in: 7200,
+        },
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+  const refreshed = await mgr.refreshToken(DEV_PRINCIPAL, 'feishu_enterprise', { env, fetchImpl: refreshFetch });
+  assert.equal(refreshed.ok, true);
 });
 
 
