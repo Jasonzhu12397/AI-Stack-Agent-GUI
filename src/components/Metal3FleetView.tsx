@@ -1904,7 +1904,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       .filter((n) => Number.isFinite(n) && n > 0);
     const avgPower = powerValues.length ? Math.round(powerValues.reduce((a, b) => a + b, 0) / powerValues.length) : 0;
     const gpuValues = hosts.map((h) => {
-      const raw = String(h.hardware?.gpus || '');
+      const raw = String(h.hardware?.gpus || (h.hardware as any)?.gpu_model || '');
       const match = raw.match(/(\d+)\s*x/i);
       return match ? Number(match[1]) : 0;
     });
