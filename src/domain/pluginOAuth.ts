@@ -254,6 +254,7 @@ export class PluginOAuthManager {
   private tokenVault: Map<string, StoredOAuthToken> = new Map();
   private persistFilePath: string | null;
   private encryptedTokenVaultUnavailable = false;
+  private opaqueEncryptedTokenVault: Record<string, any> | null = null;
   private refreshInFlight = new Map<string, Promise<{ ok: true; expires_at?: string } | { ok: false; status: number; code: string; message: string }>>();
   public lastSavedAt: string | null = null;
 
@@ -296,10 +297,12 @@ export class PluginOAuthManager {
       const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
       const data = JSON.parse(raw) as Record<string, any>;
       if (!data || typeof data !== 'object') return;
+      let hadLegacyClientSecret = false;
       if (data.clientOverrides && typeof data.clientOverrides === 'object') {
         for (const [k, value] of Object.entries(data.clientOverrides)) {
           if (!value || typeof value !== 'object') continue;
           const v = value as Record<string, any>;
+          if (Object.prototype.hasOwnProperty.call(v, 'client_secret')) hadLegacyClientSecret = true;
           this.clientOverrides.set(k, {
             client_id: String(v.client_id || ''),
             auth_url: typeof v.auth_url === 'string' ? v.auth_url : undefined,
@@ -319,6 +322,7 @@ export class PluginOAuthManager {
           const key = this.getTokenEncryptionKey();
           if (!key) {
             this.encryptedTokenVaultUnavailable = true;
+            this.opaqueEncryptedTokenVault = storedVault as Record<string, any>;
           } else {
             const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(storedVault.iv, 'base64'));
             decipher.setAuthTag(Buffer.from(storedVault.tag, 'base64'));
@@ -343,6 +347,7 @@ export class PluginOAuthManager {
           this.saveToDisk();
         }
       }
+      if (hadLegacyClientSecret) this.saveToDisk();
       this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
     } catch {
       // Ignore corrupt or undecryptable WAL data without exposing token material.
@@ -350,14 +355,16 @@ export class PluginOAuthManager {
   }
 
   public saveToDisk(): void {
-    if (!this.persistFilePath || this.encryptedTokenVaultUnavailable) return;
+    if (!this.persistFilePath || (this.encryptedTokenVaultUnavailable && !this.opaqueEncryptedTokenVault)) return;
     try {
       fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
       const nowIso = new Date().toISOString();
       const overridesObj: Record<string, OAuthClientOverride> = {};
       for (const [k, v] of this.clientOverrides.entries()) overridesObj[k] = v;
       let tokenVault: Record<string, any>;
-      if (this.tokenVault.size === 0) {
+      if (this.encryptedTokenVaultUnavailable && this.opaqueEncryptedTokenVault) {
+        tokenVault = this.opaqueEncryptedTokenVault;
+      } else if (this.tokenVault.size === 0) {
         tokenVault = { encrypted: true, empty: true };
       } else {
         const key = this.getTokenEncryptionKey();
