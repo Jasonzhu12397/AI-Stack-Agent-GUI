@@ -3671,13 +3671,53 @@ func verifyOfflineReleaseBundle() map[string]interface{} {
 		}
 	}
 	verified := len(missing) == 0 && len(drift) == 0
+
+	// A provider tree alone is not an air-gapped bundle. The OS image must also
+	// carry every OCI archive the target node will import; otherwise the node
+	// boots, reaches registry.metal3.local:5000 and fails on an empty registry.
+	manifestRaw, manifestErr := os.ReadFile(filepath.Join(bundle, "offline-images-manifest.json"))
+	missingImages := make([]string, 0)
+	totalImages := 0
+	if manifestErr != nil {
+		missingImages = append(missingImages, "offline-images-manifest.json")
+	} else {
+		var manifest struct {
+			Images []struct {
+				Name     string `json:"name"`
+				Tarball  string `json:"tarball"`
+				Required bool   `json:"required"`
+			} `json:"images"`
+		}
+		if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+			missingImages = append(missingImages, "offline-images-manifest.json is invalid")
+		}
+		for _, image := range manifest.Images {
+			totalImages++
+			if _, err := os.Stat(filepath.Join(bundle, image.Tarball)); err != nil {
+				missingImages = append(missingImages, image.Name+" ("+image.Tarball+")")
+			}
+		}
+	}
+	airGappedReady := verified && len(missingImages) == 0 && totalImages > 0
+	checks := []map[string]interface{}{
+		{"name": "release-lock", "passed": true, "detail": "Release Lock pins Kubernetes, CAPI, CAPM3, IPAM and BMO"},
+		{"name": "provider-tree", "passed": len(missing) == 0, "detail": fmt.Sprintf("%d provider files present", len(required)-len(missing))},
+		{"name": "clusterctl-pins", "passed": len(drift) == 0, "detail": "clusterctl.yaml references the active lock versions"},
+		{"name": "image-archives", "passed": len(missingImages) == 0 && totalImages > 0, "detail": fmt.Sprintf("%d/%d declared OCI archives present", totalImages-len(missingImages), totalImages)},
+	}
 	return map[string]interface{}{
-		"verified": verified,
+		"verified":            verified,
+		"air_gapped_ready":    airGappedReady,
+		"simulation_baseline": false,
+		"checked_at":          time.Now().UTC().Format(time.RFC3339),
+		"total_files":         len(required) + totalImages,
+		"checks":              checks,
 		"release_lock": map[string]string{
 			"cluster_api": capi, "capm3": capm3, "ipam": ipam, "bmo": bmo,
 		},
-		"missing_files": missing,
-		"version_drift": drift,
+		"missing_files":  missing,
+		"missing_images": missingImages,
+		"version_drift":  drift,
 	}
 }
 

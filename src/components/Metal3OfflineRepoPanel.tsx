@@ -492,33 +492,41 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
           </div>
         </div>
 
-        {report && (
+        {report && (() => {
+          const airGappedReady = report.air_gapped_ready ?? report.verified;
+          const missingImages = report.missing_images ?? [];
+          return (
           <div
             className={`p-3.5 rounded-lg border text-xs space-y-2 ${
-              report.verified
+              airGappedReady
                 ? 'border-emerald-200 bg-emerald-50 text-[#00875A]'
                 : 'border-amber-200 bg-amber-50 text-amber-800'
             }`}
           >
             <div className="flex items-center justify-between">
               <div className="font-semibold flex items-center gap-1.5">
-                {report.verified ? (
+                {airGappedReady ? (
                   <CheckCircle2 className="w-4 h-4 text-[#00A971]" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-amber-600" />
                 )}
                 <span>
-                  {report.verified
+                  {airGappedReady
                     ? isZh
-                      ? `离线校验通过：共检查 ${report.total_files} 个仓库部署产物，0 处 git clone，EPH-Live OS / Target OS 预置 kubeadm/kubelet 与 CAPI 就绪`
-                      : `Air-gap checks passed: ${report.total_files} bundled artifacts verified, 0 git clone calls, EPH & Target OS pre-baked binaries + CAPI ready`
+                      ? `离线校验通过：共检查 ${report.total_files} 个仓库部署产物，镜像归档与 CAPI 就绪`
+                      : `Air-gap checks passed: ${report.total_files} bundled artifacts and image archives verified`
                     : isZh
-                      ? '部分离线校验项未通过'
-                      : 'Some offline readiness checks failed'}
+                      ? `离线未就绪：${missingImages.length > 0 ? `${missingImages.length} 个 OCI 镜像归档缺失` : '部分离线校验项未通过'}`
+                      : `Air gap not ready: ${missingImages.length > 0 ? `${missingImages.length} OCI archives are missing` : 'some checks failed'}`}
                 </span>
               </div>
               <span className="font-mono text-[10px] opacity-80">{report.checked_at}</span>
             </div>
+            {missingImages.length > 0 && (
+              <div className="text-[11px] text-amber-800 font-mono break-all">
+                {missingImages.slice(0, 6).join(', ')}{missingImages.length > 6 ? ` … +${missingImages.length - 6}` : ''}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {report.checks.map((chk) => (
                 <div key={chk.name} className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-start gap-2">
@@ -531,7 +539,8 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
               ))}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Metal3 Source-to-Offline & Zero-GitHub clusterctl Pipeline */}

@@ -69,6 +69,12 @@ export interface Metal3SourceBuildPlan {
 
 export interface OfflineRepoVerificationReport {
   verified: boolean;
+  air_gapped_ready?: boolean;
+  missing_images?: string[];
+  version_drift?: string[];
+  air_gapped_ready?: boolean;
+  missing_images?: string[];
+  version_drift?: string[];
   simulation_baseline: true;
   checked_at: string;
   repo_root_mode: 'SELF_CONTAINED_REPO';
