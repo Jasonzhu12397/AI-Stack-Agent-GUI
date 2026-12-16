@@ -1,0 +1,54 @@
+{
+  "schema_version": "metal3.release-catalog/v1",
+  "verified_at": "2026-12-16",
+  "selection_policy": {
+    "default_channel": "latest-supported-stable",
+    "allow_exact_version_override": true,
+    "allow_prerelease_for_lab_only": true,
+    "require_explicit_compatibility_validation": true,
+    "never_auto_promote_unverified_release": true,
+    "source_of_truth": [
+      "https://book.metal3.io/version_support.html",
+      "https://cluster-api.sigs.k8s.io/reference/versions",
+      "https://cluster-api.sigs.k8s.io/reference/releases/releases.html",
+      "https://kubernetes.io/releases/"
+    ]
+  },
+  "recommended_stable_baseline": {
+    "kubernetes": "v1.37.4",
+    "cluster_api": "v1.14.5",
+    "clusterctl": "v1.14.5",
+    "capm3": "v1.14.3",
+    "ipam": "v1.14.3",
+    "bmo": "v0.14.3",
+    "ironic": "v39.0.1",
+    "status": "UPSTREAM_RELEASES_FOUND_COMPATIBILITY_PLAN_ONLY_NOT_STAGED_OR_E2E_TESTED"
+  },
+  "supported_minor_windows": {
+    "capm3": ["1.14", "1.13"],
+    "ipam": ["1.14", "1.13"],
+    "bmo": ["0.14", "0.13"],
+    "ironic_by_bmo_minor": {
+      "0.14": ["39", "38", "37"],
+      "0.13": ["38", "37", "35"]
+    }
+  },
+  "compatibility_rules": {
+    "capm3_and_ipam_release_minor_must_match": true,
+    "capi_and_capm3_release_minor_must_match_for_tested_metal3_release_train": true,
+    "bmo_minor_must_match_capm3_minor_with_zero_major": true,
+    "kubernetes_1.37": {
+      "minimum_capi": {
+        "1.14": "v1.14.1",
+        "1.15": "v1.15.0"
+      }
+    }
+  },
+  "upstream_repositories": {
+    "capi": "https://github.com/kubernetes-sigs/cluster-api",
+    "capm3": "https://github.com/metal3-io/cluster-api-provider-metal3",
+    "ipam": "https://github.com/metal3-io/ip-address-manager",
+    "bmo": "https://github.com/metal3-io/baremetal-operator",
+    "ironic": "https://github.com/metal3-io/ironic-image"
+  }
+}
