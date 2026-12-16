@@ -279,15 +279,34 @@ def discover() -> dict[str, Any]:
         "capi_kubernetes_compatibility": get_capi_k8s_matrix(),
         "components": {},
     }
+    all_releases = {
+        component: list_releases(component) for component in REPOSITORIES
+    }
+    capm3_train = version_minor(
+        latest_in_supported_window(
+            all_releases["capm3"], support_windows["capm3"]
+        )["tag"]
+    )
     for component in REPOSITORIES:
-        releases = list_releases(component)
+        releases = all_releases[component]
         stable = [item for item in releases if item["stable"]]
         supported_minor = support_windows.get(component)
-        supported = [item for item in stable if supported_minor is None or version_minor(item["tag"]) in supported_minor]  # noqa: E501
+        supported = [
+            item for item in stable
+            if supported_minor is None or version_minor(item["tag"]) in supported_minor
+        ]
+        compatible_capi = [
+            item for item in stable
+            if version_minor(item["tag"]) == capm3_train
+        ] if component == "capi" else []
         result["components"][component] = {
             "repository": REPOSITORIES[component],
             "latest_stable": max(stable, key=lambda x: version_tuple(x["tag"]))["tag"] if stable else None,  # noqa: E501
             "latest_supported_stable": max(supported, key=lambda x: version_tuple(x["tag"]))["tag"] if supported else None,  # noqa: E501
+            "latest_capm3_train_compatible_stable": (
+                max(compatible_capi, key=lambda x: version_tuple(x["tag"]))["tag"]
+                if compatible_capi else None
+            ),
             "releases": [
                 {k: item[k] for k in ("tag", "stable", "published_at", "html_url", "assets")}
                 for item in sorted(releases, key=lambda x: version_tuple(x["tag"]), reverse=True)
