@@ -62,7 +62,10 @@ func bmcCredentialsFromEnv() (*bmcCredentials, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read METAL3_BMC_CA_FILE: %w", err)
 		}
-		rootCAs = x509.NewCertPool()
+		rootCAs, err = x509.SystemCertPool()
+		if err != nil || rootCAs == nil {
+			rootCAs = x509.NewCertPool()
+		}
 		if !rootCAs.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("METAL3_BMC_CA_FILE contains no valid certificates")
 		}
