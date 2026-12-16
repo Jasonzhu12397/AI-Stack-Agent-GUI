@@ -9,15 +9,13 @@ import yaml
 from tools.metal3_lab_readiness import build_report
 
 
-def test_lab_contract_workflow_runs_existing_test_file() -> None:
-    workflow_path = Path(".github/workflows/metal3-lab-contract.yml")
+def test_ci_runs_the_current_metal3_readiness_contract_suite() -> None:
+    workflow_path = Path(".github/workflows/ci.yml")
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["contract"]["steps"]
-    test_step = next(step for step in steps if step.get("name") == "Workflow contract tests")
-    command = test_step["run"]
-    assert "tests/test_metal3_lab_contract_workflow.py" in command
-    assert "tests/test_metal3_lab_workflow_contract.py" not in command
-    assert Path("tests/test_metal3_lab_contract_workflow.py").is_file()
+    steps = workflow["jobs"]["agents"]["steps"]
+    test_step = next(step for step in steps if step.get("name") == "Agent Python test suite")
+    assert "python -m pytest -q tests/python" in test_step["run"]
+    assert Path(__file__).is_file()
 
 
 def test_readiness_report_fails_closed_when_kubeconfigs_are_missing(tmp_path: Path) -> None:
