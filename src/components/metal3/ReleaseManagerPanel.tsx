@@ -55,6 +55,8 @@ export default function ReleaseManagerPanel({
   const [busy, setBusy] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
+  const [binaryMirror, setBinaryMirror] = useState<string>('');
+  const [staged, setStaged] = useState<any>(null);
   const [versions, setVersions] = useState<Record<string, string>>({
     kubernetes: '',
     capi: '',
@@ -145,6 +147,20 @@ export default function ReleaseManagerPanel({
       }
     });
 
+  const handleStage = () =>
+    runAction('stage', async () => {
+      const res = await safeJsonFetch('/api/v1/metal3/releases/stage', {
+        method: 'POST',
+        body: JSON.stringify({ ...requestPayload(), binary_mirror: binaryMirror.trim() }),
+      });
+      if (!res?.success) {
+        setStaged(res?.data || null);
+        throw new Error(res?.error || 'Offline asset staging failed');
+      }
+      setStaged(res.data);
+      setNotice(zh ? '离线资产已下载、校验并暂存；现在可以构建该 Kubernetes 版本的 OS 镜像。' : 'Offline assets downloaded, verified and staged; the OS image for this Kubernetes version can now be built.');
+    });
+
   const handleActivate = () =>
     runAction('activate', async () => {
       const res = await safeJsonFetch('/api/v1/metal3/releases/activate', {
@@ -230,6 +246,13 @@ export default function ReleaseManagerPanel({
             {busy === 'activate' ? '…' : zh ? '激活 Release Lock' : 'Activate lock'}
           </button>
           <button
+            onClick={handleStage}
+            disabled={Boolean(busy) || plan?.status === 'INCOMPATIBLE'}
+            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-50 cursor-pointer"
+          >
+            {busy === 'stage' ? (zh ? '下载校验中…' : 'Staging…') : zh ? '下载并暂存离线资产' : 'Stage offline assets'}
+          </button>
+          <button
             onClick={handleRollback}
             disabled={Boolean(busy) || !active?.exists}
             className="px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
@@ -241,6 +264,23 @@ export default function ReleaseManagerPanel({
 
       {error && <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded p-2">{error}</div>}
       {notice && <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">{notice}</div>}
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+            {zh ? '内网 K8s 二进制镜像源（可选）' : 'Internal K8s binary mirror (optional)'}
+          </span>
+          <input
+            value={binaryMirror}
+            onChange={(event) => setBinaryMirror(event.target.value)}
+            placeholder="http://mirror.internal/kubernetes"
+            className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
+          />
+          <span className="text-[10px] text-slate-500">
+            {zh ? '留空时按内置镜像源顺序回退，最后才访问上游 dl.k8s.io。' : 'Blank uses the built-in mirror order and only falls back to upstream dl.k8s.io last.'}
+          </span>
+        </label>
+       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
         {input('kubernetes', 'Kubernetes')}
@@ -310,6 +350,18 @@ export default function ReleaseManagerPanel({
           )}
         </div>
       </div>
+
+      {staged && (
+        <div className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded p-2 space-y-1">
+          <div className="font-semibold">
+            {zh ? '暂存结果：' : 'Staged: '}
+            {staged.state || '—'} · {zh ? '二进制' : 'binaries'} {staged.binaries?.length || 0} · {zh ? '清单' : 'manifests'} {staged.manifests?.length || 0}
+          </div>
+          {(staged.warnings || []).map((warning: string) => (
+            <div key={warning} className="text-amber-700">{warning}</div>
+          ))}
+        </div>
+      )}
 
       {discovery?.updated_at && (
         <div className="text-[10px] font-mono text-slate-500">

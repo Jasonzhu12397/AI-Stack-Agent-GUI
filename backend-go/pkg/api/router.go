@@ -2754,6 +2754,32 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/stage", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "Release/Stage", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result, err := s.Metal3.StageRelease(req)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]interface{}{"success": false, "error": err.Error(), "data": result})
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "CONFIG_UPDATED",
+			TargetResource: "Release/StagedBundle",
+			Summary:        "Staged and verified offline Kubernetes binaries and provider manifests from the Release Manager",
+			Status:         "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	// First-boot bootstrap callback API. The per-host token is the capability;
 	// booted bare-metal hosts cannot present a browser session.
 	s.Mux.HandleFunc("POST /api/v1/metal3/bootstrap/{token}/status", func(w http.ResponseWriter, r *http.Request) {
