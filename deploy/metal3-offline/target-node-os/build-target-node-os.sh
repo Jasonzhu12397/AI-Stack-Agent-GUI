@@ -40,7 +40,7 @@ for role in control-plane pool1 pool2; do
   "qemu_guest_agent_required": false,
   "prebaked_binaries": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl"],
   "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "8021q"],
-  "systemd_units": ["containerd.service", "kubelet.service", "chrony.service", "cloud-init.service", "target-agent.service"],
+  "systemd_units": ["containerd.service", "kubelet.service", "chrony.service", "cloud-init.service", ],
   "node_files_sha256": "deploy/metal3-offline/node-files/SHA256SUMS",
   "cluster_api_repo": "file:///opt/metal3/offline-repo/cluster-api",
   "clusterctl_config": "/etc/cluster-api/clusterctl.yaml",
