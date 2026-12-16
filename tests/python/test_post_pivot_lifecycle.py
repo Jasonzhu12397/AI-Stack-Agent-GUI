@@ -163,7 +163,6 @@ def test_scale_pools_refuses_an_unknown_pool_before_any_patch():
 
 
 def test_capi_pivot_propagates_lease_lost_event_to_kubectl_reads(tmp_path, monkeypatch):
-    from threading import Event
     from apps.target_agent import capi_pivot
 
     source_kc = tmp_path / "source.kubeconfig"
