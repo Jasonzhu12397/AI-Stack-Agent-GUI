@@ -29,7 +29,7 @@ func TestRuntimeConfigEncryptsSecretsAndAppliesEnvironment(t *testing.T) {
 		BMCPassword:        "bmc-secret",
 		TargetKubeAPI:      "https://10.250.0.20:6443",
 		TargetKubeToken:    "kube-secret-token",
-		TargetKubeInsecure: true,
+		TargetKubeInsecure: false,
 	})
 	if err != nil {
 		t.Fatalf("save runtime config: %v", err)
@@ -56,7 +56,7 @@ func TestRuntimeConfigEncryptsSecretsAndAppliesEnvironment(t *testing.T) {
 	if os.Getenv("IRONIC_ENDPOINT") != "http://10.240.10.20:6385/v1" || os.Getenv("IRONIC_PASSWORD") != "ironic-secret" {
 		t.Fatalf("runtime config was not applied to the environment")
 	}
-	if os.Getenv("OMNI_KUBE_API") != "https://10.250.0.20:6443" || os.Getenv("OMNI_KUBE_TOKEN") != "kube-secret-token" || os.Getenv("OMNI_KUBE_INSECURE") != "true" {
+	if os.Getenv("OMNI_KUBE_API") != "https://10.250.0.20:6443" || os.Getenv("OMNI_KUBE_TOKEN") != "kube-secret-token" {
 		t.Fatalf("target Kubernetes config was not applied to the environment")
 	}
 
@@ -115,5 +115,32 @@ func TestSaveTargetKubeAccessPreservesOtherRuntimeSettings(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "ephemeral-target-token") {
 		t.Fatalf("target token leaked in plaintext: %s", raw)
+	}
+}
+
+
+func TestRuntimeConfigRejectsInsecureTargetKubeTLS(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("METAL3_RUNTIME_CONFIG_PATH", filepath.Join(dir, "config.json"))
+	t.Setenv("METAL3_RUNTIME_KEY_PATH", filepath.Join(dir, "config.key"))
+	_, err := SaveRuntimeConfig(RuntimeConfigInput{
+		ExecutionMode:      "simulation",
+		TargetKubeAPI:      "https://10.250.0.20:6443",
+		TargetKubeToken:    "test-token",
+		TargetKubeInsecure: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "target_kube_ca_file") {
+		t.Fatalf("expected insecure target TLS to be rejected, got %v", err)
+	}
+}
+
+func TestSaveTargetKubeAccessRejectsInsecureTLS(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("METAL3_RUNTIME_CONFIG_PATH", filepath.Join(dir, "config.json"))
+	t.Setenv("METAL3_RUNTIME_KEY_PATH", filepath.Join(dir, "config.key"))
+	t.Setenv("METAL3_CONFIG_ENCRYPTION_KEY", "")
+	err := SaveTargetKubeAccess("https://10.250.0.20:6443", "test-token", "", true)
+	if err == nil || !strings.Contains(err.Error(), "CA certificate") {
+		t.Fatalf("expected insecure target access to be rejected, got %v", err)
 	}
 }
