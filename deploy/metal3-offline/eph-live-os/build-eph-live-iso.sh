@@ -101,7 +101,8 @@ docker run --rm -v "${ISO_STAGE}:/iso" -v "${OUT_DIR}:/out" "${IMAGE_TAG}" \
 
 [[ -s "${ISO_PATH}" ]] || { echo "[ERROR] Bootable ISO was not produced." >&2; exit 1; }
 docker run --rm -v "${ISO_PATH}:/iso/eph.iso:ro" "${IMAGE_TAG}" \
-  xorriso -indev /iso/eph.iso -report_el_torito plain 2>&1 | grep -q "El Torito"
+  xorriso -indev /iso/eph.iso -report_el_torito plain > "${OUT_DIR}/el-torito.txt" 2>&1
+grep -q "El Torito" "${OUT_DIR}/el-torito.txt"
 
 cat > "${OUT_DIR}/eph-live-os.manifest.json" <<EOF
 {
