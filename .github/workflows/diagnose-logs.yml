@@ -1,0 +1,18 @@
+name: Diagnose Runtime Logs
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
+          chmod 600 ~/.ssh/deploy_rsa
+          ssh-keyscan -H "${{ secrets.TENCENT_HOST }}" >> ~/.ssh/known_hosts
+      - name: Dump service and app logs
+        run: |
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "journalctl -u aiagent-v2.service --since '2026-12-16 05:30:00' --no-pager | tail -300; echo ===APP-LOGS===; tail -300 /opt/aiagent-v2/logs/*.log 2>/dev/null || true; echo ===GREP===; journalctl -u aiagent-v2.service --since '2026-12-16 05:30:00' --no-pager | grep -Ei 'error|panic|exception|source-build|clusterctl|stages' | tail -150 || true"
