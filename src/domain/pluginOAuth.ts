@@ -511,7 +511,7 @@ export class PluginOAuthManager {
   public registerClientConfig(
     principal: Principal,
     pluginId: string,
-    payload: { client_id?: string; client_secret?: string; auth_url?: string; token_url?: string; userinfo_url?: string; scopes?: string[] },
+    payload: { client_id?: string; auth_url?: string; token_url?: string; userinfo_url?: string; scopes?: string[] },
   ): { ok: true; updated: OAuthClientOverride } | { ok: false; status: number; code: string; message: string } {
     if (principal.role !== 'PLATFORM_ADMIN' && principal.role !== 'CONNECTOR_ADMIN') {
       return {
