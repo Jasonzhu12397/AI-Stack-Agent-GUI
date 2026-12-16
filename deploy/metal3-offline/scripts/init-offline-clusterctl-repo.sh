@@ -15,7 +15,7 @@ OFFLINE_REPO_ROOT="${OFFLINE_REPO_ROOT:-/opt/metal3/offline-repo/cluster-api}"
 CLUSTERCTL_CONF_DIR="${CLUSTERCTL_CONF_DIR:-/etc/cluster-api}"
 CLUSTERCTL_BIN_PATH="${CLUSTERCTL_BIN_PATH:-/usr/local/bin/clusterctl}"
 
-if [[ ! -f "${RELEASE_LOCK_FILE}" ]]; then
+if [[ ! -f "${RELEASE_LOCK_FILE}" ]] || ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("schema_version") == "metal3.release-lock-candidate/v1" else 1)' "${RELEASE_LOCK_FILE}"; then
   # Keep the currently committed offline bundle verifiable until a new candidate is staged.
   ACTIVE_LOCK="${BUNDLE_ROOT}/release-lock.json"
   if [[ ! -f "${ACTIVE_LOCK}" ]]; then
