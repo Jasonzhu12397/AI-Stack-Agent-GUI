@@ -3107,24 +3107,7 @@ func (s *Server) registerRoutes() {
 
 	// Metal3 Air-Gapped Source-Build, Local clusterctl file:// Repo & 4-Plane Verification Parity
 	s.Mux.HandleFunc("GET /api/v1/metal3/deploy/source-build", func(w http.ResponseWriter, r *http.Request) {
-		lockPath := filepath.Join("deploy", "metal3-offline", "source-build", "metal3-sources-lock.json")
-		raw, err := os.ReadFile(lockPath)
-		var parsed map[string]interface{}
-		if err == nil {
-			_ = json.Unmarshal(raw, &parsed)
-		}
-		if parsed == nil {
-			parsed = map[string]interface{}{
-				"schema_version":        "metal3-offline-source-lock/v1",
-				"policy":                "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
-				"local_oci_registry":    "registry.metal3.local:5000",
-				"local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
-				"go_toolchain":          "1.22",
-				"go_build_flags":        "-mod=vendor",
-				"goproxy_offline":       "off",
-			}
-		}
-		parsed["simulation_baseline"] = true
+		parsed := loadMetal3SourceBuildPlan()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "simulation_baseline": true, "data": parsed})
 	})
 
@@ -3347,4 +3330,142 @@ func (s *Server) registerRoutes() {
 		s.Store.RUnlock()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 	})
+}
+
+// loadMetal3SourceBuildPlan returns the complete source-build contract consumed by
+// Metal3OfflineRepoPanel. The lock file intentionally stores only build pins, so the
+// local clusterctl provider matrix and the deployment phases are derived from the
+// vendored clusterctl.yaml here instead of leaving required arrays undefined.
+func loadMetal3SourceBuildPlan() map[string]interface{} {
+	lockPath := filepath.Join("deploy", "metal3-offline", "source-build", "metal3-sources-lock.json")
+	raw, err := os.ReadFile(lockPath)
+	parsed := map[string]interface{}{}
+	if err == nil {
+		_ = json.Unmarshal(raw, &parsed)
+	}
+	defaults := map[string]interface{}{
+		"schema_version":        "metal3-offline-source-lock/v1",
+		"policy":                "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
+		"local_oci_registry":    "registry.metal3.local:5000",
+		"local_clusterctl_repo": "file:///opt/metal3/offline-repo/cluster-api",
+		"go_toolchain":          "1.22",
+		"go_build_flags":        "-mod=vendor",
+		"goproxy_offline":       "off",
+	}
+	for k, v := range defaults {
+		if _, ok := parsed[k]; !ok {
+			parsed[k] = v
+		}
+	}
+
+	components, _ := parsed["components"].([]interface{})
+	if components == nil {
+		components = []interface{}{}
+	}
+	for _, item := range components {
+		comp, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		localDir := strings.TrimSpace(fmt.Sprint(comp["local_source_dir"]))
+		staged := false
+		if localDir != "" && localDir != "<nil>" {
+			if _, statErr := os.Stat(filepath.Join(localDir)); statErr == nil {
+				staged = true
+			}
+		}
+		comp["staged_locally"] = staged
+	}
+	parsed["components"] = components
+
+	parsed["clusterctl_providers"] = parseClusterctlProviders(filepath.Join("deploy", "metal3-offline", "clusterctl-repo", "clusterctl.yaml"))
+	parsed["deployment_phases"] = metal3DeploymentPhases()
+	parsed["simulation_baseline"] = true
+	parsed["baseline_note"] = "控制面展示源码构建锁定与两阶段离线脚本矩阵；实际 Go 控制器编译需先在构建机预同步 vendor-src/metal3 源码包，真实裸机部署需物理 IPMI/KVM/Ceph 实验室。"
+	return parsed
+}
+
+// yamlQuotedValue extracts the double-quoted value of `key: "value"` lines.
+func yamlQuotedValue(line, key string) string {
+	trimmed := strings.TrimSpace(line)
+	prefix := key + ":"
+	if !strings.HasPrefix(trimmed, prefix) {
+		return ""
+	}
+	value := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+	if len(value) >= 2 && strings.HasPrefix(value, "\"") && strings.HasSuffix(value, "\"") {
+		return value[1 : len(value)-1]
+	}
+	return ""
+}
+
+func parseClusterctlProviders(path string) []map[string]interface{} {
+	providers := []map[string]interface{}{}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return providers
+	}
+	current := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if name := yamlQuotedValue(line, "- name"); name != "" {
+			current = map[string]string{"name": name}
+			continue
+		}
+		if u := yamlQuotedValue(line, "url"); u != "" {
+			current["url"] = u
+			continue
+		}
+		if t := yamlQuotedValue(line, "type"); t != "" {
+			current["type"] = t
+			if current["name"] != "" && current["url"] != "" {
+				providers = append(providers, map[string]interface{}{
+					"name": current["name"],
+					"type": current["type"],
+					"url":  current["url"],
+				})
+			}
+			current = map[string]string{}
+		}
+	}
+	return providers
+}
+
+func metal3DeploymentPhases() []map[string]interface{} {
+	return []map[string]interface{}{
+		{
+			"phase":   "PHASE_0_SOURCE_BUILD",
+			"title":   "构建机源码离线编译与 OS 二进制预置",
+			"script":  "deploy/metal3-offline/source-build/build-metal3-from-source.sh",
+			"summary": "使用 GOPROXY=off -mod=vendor 编译 BMO/CAPM3/IPAM 与 Go AI Agents，同时向 EPH-Live OS 与 Target OS 提前预置 kubeadm/kubelet/kubectl/clusterctl 并打包 OCI tar。",
+			"manifests": []string{
+				"deploy/metal3-offline/source-build/metal3-sources-lock.json",
+				"deploy/metal3-offline/target-node-os/prepare-prebaked-k8s-binaries.sh",
+				"deploy/metal3-offline/target-node-os/build-target-node-os.sh",
+				"deploy/metal3-offline/scripts/package-offline-bundle.sh",
+			},
+		},
+		{
+			"phase":   "PHASE_1_EPH_BOOTSTRAP",
+			"title":   "Phase 1: EPH-Live OS 初始化 Cluster API 与引导面",
+			"script":  "deploy/metal3-offline/scripts/deploy-offline.sh",
+			"summary": "在 EPH-Live OS 上校验预置 kubeadm/kubelet，使用 file:///opt/metal3/offline-repo 执行 clusterctl init 将 Cluster API + Metal3 部署到 eph-node OS，并拉起 Ironic(10.240.10.20) 与内存态 eph-agent Pod。",
+			"manifests": []string{
+				"deploy/metal3-offline/manifests/00-namespaces-rbac.yaml",
+				"deploy/metal3-offline/manifests/01-ironic-stack-offline.yaml",
+				"deploy/metal3-offline/manifests/02-bmo-capm3-offline.yaml",
+				"deploy/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml",
+			},
+		},
+		{
+			"phase":   "PHASE_2_PIVOT_HYBRID",
+			"title":   "Phase 2: Target OS 初始化 Cluster API 并执行 clusterctl move Pivot",
+			"script":  "deploy/metal3-offline/scripts/pivot-to-target.sh",
+			"summary": "基于目标节点 OS 预置的 kubeadm/kubelet 完成集群加入，随后在 Target OS 控制面执行 clusterctl init + clusterctl move 完成自托管移交，并落地 Pool1(VNF VM)/Pool2(CNF Pod) 与 Rook-Ceph 双存储网。",
+			"manifests": []string{
+				"deploy/metal3-offline/manifests/04-target-agent-offline-ds.yaml",
+				"deploy/metal3-offline/manifests/05-capi-hybrid-pools-cluster.yaml",
+				"deploy/metal3-offline/manifests/06-kubevirt-kubeovn-rookceph-planes.yaml",
+			},
+		},
+	}
 }

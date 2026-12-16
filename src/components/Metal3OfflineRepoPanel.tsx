@@ -583,7 +583,7 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono text-[11px] tabular-nums">
-                {sourceBuildPlan.components.map((comp) => (
+                {(Array.isArray(sourceBuildPlan.components) ? sourceBuildPlan.components : []).map((comp) => (
                   <tr key={comp.name} className="hover:bg-slate-50">
                     <td className="py-2 px-3 text-slate-900 font-semibold whitespace-nowrap">{comp.name}</td>
                     <td className="py-2 px-3 text-sky-700 whitespace-nowrap">{comp.pinned_tag}</td>
@@ -624,7 +624,7 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
                 {isZh ? '本地 clusterctl 仓库' : 'Local clusterctl Repository'} ({sourceBuildPlan.local_clusterctl_repo})
               </div>
               <div className="space-y-1.5 font-mono text-[10.5px]">
-                {sourceBuildPlan.clusterctl_providers.map((p) => (
+                {(Array.isArray(sourceBuildPlan.clusterctl_providers) ? sourceBuildPlan.clusterctl_providers : []).map((p) => (
                   <div
                     key={`${p.type}-${p.name}`}
                     className="flex items-center justify-between gap-2 text-slate-700 border-b border-slate-200/70 pb-1 last:border-none last:pb-0"
@@ -639,7 +639,7 @@ export const Metal3OfflineRepoPanel: React.FC<Metal3OfflineRepoPanelProps> = ({ 
             </div>
 
             <div className="lg:col-span-7 grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {sourceBuildPlan.deployment_phases.map((stage) => {
+              {(Array.isArray(sourceBuildPlan.deployment_phases) ? sourceBuildPlan.deployment_phases : []).map((stage) => {
                 const localized = getLocalizedPhase(stage);
                 return (
                   <div key={stage.phase} className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5">
