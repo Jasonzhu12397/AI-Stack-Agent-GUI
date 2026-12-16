@@ -63,8 +63,7 @@ def test_plan_selects_latest_supported_stable_metal3_train() -> None:
             "bmo": {"0.14", "0.13"},
             "ironic": {"39.0", "38.0", "37.0"},
         },
-    ),
-        patch.object(
+    ), patch.object(
             manager,
             "get_capi_k8s_matrix",
             return_value={"1.37": {"1.14": "v1.14.1"}},
@@ -97,8 +96,7 @@ def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
             "bmo": {"0.14", "0.13"},
             "ironic": {"39.0", "38.0", "37.0"},
         },
-    ),
-        patch.object(
+    ), patch.object(
             manager,
             "get_capi_k8s_matrix",
             return_value={"1.37": {"1.14": "v1.14.1"}},
