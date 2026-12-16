@@ -67,7 +67,10 @@ def test_target_kubeconfig_never_falls_back_to_the_source_in_cluster_api(
     monkeypatch.delenv("CAPI_PIVOT_TARGET_KUBECONFIG", raising=False)
     monkeypatch.delenv("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET", raising=False)
 
-    with pytest.raises(capi_pivot.CapiPivotError, match="CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_NOT_READY"):
+    with pytest.raises(
+        capi_pivot.CapiPivotError,
+        match="CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_NOT_READY",
+    ):
         capi_pivot._ensure_target_kubeconfig({
             "cluster_name": "hybrid-telco-ai-prod",
             "namespace": "capi-system",
