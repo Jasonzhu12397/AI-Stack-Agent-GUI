@@ -33,3 +33,28 @@ func TestComputeRemoteSHA256RejectsNon200(t *testing.T) {
 		t.Fatalf("expected HTTP 404 to fail")
 	}
 }
+
+
+func TestComputeRemoteSHA256RejectsPrivateTargets(t *testing.T) {
+	for _, target := range []string{
+		"https://127.0.0.1/image.qcow2",
+		"https://10.0.0.5/image.qcow2",
+		"https://169.254.169.254/latest/meta-data",
+		"https://[::1]/image.qcow2",
+		"https://[fd00::1]/image.qcow2",
+	} {
+		if _, err := ComputeRemoteSHA256(target); err == nil {
+			t.Fatalf("expected private target %q to be rejected", target)
+		}
+	}
+}
+
+func TestComputeRemoteSHA256DoesNotFollowRedirects(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/private", http.StatusFound)
+	}))
+	defer target.Close()
+	if _, err := ComputeRemoteSHA256(target.URL + "/redirect"); err == nil {
+		t.Fatal("expected redirects to be rejected")
+	}
+}
