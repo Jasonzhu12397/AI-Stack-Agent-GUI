@@ -86,7 +86,10 @@ def test_plan_selects_latest_supported_stable_metal3_train() -> None:
 
 def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
     releases = _mock_releases()
-    releases["ipam"] = [_release("ipam", "v1.13.8")]
+    releases["ipam"] = [
+        _release("ipam", "v1.13.8"),
+        _release("ipam", "v1.14.3"),
+    ]
     with patch.object(manager, "list_releases", side_effect=lambda name: releases[name]), patch.object(  # noqa: E501
         manager,
         "get_support_windows",
