@@ -557,7 +557,14 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
         destination = bin_dir / asset_name
         actual = download(assets[asset_name]["browser_download_url"], destination)
         download(assets[checksum_suffix]["browser_download_url"], bin_dir / checksum_suffix)
-        expected = (bin_dir / checksum_suffix).read_text(encoding="utf-8").split()[0]
+        checksum_text = (bin_dir / checksum_suffix).read_text(encoding="utf-8")
+        if key == "runc":
+            match = re.search(r"(?m)^([0-9a-f]{64})\s+\*?runc\.amd64", checksum_text)
+            if not match:
+                raise ReleaseError("runc.sha256sum does not contain a runc.amd64 digest")
+            expected = match.group(1)
+        else:
+            expected = checksum_text.split()[0]
         if actual != expected:
             destination.unlink(missing_ok=True)
             raise ReleaseError(f"checksum mismatch for {key}: expected {expected}, got {actual}")
