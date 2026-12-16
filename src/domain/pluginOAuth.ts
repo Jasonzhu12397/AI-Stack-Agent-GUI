@@ -533,6 +533,15 @@ export class PluginOAuthManager {
       return { ok: false, status: 404, code: 'OAUTH_PROVIDER_NOT_FOUND', message: `Unknown OAuth plugin '${pluginId}'.` };
     }
 
+    if (Object.prototype.hasOwnProperty.call(payload as object, 'client_secret')) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'OAUTH_SECRET_SERVER_ONLY',
+        message: 'Client Secrets must be injected through the deployment secret manager; this API never accepts or persists them.',
+      };
+    }
+
     const clientId = String(payload.client_id || '').trim();
     if (!clientId) {
       return { ok: false, status: 400, code: 'MISSING_CLIENT_ID', message: 'client_id is required.' };
