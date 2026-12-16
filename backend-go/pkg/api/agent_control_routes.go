@@ -406,3 +406,112 @@ func (s *Server) handlePlatformCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{"command_id": command.ID, "status": command.Status, "deployment_id": command.DeploymentID})
 }
+
+func (s *Server) agentSnapshotParts() ([]*agentcontrol.Agent, []*agentcontrol.Command) {
+	if s.AgentControl == nil {
+		return nil, nil
+	}
+	snapshot := s.AgentControl.Snapshot()
+	agents, _ := snapshot["agents"].([]*agentcontrol.Agent)
+	commands, _ := snapshot["commands"].([]*agentcontrol.Command)
+	return agents, commands
+}
+
+func (s *Server) liveDualAgentStatus() map[string]interface{} {
+	agents, commands := s.agentSnapshotParts()
+	describe := func(role, label string) map[string]interface{} {
+		var agent *agentcontrol.Agent
+		for _, candidate := range agents {
+			if strings.EqualFold(candidate.Role, role) {
+				agent = candidate
+				break
+			}
+		}
+		if agent == nil {
+			return map[string]interface{}{
+				"id": "", "name": label, "role": strings.ToUpper(role), "location": "",
+				"status": "OFFLINE", "version": "", "pod_name": "", "namespace": "",
+				"heartbeat": "", "active_tasks": []string{}, "registered": false,
+				"metrics": map[string]interface{}{"heartbeat_age_seconds": nil, "commands_total": 0, "commands_failed": 0},
+			}
+		}
+		ready := strings.EqualFold(agent.Readiness, "ready")
+		total, failed := 0, 0
+		active := make([]string, 0)
+		for _, command := range commands {
+			if command.TargetAgentID != agent.ID && !strings.EqualFold(command.RequiredRole, role) {
+				continue
+			}
+			total++
+			switch strings.ToLower(command.Status) {
+			case "failed", "expired", "cancelled":
+				failed++
+			case "leased", "running":
+				active = append(active, command.Action)
+			}
+		}
+		status := "STALE"
+		if ready {
+			status = "ONLINE"
+		}
+		return map[string]interface{}{
+			"id": agent.ID, "name": label, "role": strings.ToUpper(agent.Role),
+			"location": agent.InstanceID, "status": status, "version": "",
+			"pod_name": agent.InstanceID, "namespace": agent.ClusterID,
+			"heartbeat": agent.LastHeartbeatAt, "active_tasks": active, "registered": true,
+			"metrics": map[string]interface{}{
+				"readiness": agent.Readiness, "commands_total": total, "commands_failed": failed,
+				"capabilities": agent.Capabilities, "ironic_state": "UNKNOWN",
+				"dhcp_leases_active": nil, "cpu_usage_percent": nil, "mem_rss_mb": nil,
+			},
+		}
+	}
+	return map[string]interface{}{
+		"bootstrap_agent":     describe("eph", "EPH Bootstrap Agent"),
+		"target_agent":        describe("target", "Target Cluster Agent"),
+		"source":              "agent-control-snapshot",
+		"simulation_baseline": false,
+	}
+}
+
+func (s *Server) liveAgentStatus() map[string]interface{} {
+	dual := s.liveDualAgentStatus()
+	eph := dual["bootstrap_agent"].(map[string]interface{})
+	metrics := eph["metrics"].(map[string]interface{})
+	return map[string]interface{}{
+		"name": eph["name"], "version": eph["version"], "status": eph["status"],
+		"last_heartbeat": eph["heartbeat"], "mtls_state": "UNKNOWN",
+		"cpu_usage_percent": nil, "memory_used_mb": nil,
+		"autonomous_decisions_count": metrics["commands_total"],
+		"active_reconciliations":     eph["active_tasks"], "registered": eph["registered"],
+		"source": "agent-control-snapshot",
+	}
+}
+
+func (s *Server) livePodDaemons() map[string]interface{} {
+	dual := s.liveDualAgentStatus()
+	convert := func(value interface{}) map[string]interface{} {
+		agent := value.(map[string]interface{})
+		metrics := agent["metrics"].(map[string]interface{})
+		return map[string]interface{}{
+			"agent_id": agent["id"], "pod_name": agent["pod_name"], "namespace": agent["namespace"],
+			"node_name": agent["location"], "role": agent["role"], "status": agent["status"],
+			"current_phase": func() string {
+				tasks, _ := agent["active_tasks"].([]string)
+				if len(tasks) == 0 {
+					return "IDLE"
+				}
+				return tasks[0]
+			}(),
+			"is_pivot_completed": nil, "agent_kind": "AGENT_CONTROL_REGISTERED",
+			"pod_execution_mode": "UNKNOWN", "capabilities": metrics["capabilities"],
+			"last_heartbeat": agent["heartbeat"], "registered": agent["registered"],
+			"source": "agent-control-snapshot",
+		}
+	}
+	return map[string]interface{}{
+		"agent_1_eph_node": convert(dual["bootstrap_agent"]),
+		"agent_2_target":   convert(dual["target_agent"]),
+		"source":           "agent-control-snapshot",
+	}
+}

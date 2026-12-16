@@ -3145,7 +3145,7 @@ func (s *Server) registerRoutes() {
 	})
 
 	s.Mux.HandleFunc("GET /api/v1/metal3/agent/status", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.Metal3.GetAgentStatus()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"data": s.liveAgentStatus()})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/agent/command", func(w http.ResponseWriter, r *http.Request) {
@@ -3162,7 +3162,7 @@ func (s *Server) registerRoutes() {
 
 	// Dual-Agent Orchestration Endpoints
 	s.Mux.HandleFunc("GET /api/v1/metal3/dual-agent/status", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.GetDualAgentStatus()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.liveDualAgentStatus()})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/dual-agent/trigger", func(w http.ResponseWriter, r *http.Request) {
@@ -3192,7 +3192,7 @@ func (s *Server) registerRoutes() {
 
 	// Pure Go Pod-Resident Dual-Agent Daemons
 	s.Mux.HandleFunc("GET /api/v1/metal3/agents/pod-daemons", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.GetPodDaemonsTelemetry()})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.livePodDaemons()})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/agents/pod-daemons/command", func(w http.ResponseWriter, r *http.Request) {
