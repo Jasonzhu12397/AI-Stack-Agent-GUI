@@ -971,14 +971,14 @@ export class PluginOAuthManager {
           status: 502,
           plugin_id: pending.plugin_id,
           provider: effective.spec.provider,
-          error_code: tokenJson?.error || 'TOKEN_EXCHANGE_FAILED',
-          message: tokenJson?.error_description || `Token exchange failed with HTTP ${tokenResp.status}.`,
+          error_code: tokenJson?.error || tokenJson?.code || 'TOKEN_EXCHANGE_FAILED',
+          message: tokenJson?.error_description || tokenJson?.msg || tokenJson?.message || `Token exchange failed with HTTP ${tokenResp.status}.`,
         };
       }
 
       const rawExpiresIn = tokenJson?.expires_in ?? tokenJson?.data?.expires_in ?? tokenJson?.expireIn;
       const expiresIn = rawExpiresIn !== undefined ? Number(rawExpiresIn) : 3600;
-      const grantedScopesRaw = tokenJson?.scope || pending.scopes.join(' ');
+      const grantedScopesRaw = tokenJson?.scope || tokenJson?.data?.scope || pending.scopes.join(' ');
       const grantedScopes = String(grantedScopesRaw)
         .split(/[\s,]+/)
         .filter(Boolean);
