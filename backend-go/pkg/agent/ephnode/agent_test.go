@@ -25,10 +25,8 @@ func TestEphNodeAgentLifecycle(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	agent.Start(ctx)
 
-		// Start is asynchronous; wait for the daemon lifecycle state.
 	deadline := time.Now().Add(2 * time.Second)
 	var telem map[string]interface{}
 	for {
@@ -41,12 +39,12 @@ func TestEphNodeAgentLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if telem["role"] != 	if telem["role"] != "EPH_BOOTSTRAP_AGENT" {
+	if telem["role"] != "EPH_BOOTSTRAP_AGENT" {
 		t.Errorf("unexpected role: %v", telem["role"])
 	}
 
-	// The Go Agent is a disabled legacy entry point; live operations use the Python task/lease Agent.
-	if _, err := agent.DispatchCommand("INSPECT_INVENTORY"); err == nil || !strings.Contains(err.Error(), "LEGACY_EPH_OPERATION_UNSUPPORTED") {
+	if _, err := agent.DispatchCommand("INSPECT_INVENTORY"); err == nil ||
+		!strings.Contains(err.Error(), "LEGACY_EPH_OPERATION_UNSUPPORTED") {
 		t.Fatalf("expected legacy operation to be rejected, got: %v", err)
 	}
 
