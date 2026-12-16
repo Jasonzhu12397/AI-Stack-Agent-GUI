@@ -16,7 +16,7 @@ import json
 import sys
 with open(sys.argv[1], encoding="utf-8") as stream:
     lock = json.load(stream)
-for key in ("bmo_version", "metal3_capm3_version", "ipam_version", "ironic_version", "kubernetes_version"):
+for key in ("bmo_version", "metal3_capm3_version", "ipam_version", "ironic_version", "kubernetes_version", "cluster_api_version"):
     value = lock.get(key)
     if key == "ipam_version" and not value:
         value = lock.get("metal3_capm3_version")
@@ -30,6 +30,7 @@ CAPM3_VERSION="${RELEASE_VALUES[1]}"
 IPAM_VERSION="${RELEASE_VALUES[2]}"
 IRONIC_VERSION="${RELEASE_VALUES[3]}"
 KUBERNETES_VERSION="${RELEASE_VALUES[4]}"
+CAPI_VERSION="${RELEASE_VALUES[5]}"
 
 export CGO_ENABLED=0
 export GOOS=linux
@@ -147,7 +148,7 @@ if [ -n "$(ls -A "${OUT_DIR}/images" 2>/dev/null || true)" ]; then
   (cd "${OUT_DIR}/images" && find . -maxdepth 1 -type f -name '*.tar' -exec sha256sum {} + | sort -k2 > SHA256SUMS)
 fi
 
-python3 - "${OUT_DIR}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${IRONIC_VERSION}" "${KUBERNETES_VERSION}" <<'PY'
+python3 - "${OUT_DIR}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${IRONIC_VERSION}" "${KUBERNETES_VERSION}" "${CAPI_VERSION}" <<'PY'
 import hashlib
 import json
 import sys
@@ -160,6 +161,7 @@ versions = {
     "ipam": sys.argv[4],
     "ironic": sys.argv[5],
     "kubernetes": sys.argv[6],
+    "capi": sys.argv[7],
 }
 images = []
 for archive in sorted((out / "images").glob("*.tar")):
