@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 VENDOR_SRC_DIR="${VENDOR_SRC_DIR:-${REPO_ROOT}/vendor-src/metal3}"
-OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-bundle}"
+OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-build}"
 LOCAL_REGISTRY="${LOCAL_REGISTRY:-registry.metal3.local:5000}"
 RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${REPO_ROOT}/deploy/metal3-offline/release-lock.json}"
 readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
