@@ -30,7 +30,7 @@ if not isinstance(data, dict):
     raise SystemExit(f"[ERROR] Secret has no data map: {namespace}/{name}")
 missing = [key for key in required if not isinstance(data.get(key), str) or not data[key]]
 if missing:
-    raise SystemExit(f"[ERROR] Secret {namespace}/{name} is missing required keys: {\", \".join(missing)}")
+    raise SystemExit("[ERROR] Secret " + namespace + "/" + name + " is missing required keys: " + ", ".join(missing))
 ' "${namespace}" "${secret}" "${required[@]}"
 }
 
