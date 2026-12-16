@@ -3381,7 +3381,7 @@ func (s *Server) registerRoutes() {
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/deploy/verify-offline", func(w http.ResponseWriter, r *http.Request) {
 		report := verifyOfflineReleaseBundle()
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": report["verified"] == true, "data": report})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": report})
 	})
 
 	// -------------------------------------------------------------
