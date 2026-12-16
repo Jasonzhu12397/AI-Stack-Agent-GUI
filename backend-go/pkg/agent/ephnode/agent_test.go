@@ -28,13 +28,21 @@ func TestEphNodeAgentLifecycle(t *testing.T) {
 
 	agent.Start(ctx)
 
-	// Verify telemetry
-	telem := agent.GetTelemetry()
-	if telem["role"] != "EPH_BOOTSTRAP_AGENT" {
-		t.Errorf("unexpected role: %v", telem["role"])
+		// Start is asynchronous; wait for the daemon lifecycle state.
+	deadline := time.Now().Add(2 * time.Second)
+	var telem map[string]interface{}
+	for {
+		telem = agent.GetTelemetry()
+		if telem["status"] == "ONLINE" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected status ONLINE, got: %v", telem["status"])
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if telem["status"] != "ONLINE" {
-		t.Errorf("expected status ONLINE, got: %v", telem["status"])
+	if telem["role"] != 	if telem["role"] != "EPH_BOOTSTRAP_AGENT" {
+		t.Errorf("unexpected role: %v", telem["role"])
 	}
 
 	// The Go Agent is a disabled legacy entry point; live operations use the Python task/lease Agent.
