@@ -4002,108 +4002,60 @@ apiRouter.get('/metal3/bmh/:name/sol', (req: Request, res: Response) => {
 });
 
 // Dual-Agent Orchestration Endpoints
-apiRouter.get('/metal3/dual-agent/status', (_req: Request, res: Response) => {
+apiRouter.get('/metal3/dual-agent/status', async (_req: Request, res: Response) => {
+  // Never synthesize agent heartbeat or metrics. The Agent Control snapshot is
+  // the only source of truth; an unregistered or stale agent must show OFFLINE.
+  let snapshot: any = {};
+  try {
+    const response = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
+    if (!response.ok) throw new Error(`snapshot HTTP ${response.status}`);
+    snapshot = await response.json();
+  } catch (err: any) {
+    return res.status(503).json({
+      success: false,
+      error: { code: 'AGENT_CONTROL_UNAVAILABLE', message: `Cloud Control Agent snapshot is unavailable: ${err?.message || 'unknown error'}` },
+    });
+  }
+  const agents: any[] = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  const commands: any[] = Array.isArray(snapshot.commands) ? snapshot.commands : [];
+  const describe = (role: 'eph' | 'target', label: string) => {
+    const agent = agents.find((item) => String(item.role || '').toLowerCase() === role);
+    if (!agent) {
+      return {
+        id: '', name: label, role: role.toUpperCase(), location: '', status: 'OFFLINE',
+        version: '', pod_name: '', namespace: '', heartbeat: '',
+        active_tasks: [], metrics: { heartbeat_age_seconds: null, commands_total: 0, commands_failed: 0 },
+        registered: false,
+      };
+    }
+    const last = String(agent.last_heartbeat_at || '');
+    const ageSeconds = last ? Math.max(0, Math.round((Date.now() - new Date(last).getTime()) / 1000)) : null;
+    const ready = String(agent.readiness || '').toLowerCase() === 'ready' && ageSeconds !== null && ageSeconds <= 120;
+    const own = commands.filter((cmd) => cmd.target_agent_id === agent.agent_id || cmd.required_role === role);
+    const failed = own.filter((cmd) => ['failed', 'expired', 'cancelled'].includes(String(cmd.status || '').toLowerCase())).length;
+    return {
+      id: agent.agent_id, name: label, role: String(agent.role || role).toUpperCase(),
+      location: agent.instance_id || agent.cluster_id || '', status: ready ? 'ONLINE' : 'STALE',
+      version: '', pod_name: agent.instance_id || '', namespace: '',
+      heartbeat: last, active_tasks: [],
+      metrics: {
+        heartbeat_age_seconds: ageSeconds,
+        commands_total: own.length,
+        commands_failed: failed,
+        capabilities: Array.isArray(agent.capabilities) ? agent.capabilities : [],
+        readiness: agent.readiness || 'unknown',
+      },
+      registered: true,
+    };
+  };
   res.json({
     success: true,
+    simulation_baseline: false,
     data: {
-      bootstrap_agent: {
-        id: 'agent-bootstrap-eph-01',
-        name: 'Eph-Node Bootstrap Controller Agent (Go)',
-        role: 'EPH_BOOTSTRAP_AGENT',
-        location: 'eph-bootstrap-node-01 (Isolated Bootstrap Pod)',
-        status: 'ACTIVE',
-        version: 'v2.4.0-metal3-bmo-go',
-        pod_name: 'metal3-eph-agent-daemon-7b89f4',
-        namespace: 'metal3-system',
-        heartbeat: new Date().toISOString(),
-        active_tasks: [
-          'Ironic Conductor Watchdog',
-          'Dnsmasq TFTP Lease Monitor',
-          'BareMetalHost Inventory Inspection',
-          'Target CP01 VirtualMedia Staging',
-        ],
-        metrics: {
-          ironic_state: 'HEALTHY',
-          bmo_reconciles_sec: 42,
-          dhcp_leases_active: 15,
-          cpu_usage_percent: 1.4,
-          mem_rss_mb: 28,
-        },
-      },
-      target_agent: {
-        id: 'agent-target-cluster-01',
-        name: 'Target Cluster Lifecycle & Convergence Agent (Go)',
-        role: 'TARGET_CLUSTER_LIFECYCLE_AGENT',
-        location: 'cluster-prod-gpu-k8s (Target Production K8s Pod)',
-        status: 'ACTIVE',
-        version: 'v2.4.0-metal3-capm3-go',
-        pod_name: 'capm3-target-agent-operator-9c41a2',
-        namespace: 'capi-system',
-        heartbeat: new Date().toISOString(),
-        active_tasks: [
-          'CAPI MachinePool Reconciler',
-          'Pivot CRD Custodian',
-          'Multus/OVS/Calico/SRIOV Mesh Orchestrator',
-          'Worker Auto-Join Barrier',
-        ],
-        metrics: {
-          capi_machines_healthy: 10,
-          etcd_quorum_status: 'HEALTHY_3_MEMBERS',
-          multus_nads_ready: 3,
-          cpu_usage_percent: 2.1,
-          mem_rss_mb: 34,
-        },
-      },
-      current_phase: 'CLUSTER_HEALTHY',
-      pivot_status: 'SELF_HOSTED',
-      synced_at: new Date().toISOString(),
-      events: [
-        {
-          id: 'evt_da_01',
-          source: 'EPH_AGENT',
-          phase: 'EPH_BOOTSTRAP',
-          level: 'SUCCESS',
-          message: 'Eph-node bootstrap complete. Ironic conductor & Baremetal-operator v0.8.0 online.',
-          message_zh: '临时引导节点 (eph-node) 启动完成，Ironic Conductor 与 Baremetal-operator 就绪。',
-          timestamp: new Date(Date.now() - 3600000).toISOString(),
-        },
-        {
-          id: 'evt_da_02',
-          source: 'EPH_AGENT',
-          phase: 'BMH_INSPECTION',
-          level: 'INFO',
-          message: '15 BareMetalHosts inspected via Redfish out-of-band IPMI. Discovered 8x H100 GPUs per worker.',
-          message_zh: '通过 Redfish 带外管理完成 15 台裸机硬件探针，识别出 Worker 节点各搭载 8 张 H100 GPU。',
-          timestamp: new Date(Date.now() - 2700000).toISOString(),
-        },
-        {
-          id: 'evt_da_03',
-          source: 'EPH_AGENT',
-          phase: 'TARGET_CP_PROVISION',
-          level: 'SUCCESS',
-          message: 'Provisioned bmh-master-k8s-01 via VirtualMedia boot. Target control plane initialized.',
-          message_zh: '通过 VirtualMedia 镜像注入引导 bmh-master-k8s-01，目标集群控制面 Master 01 就绪。',
-          timestamp: new Date(Date.now() - 1800000).toISOString(),
-        },
-        {
-          id: 'evt_da_04',
-          source: 'COORDINATOR',
-          phase: 'PIVOT_TRANSFER',
-          level: 'SUCCESS',
-          message: 'Pivot successful: Transferred CAPM3 & BMO state from eph-node to target cluster. Target is now self-hosted.',
-          message_zh: 'Pivot 枢纽移交成功：将 CAPM3 与 BMO 状态无缝移交至目标集群自身自托管。',
-          timestamp: new Date(Date.now() - 900000).toISOString(),
-        },
-        {
-          id: 'evt_da_05',
-          source: 'TARGET_AGENT',
-          phase: 'MULTI_CNI_CONVERGE',
-          level: 'SUCCESS',
-          message: 'Multi-CNI mesh converged: Multus v4.1 injecting Calico (eth0), OVS br-data (net1), and Mellanox CX-7 SR-IOV (net2).',
-          message_zh: 'Multi-CNI 网络网状收敛完成：Multus 注入 Calico、OVS VLAN200 与 SR-IOV 200Gbps RDMA。',
-          timestamp: new Date().toISOString(),
-        },
-      ],
+      bootstrap_agent: describe('eph', 'EPH Bootstrap Agent'),
+      target_agent: describe('target', 'Target Cluster Agent'),
+      source: 'agent-control-snapshot',
+      generated_at: new Date().toISOString(),
     },
   });
 });
@@ -6587,7 +6539,7 @@ apiRouter.get('/metal3/images', (req: Request, res: Response) => {
   const search = typeof req.query.search === 'string' ? req.query.search : undefined;
   res.json({
     success: true,
-    simulation_baseline: true,
+    simulation_baseline: false,
     data: globalMetal3Engine.getManagedImagesOverview(category, search),
   });
 });

@@ -122,6 +122,14 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	if name == "" {
 		return nil, fmt.Errorf("cluster name is required")
 	}
+	if strings.TrimSpace(req.ImageURL) == "" {
+		if latest := e.LatestPublishedImage(); latest != nil {
+			req.ImageURL = latest.URL
+			if strings.TrimSpace(req.ImageSHA256) == "" {
+				req.ImageSHA256 = latest.SHA256
+			}
+		}
+	}
 	version := normalizeVersion(req.K8sVersion)
 	if version == "" {
 		version = e.ActiveKubernetesVersion()

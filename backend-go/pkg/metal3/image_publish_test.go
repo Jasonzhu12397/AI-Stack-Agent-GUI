@@ -57,3 +57,20 @@ func TestExtractISOFromZipRejectsTinyISO(t *testing.T) {
 		t.Fatalf("expected a tiny ISO rejection, got %v", err)
 	}
 }
+
+func TestLatestPublishedImageUsesNewestMetadata(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("METAL3_IMAGE_PUBLISH_DIR", dir)
+	for name, published := range map[string]string{
+		"old.iso.json": `{"name":"old.iso","url":"https://example.test/old.iso","sha256":"a","published_at":"2026-01-01T00:00:00Z"}`,
+		"new.iso.json": `{"name":"new.iso","url":"https://example.test/new.iso","sha256":"b","published_at":"2026-02-01T00:00:00Z"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(published), 0o644); err != nil {
+			t.Fatalf("write metadata: %v", err)
+		}
+	}
+	latest := (&Engine{}).LatestPublishedImage()
+	if latest == nil || latest.Name != "new.iso" || latest.SHA256 != "b" {
+		t.Fatalf("latest published image = %+v", latest)
+	}
+}
