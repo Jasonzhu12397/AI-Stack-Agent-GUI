@@ -259,10 +259,12 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
     GITHUB_OAUTH_CLIENT_SECRET: 'gh_secret_keep_on_server',
   };
   let exchangedCodeVerifier = '';
+  let refreshCalls = 0;
   const mockOAuthFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const form = new URLSearchParams(String(init?.body || ''));
     exchangedCodeVerifier = form.get('code_verifier') || '';
     const grantType = form.get('grant_type');
+    if (grantType === 'refresh_token') refreshCalls += 1;
     return {
       ok: true,
       status: 200,
@@ -302,12 +304,14 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
   assert.equal(serialized.includes('ghr_refresh_secret_tok'), false);
   assert.equal(serialized.includes('gh_secret_keep_on_server'), false);
 
-  // Refresh token
-  const refreshRes = await mgr.refreshToken(DEV_PRINCIPAL, 'github_repo_connector', {
-    env: tokenEnv,
-    fetchImpl: mockOAuthFetch,
-  });
+  // Concurrent refresh requests for the same tenant/user/plugin share one provider call.
+  const [refreshRes, refreshResConcurrent] = await Promise.all([
+    mgr.refreshToken(DEV_PRINCIPAL, 'github_repo_connector', { env: tokenEnv, fetchImpl: mockOAuthFetch }),
+    mgr.refreshToken(DEV_PRINCIPAL, 'github_repo_connector', { env: tokenEnv, fetchImpl: mockOAuthFetch }),
+  ]);
   assert.equal(refreshRes.ok, true);
+  assert.equal(refreshResConcurrent.ok, true);
+  assert.equal(refreshCalls, 1);
 
   // XSS-safe HTML callback template
   const html = mgr.buildCallbackHtmlResponse({
