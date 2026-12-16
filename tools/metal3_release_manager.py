@@ -530,7 +530,6 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
             entry["sha256_mode"] = "verified-from-upstream-release-asset"
             entry["sha256_expected"] = clusterctl_sha
             updated.append(entry)
-    plan["binaries"] = updated if updated else plan.get("binaries", [])
     return updated
 
 
