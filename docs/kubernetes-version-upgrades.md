@@ -1,11 +1,53 @@
 # Metal3 Kubernetes Version Upgrades
 
-The Metal3 fleet upgrade workflow currently supports these target Kubernetes releases:
+## Selected target release
 
-- `v1.33.0` (displayed as `v1.33`)
-- `v1.35.0` (displayed as `v1.35`)
-- `v1.36.0` (displayed as `v1.36`)
+The selected target for the next OS image factory release is **Kubernetes v1.37.4** (latest stable upstream release identified on 2026-12-16). Do not select Kubernetes v1.38 release candidates as production defaults.
 
-The fleet view filters the selector to versions newer than the active cluster version. Applying a target runs the existing rolling-upgrade workflow: control-plane nodes first, followed by worker nodes. Unsupported targets and same-version or downgrade requests are rejected by both the TypeScript and Go API implementations.
+The current repository does not yet have a consistent, production-ready v1.37.4 offline release bundle. In particular, the UI defaults, TypeScript release-lock model, offline release-lock JSON, pre-baked OS profiles, offline image manifest, and local CAPI/Metal3 provider repository are not aligned. The current image-factory path also advertises a simulation baseline. Therefore v1.37.4 is the selected target, not a claim that a v1.37.4 OS artifact has already been built or boot-tested.
 
-These repository Metal3 upgrade handlers are simulation implementations. They validate the request and update simulated cluster state and logs; they do not invoke real kubeadm, Cluster API, Metal3, Ironic, or bare-metal operations.
+## Required compatible component lock
+
+Kubernetes v1.37 requires a compatible Cluster API release. The upstream CAPI compatibility matrix lists v1.14.1 or later for Kubernetes v1.37. The Metal3 provider stack must be refreshed together rather than retaining the repository's EOL v1.8-era local manifests.
+
+The candidate provider baseline to validate is:
+
+- Kubernetes: v1.37.4
+- Cluster API core, kubeadm bootstrap, kubeadm control plane, and clusterctl: v1.14.4 or a later compatible patch
+- CAPM3: v1.14.2
+- IP Address Manager: v1.14.2
+- Bare Metal Operator: v0.14.0
+- Ironic: v39.0.0
+
+These are upgrade targets to validate against the actual upstream release manifests and the repository's source-build patches. They must not be represented as already installed or tested in this repository.
+
+## Mandatory image build checks
+
+The single authoritative release lock must drive all of the following:
+
+1. EPH Live OS: kubeadm, kubelet, kubectl, containerd/CRI, runc, CNI plugins, crictl, clusterctl.
+2. Target bare-metal OS: the same Kubernetes and runtime binary versions as EPH.
+3. KubeVirt Target Kubernetes node OS: the same Kubernetes and runtime binary versions as EPH and Target bare metal.
+4. Kubernetes control-plane OCI images and supporting addon images.
+5. CAPI, CAPM3, IPAM, BMO, Ironic, and their CRDs, webhooks, certificates, and local clusterctl provider metadata.
+
+The image build must inspect the staged kubeadm, kubelet, and kubectl versions and fail if they do not exactly match the release lock. It must verify downloaded binaries against the official upstream SHA256 sidecars before they enter the offline staging directory. A manifest must never claim v1.37.4 when the staged binaries are still v1.31.x or v1.35.x.
+
+The offline provider repository must contain the real release manifests for the pinned CAPI and Metal3 versions. Replacing image tags in old v1.8 provider YAML is not a valid provider upgrade.
+
+## Hardware acceptance status
+
+**Hardware acceptance is blocked.** The current image factory is simulation-backed and the offline provider manifests still require a coordinated refresh. Do not use the current simulated build result as evidence of a bootable v1.37.4 ISO/QCOW2 or a successful physical Metal3 deployment.
+
+Before hardware testing, require all of the following:
+
+- The authoritative release lock and all UI/API/build defaults agree.
+- EPH and Target images contain the exact same Kubernetes minor/patch binaries.
+- The local offline CAPI/Metal3 provider repository is refreshed from upstream release artifacts.
+- All required OCI images are mirrored into the local registry and their digests are verified.
+- ISO/QCOW2 artifacts are actually built, inspected, and boot-tested.
+- EPH bootstrap, Ironic/BMO/CAPM3/BMH lifecycle, CAPI provisioning, EPH-to-Target pivot, Target postflight, and failure recovery tests pass.
+
+## Fleet upgrade behavior
+
+The fleet upgrade workflow currently models a rolling upgrade with control-plane nodes first and worker nodes second. Its handlers are simulation implementations; they validate requests and update simulated cluster state and logs. They do not yet invoke real kubeadm, Cluster API, Metal3, Ironic, or bare-metal operations.
