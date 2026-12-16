@@ -578,8 +578,9 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
             with tarfile.open(destination) as archive:
                 for member in archive.getmembers():
                     if member.name.startswith("bin/") and member.isfile():
-                        archive.extract(member, bin_dir)
-                        (bin_dir / member.name.split("/")[-1]).chmod(0o755)
+                        target = bin_dir / member.name.split("/")[-1]
+                        target.write_bytes(archive.extractfile(member).read())
+                        target.chmod(0o755)
         updated.append(entry)
     return updated
 
