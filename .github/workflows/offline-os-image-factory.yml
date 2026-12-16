@@ -143,5 +143,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: offline-os-image-factory-release
-          path: dist-offline/
+          path: |
+            dist-offline/**
+            !dist-offline/**/rootfs-export/**
+            !dist-offline/**/iso-stage/**
           retention-days: 14
