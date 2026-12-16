@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   SEEDED_MODELS,
   enrichModelsWithEnv,
@@ -943,4 +946,61 @@ test('PluginOAuthManager: DingTalk accepts authCode callback and JSON token resp
   );
   assert.equal(callback.ok, true);
   assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'dingtalk_enterprise'), true);
+});
+
+
+test('PluginOAuthManager: client secrets are not persisted and OAuth tokens are encrypted at rest', async () => {
+  const previousKey = process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+  const encryptionKey = 'test-only-random-encryption-key-with-more-than-32-bytes';
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-vault-'));
+  const vaultPath = path.join(directory, 'plugin-oauth-wal.json');
+  process.env.OAUTH_TOKEN_ENCRYPTION_KEY = encryptionKey;
+
+  try {
+    const mgr = new PluginOAuthManager(vaultPath);
+    const configured = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
+      client_id: 'public_client_id',
+      client_secret: 'plain_client_secret_must_not_persist',
+    });
+    assert.equal(configured.ok, true);
+    assert.equal(JSON.stringify(configured).includes('plain_client_secret_must_not_persist'), false);
+
+    const env = {
+      GITHUB_OAUTH_CLIENT_ID: 'public_client_id',
+      GITHUB_OAUTH_CLIENT_SECRET: 'plain_client_secret_must_not_persist',
+    };
+    const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'github_repo_connector', 'https://oauth.example.test', env);
+    assert.equal(init.ok, true);
+    if (!init.ok) throw new Error('expected GitHub authorization URL');
+
+    const mockFetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: 'plain_access_token_must_not_persist',
+        refresh_token: 'plain_refresh_token_must_not_persist',
+        expires_in: 3600,
+        scope: 'repo read:user',
+      }),
+    })) as unknown as typeof fetch;
+    const callback = await mgr.handleCallback(
+      { code: 'encrypted_vault_code', state: init.state },
+      { env, fetchImpl: mockFetch },
+    );
+    assert.equal(callback.ok, true);
+
+    const raw = fs.readFileSync(vaultPath, 'utf8');
+    assert.equal(raw.includes('plain_client_secret_must_not_persist'), false);
+    assert.equal(raw.includes('plain_access_token_must_not_persist'), false);
+    assert.equal(raw.includes('plain_refresh_token_must_not_persist'), false);
+    assert.equal(raw.includes('ciphertext'), true);
+    assert.equal((fs.statSync(vaultPath).mode & 0o777), 0o600);
+
+    const reloaded = new PluginOAuthManager(vaultPath);
+    assert.equal(reloaded.hasValidServerToken(DEV_PRINCIPAL, 'github_repo_connector'), true);
+  } finally {
+    if (previousKey === undefined) delete process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+    else process.env.OAUTH_TOKEN_ENCRYPTION_KEY = previousKey;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
