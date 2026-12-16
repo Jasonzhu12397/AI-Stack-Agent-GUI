@@ -1296,7 +1296,7 @@ export class PluginOAuthManager {
       return { ok: false, status: 412, code: 'OAUTH_SECRET_NOT_CONFIGURED', message: 'Server OAuth client_secret is missing.' };
     }
 
-    const doFetch = opts.fetchImpl || fetch;
+    const doFetch = (url: string | URL | Request, init?: RequestInit) => safeExternalFetch(url, init, opts.fetchImpl);
     let resp: Response;
     if (effective.spec.provider === 'FEISHU') {
       const appTokenResp = await doFetch('https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal', {
@@ -1450,7 +1450,7 @@ export class PluginOAuthManager {
     }
 
     const spec = this.providers.get(pluginId)!;
-    const doFetch = opts.fetchImpl || fetch;
+    const doFetch = (url: string | URL | Request, init?: RequestInit) => safeExternalFetch(url, init, opts.fetchImpl);
     try {
       const userResp = await doFetch(spec.userinfo_url || 'https://api.github.com/user', {
         method: 'GET',
