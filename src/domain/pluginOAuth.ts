@@ -458,6 +458,10 @@ export class PluginOAuthManager {
       const effective = this.resolveEffectiveSpec(spec.plugin_id, env)!;
       const token = this.tokenVault.get(this.vaultKey(principal.tenant_id, principal.actor_id, spec.plugin_id));
       const clientConfigured = Boolean(effective.clientId);
+      const oauthReady =
+        clientConfigured &&
+        Boolean(effective.clientSecret) &&
+        (!this.persistFilePath || Boolean(this.getTokenEncryptionKey()));
 
       let status: OAuthConnectionStatus = 'UNCONFIGURED';
       if (token) {
@@ -466,7 +470,7 @@ export class PluginOAuthManager {
         } else {
           status = 'CONNECTED';
         }
-      } else if (clientConfigured && Boolean(effective.clientSecret)) {
+      } else if (oauthReady) {
         status = 'NEEDS_AUTH';
       }
 
@@ -483,7 +487,7 @@ export class PluginOAuthManager {
         client_secret_env: spec.client_secret_env,
         client_configured: clientConfigured,
         secret_configured: Boolean(effective.clientSecret),
-        oauth_ready: clientConfigured && Boolean(effective.clientSecret) && (!this.persistFilePath || Boolean(this.getTokenEncryptionKey())),
+        oauth_ready: oauthReady,
         supports_pat: spec.plugin_id === 'github_repo_connector',
         status,
         account_label: token?.account_label,
