@@ -29,10 +29,6 @@ spec:
       image: registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0
       imagePullPolicy: Never
       command: ["python", "-m", "apps.eph_agent.main"]
-      ports:
-        - name: metrics
-          containerPort: 9091
-          protocol: TCP
       envFrom:
         - configMapRef:
             name: metal3-agent-control-plane
