@@ -139,12 +139,13 @@ jobs:
             echo "[CI] /dev/kvm not exposed on hosted runner; staged seed.iso & KVM boot verification command for self-hosted KVM runner."
           fi
 
+      - name: Prune Privileged Rootfs Staging Trees
+        run: |
+          rm -rf dist-offline/eph-live-os/rootfs-export dist-offline/eph-live-os/iso-stage
+          rm -rf dist-offline/target-node-os/rootfs-export dist-offline/target-node-os/iso-stage
       - name: Upload Unified Release Manifest, SBOMs & Stage Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: offline-os-image-factory-release
-          path: |
-            dist-offline/**
-            !dist-offline/**/rootfs-export/**
-            !dist-offline/**/iso-stage/**
+          path: dist-offline/
           retention-days: 14
