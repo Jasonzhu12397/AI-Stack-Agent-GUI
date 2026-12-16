@@ -1015,3 +1015,62 @@ test('PluginOAuthManager: client secrets are not persisted and OAuth tokens are 
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('PluginOAuthManager: Douyin uses client_key and its dedicated refresh endpoint', async () => {
+  const mgr = new PluginOAuthManager();
+  const env = {
+    DOUYIN_CLIENT_KEY: 'douyin_client_key_test',
+    DOUYIN_CLIENT_SECRET: 'douyin_client_secret_test',
+  };
+  const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'douyin_open_platform', 'https://oauth.example.test', env);
+  assert.equal(init.ok, true);
+  if (!init.ok) throw new Error('expected Douyin authorization URL');
+  assert.equal(new URL(init.url).searchParams.get('client_key'), 'douyin_client_key_test');
+
+  const exchangeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    assert.equal(String(url), 'https://open.douyin.com/oauth/access_token/');
+    const body = new URLSearchParams(String(init?.body || ''));
+    assert.equal(body.get('client_key'), 'douyin_client_key_test');
+    assert.equal(body.get('client_secret'), 'douyin_client_secret_test');
+    assert.equal(body.get('grant_type'), 'authorization_code');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          access_token: 'douyin_access_token',
+          refresh_token: 'douyin_refresh_token',
+          expires_in: 7200,
+          scope: 'user_info',
+        },
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+  const callback = await mgr.handleCallback(
+    { code: 'douyin_auth_code', state: init.state },
+    { env, fetchImpl: exchangeFetch },
+  );
+  assert.equal(callback.ok, true);
+
+  const refreshFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    assert.equal(String(url), 'https://open.douyin.com/oauth/refresh_token/');
+    const body = new URLSearchParams(String(init?.body || ''));
+    assert.equal(body.get('client_key'), 'douyin_client_key_test');
+    assert.equal(body.get('grant_type'), 'refresh_token');
+    assert.equal(body.get('refresh_token'), 'douyin_refresh_token');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          access_token: 'douyin_refreshed_access_token',
+          refresh_token: 'douyin_rotated_refresh_token',
+          expires_in: 7200,
+        },
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+  const refreshed = await mgr.refreshToken(DEV_PRINCIPAL, 'douyin_open_platform', { env, fetchImpl: refreshFetch });
+  assert.equal(refreshed.ok, true);
+});
