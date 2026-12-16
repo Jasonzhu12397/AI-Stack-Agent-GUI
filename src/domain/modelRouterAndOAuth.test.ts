@@ -218,11 +218,17 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
   });
   assert.equal(ssrfReject.ok, false);
 
+  const secretInputRejected = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
+    client_id: 'gh_client_public_123',
+    client_secret: 'must_never_be_persisted_or_returned',
+  } as any);
+  assert.equal(secretInputRejected.ok, false);
+  if (!secretInputRejected.ok) assert.equal(secretInputRejected.code, 'OAUTH_SECRET_SERVER_ONLY');
+
   const adminCfg = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
     client_id: 'gh_client_public_123',
     scopes: ['repo', 'read:user'],
-    client_secret: 'must_never_be_persisted_or_returned',
-  } as any);
+  });
   assert.equal(adminCfg.ok, true);
   assert.equal(JSON.stringify(adminCfg).includes('must_never_be_persisted_or_returned'), false);
 
@@ -958,12 +964,17 @@ test('PluginOAuthManager: client secrets are not persisted and OAuth tokens are 
 
   try {
     const mgr = new PluginOAuthManager(vaultPath);
-    const configured = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
+    const rejectedSecret = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
       client_id: 'public_client_id',
       client_secret: 'plain_client_secret_must_not_persist',
     } as any);
+    assert.equal(rejectedSecret.ok, false);
+    if (!rejectedSecret.ok) assert.equal(rejectedSecret.code, 'OAUTH_SECRET_SERVER_ONLY');
+
+    const configured = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
+      client_id: 'public_client_id',
+    });
     assert.equal(configured.ok, true);
-    assert.equal(JSON.stringify(configured).includes('plain_client_secret_must_not_persist'), false);
 
     const env = {
       GITHUB_OAUTH_CLIENT_ID: 'public_client_id',
