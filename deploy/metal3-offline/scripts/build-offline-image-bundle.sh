@@ -43,7 +43,7 @@ done < /tmp/metal3-images.tsv
 python3 - "${MANIFEST}" "${IMAGE_DIR}" <<'PY'
 import json, os, sys
 missing = []
-for item in json.load(open(sys.argv[1]).get("images", [])):
+for item in json.load(open(sys.argv[1])).get("images", []):
     path = os.path.join(sys.argv[2], os.path.basename(item["tarball"]))
     if os.path.getsize(path) == 0:
         missing.append(item["name"])
