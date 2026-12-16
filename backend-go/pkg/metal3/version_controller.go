@@ -465,7 +465,7 @@ func (e *Engine) GetUpgradeStatus(clusterID string) map[string]interface{} {
 	}
 
 	cl := e.clusters[clusterID]
-	currVer := "v1.31.2"
+	currVer := "v1.35.0"
 	status := "READY"
 	if cl != nil {
 		currVer = cl.K8sVersion

@@ -335,7 +335,7 @@ export const Day2ResiliencePanel: React.FC<Day2ResiliencePanelProps> = ({
               <span>{isZh ? '控制面安全回滚 (Etcd Restore)' : 'Safe Control-Plane Rollback'}</span>
             </span>
             <span className="text-[10px] font-mono text-slate-500">
-              Current: {cluster?.k8s_version || 'v1.31.2'}
+              Current: {cluster?.k8s_version || 'v1.35.0'}
             </span>
           </div>
           <div className="space-y-2">

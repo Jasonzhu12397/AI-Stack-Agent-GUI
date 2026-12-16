@@ -417,20 +417,29 @@ type TargetClusterScale struct {
 
 // TargetCluster represents a target Kubernetes cluster managed by Metal3 eph-node.
 type TargetCluster struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Version           string             `json:"version"`
-	K8sVersion        string             `json:"k8s_version"`
-	Status            string             `json:"status"` // "PROVISIONING" | "READY" | "UPGRADING_VERSION" | "SCALING"
-	ControlPlaneNodes int                `json:"control_plane_nodes"`
-	WorkerNodes       int                `json:"worker_nodes"`
-	Scale             TargetClusterScale `json:"scale"`
-	CNI               string             `json:"cni"`
-	GPUOperator       string             `json:"gpu_operator"`
-	ProgressPercent   int                `json:"progress_percent"`
-	CurrentStage      string             `json:"current_stage"`
-	APIEndpoint       string             `json:"api_endpoint"`
-	CreatedAt         time.Time          `json:"created_at"`
+	ID                string               `json:"id"`
+	Name              string               `json:"name"`
+	Version           string               `json:"version"`
+	K8sVersion        string               `json:"k8s_version"`
+	Status            string               `json:"status"` // "PROVISIONING" | "READY" | "UPGRADING_VERSION" | "SCALING"
+	ControlPlaneNodes int                  `json:"control_plane_nodes"`
+	WorkerNodes       int                  `json:"worker_nodes"`
+	Scale             TargetClusterScale   `json:"scale"`
+	CNI               string               `json:"cni"`
+	GPUOperator       string               `json:"gpu_operator"`
+	ProgressPercent   int                  `json:"progress_percent"`
+	CurrentStage      string               `json:"current_stage"`
+	APIEndpoint       string               `json:"api_endpoint"`
+	Stages            []TargetClusterStage `json:"stages"`
+	CreatedAt         time.Time            `json:"created_at"`
+}
+
+// TargetClusterStage is the pipeline checkpoint rendered by the Metal3 fleet UI.
+type TargetClusterStage struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Description string `json:"description"`
 }
 
 // PluginMetrics represents runtime telemetry for external plugins.

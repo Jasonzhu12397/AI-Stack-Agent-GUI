@@ -165,7 +165,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [omniProgress, setOmniProgress] = useState<any>(null);
   const [omniDeploying, setOmniDeploying] = useState<boolean>(false);
   const [omniClusterName, setOmniClusterName] = useState<string>('ai-superpod-h100-omni');
-  const [omniK8sVersion, setOmniK8sVersion] = useState<string>('v1.31.2');
+  const [omniK8sVersion, setOmniK8sVersion] = useState<string>('v1.35.0');
   const [omniControlPlanes, setOmniControlPlanes] = useState<number>(3);
   const [omniGPUWorkers, setOmniGPUWorkers] = useState<number>(8);
   const [omniManifests, setOmniManifests] = useState<Record<string, string>>({});
@@ -224,7 +224,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   // New Cluster Modal
   const [showDeployModal, setShowDeployModal] = useState<boolean>(false);
   const [newClusterName, setNewClusterName] = useState<string>('ai-superpod-h100-cluster-02');
-  const [newClusterK8sVer, setNewClusterK8sVer] = useState<string>('v1.31.2');
+  const [newClusterK8sVer, setNewClusterK8sVer] = useState<string>('v1.35.0');
   const [newClusterCNI, setNewClusterCNI] = useState<string>('Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK');
   const [newClusterBootImage, setNewClusterBootImage] = useState<string>('ubuntu-24.04-metal3-master-prebaked.qcow2');
   const [useSystemDefaultNetwork, setUseSystemDefaultNetwork] = useState<boolean>(false);
@@ -478,11 +478,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       if (clRes?.data) {
         const normalized = clRes.data.map((c: any) => ({
           ...c,
-          k8s_version: c.k8s_version || c.version || 'v1.31.2',
+          k8s_version: c.k8s_version || c.version || 'v1.35.0',
           cni: c.cni || 'Multus + Calico + OVS + SR-IOV',
           gpu_operator: c.gpu_operator || 'NVIDIA GPU Operator v24.6.0 (8x H100)',
           progress_percent: c.progress_percent ?? 100,
           current_stage: c.current_stage || 'FLEET_READY',
+          stages: Array.isArray(c.stages) ? c.stages : [],
           api_endpoint: c.api_endpoint || 'https://10.240.10.10:6443',
           scale: c.scale || {
             control_plane_nodes: c.control_plane_nodes || 3,
@@ -2102,7 +2103,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
             <div className="text-[11px] font-medium text-slate-400 flex items-center justify-between">
               <span>{language === 'zh' ? '引导节点 (eph-node)' : 'Bootstrap Eph-Node'}</span>
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#232934] text-sky-300 border border-[#343D4B]">
-                v1.31.2
+                v1.35.0
               </span>
             </div>
             <div className="mt-1 flex items-baseline gap-2">
@@ -3046,7 +3047,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                             </span>
                             <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sky-50 text-[#3B5F82] border border-sky-200 flex items-center gap-1">
                               <Boxes className="w-2.5 h-2.5" />
-                              {host.k8s_version || 'v1.31.2'}
+                              {host.k8s_version || 'v1.35.0'}
                             </span>
                             {host.upgrade_status && host.upgrade_status !== 'IDLE' && (
                               <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
@@ -3343,7 +3344,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                           </td>
                           <td className="py-3 px-3">
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-[#3B5F82] border border-sky-200">
-                              {host.k8s_version || 'v1.31.2'}
+                              {host.k8s_version || 'v1.35.0'}
                             </span>
                           </td>
                           <td className="py-3 px-3">
@@ -4000,7 +4001,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   {language === 'zh' ? '大规模交付流水线推进细节' : 'Pipeline Execution Stages'}
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {activeCluster.stages.map((stage, idx) => {
+                  {(Array.isArray(activeCluster.stages) ? activeCluster.stages : []).map((stage, idx) => {
                     const isCompleted = stage.status === 'COMPLETED';
                     const isRunning = stage.status === 'RUNNING';
 
@@ -6861,7 +6862,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   <div className="text-[10px] text-slate-400 mb-0.5">{language === 'zh' ? '当前集群基线版本' : 'Current Fleet Baseline'}</div>
                   <div className="text-sm font-bold text-emerald-400 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-[#00A971]" />
-                    <span>{activeCluster?.k8s_version || 'v1.31.2'}</span>
+                    <span>{activeCluster?.k8s_version || 'v1.35.0'}</span>
                   </div>
                 </div>
                 <div className="h-8 w-px bg-[#232830] hidden sm:block" />
@@ -7363,7 +7364,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                         </td>
                         <td className="py-2.5 px-3">
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-[#3B5F82] border border-sky-200">
-                            {h.k8s_version || 'v1.31.2'}
+                            {h.k8s_version || 'v1.35.0'}
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-slate-600">
@@ -8211,7 +8212,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     .filter((img) => img.category === 'K8S_NODE_OS')
                     .map((img) => (
                       <option key={img.id} value={img.name}>
-                        {img.name} ({img.version} · {img.k8s_version || 'v1.31.2'})
+                        {img.name} ({img.version} · {img.k8s_version || 'v1.35.0'})
                       </option>
                     ))}
                   {!(imagesOverview?.items || []).some((img) => img.category === 'K8S_NODE_OS') && (

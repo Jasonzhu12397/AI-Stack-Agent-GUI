@@ -262,7 +262,7 @@ export class Day2LifecycleEngine {
     const d14h = new Date(now - 14 * 3600 * 1000);
     const d26h = new Date(now - 26 * 3600 * 1000);
 
-    const preName = `snapshot-pre-${clusterName}-v1.31.2-${formatUtcCompact(d26h)}.db`;
+    const preName = `snapshot-pre-${clusterName}-v1.35.0-${formatUtcCompact(d26h)}.db`;
     const periodic1 = `${clusterName}-${formatUtcCompact(d14h)}.db`;
     const periodic2 = `${clusterName}-${formatUtcCompact(d2h)}.db`;
 
@@ -290,7 +290,7 @@ export class Day2LifecycleEngine {
         kind: 'pre_upgrade',
         size_bytes: 184549376,
         taken_at: d26h.toISOString(),
-        version: 'v1.31.2',
+        version: 'v1.35.0',
         protected_by_rollback: true,
       },
     ]);
@@ -562,7 +562,7 @@ export class Day2LifecycleEngine {
     }
 
     const previousVersion = cluster.k8s_version;
-    const restoredVersion = matchedSnap.version || 'v1.31.2';
+    const restoredVersion = matchedSnap.version || 'v1.35.0';
 
     if (executionMode === 'execute') {
       cluster.k8s_version = restoredVersion;

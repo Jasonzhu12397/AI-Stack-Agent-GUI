@@ -1509,7 +1509,7 @@ export function buildOfflineDeploymentBundle(
     },
     release_lock: {
       release_id: String(releaseLockData.release_id || 'ai-agent-stack-v2.4.0-offline'),
-      kubernetes_version: String(releaseLockData.kubernetes_version || 'v1.31.2'),
+      kubernetes_version: String(releaseLockData.kubernetes_version || 'v1.35.0'),
       cluster_api_version: String(releaseLockData.cluster_api_version || 'v1.8.4'),
       metal3_capm3_version: String(releaseLockData.metal3_capm3_version || 'v1.8.0'),
       bmo_version: String(releaseLockData.bmo_version || 'v0.7.1'),

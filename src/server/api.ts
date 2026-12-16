@@ -3506,7 +3506,7 @@ apiRouter.post('/metal3/clusters', (req: Request, res: Response) => {
 
   const cluster = globalMetal3Engine.createTargetCluster({
     name,
-    k8s_version: k8s_version || 'v1.31.2',
+    k8s_version: k8s_version || 'v1.35.0',
     cni: cni || 'Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK',
     gpu_operator: gpu_operator || 'NVIDIA GPU Operator v24.6.0',
     boot_image: boot_image ? String(boot_image) : undefined,
@@ -3636,7 +3636,7 @@ apiRouter.get('/metal3/k8s-versions', (_req: Request, res: Response) => {
     success: true,
     data: globalMetal3Engine.getSupportedK8sVersions(),
     default_version: 'v1.35.0',
-    current_fleet_version: 'v1.31.2',
+    current_fleet_version: 'v1.35.0',
   });
 });
 
@@ -3760,7 +3760,7 @@ apiRouter.get('/metal3/clusters/:id/upgrade-status', (req: Request, res: Respons
     data: {
       cluster_id: id,
       is_upgrading: isUpgrading,
-      current_version: cluster?.k8s_version || 'v1.31.2',
+      current_version: cluster?.k8s_version || 'v1.35.0',
       target_version: cluster?.k8s_version || 'v1.35.0',
       status: cluster?.status || 'HEALTHY_OPERATIONAL',
       stage: cluster?.current_stage || 'Cluster ready',
@@ -3993,7 +3993,7 @@ apiRouter.get('/metal3/bmh/:name/sol', (req: Request, res: Response) => {
       `[SOL ${name}] Memory check 512GB DDR5-5600 ECC Passed`,
       `[SOL ${name}] PCIe Gen5 root complex trained at 32 GT/s`,
       `[SOL ${name}] Mellanox ConnectX-7 VF direct SR-IOV bound to net2 (RoCEv2 200G)`,
-      `[SOL ${name}] Kubelet v1.31.2 joined Target Control Plane VIP 10.240.10.10`,
+      `[SOL ${name}] Kubelet v1.35.0 joined Target Control Plane VIP 10.240.10.10`,
       `[SOL ${name}] Node condition Ready=True, DiskPressure=False, MemoryPressure=False`,
     ].join('\n'),
   });
@@ -4973,8 +4973,8 @@ apiRouter.post('/metal3/omni/validate-yaml', (req: Request, res: Response) => {
 
 apiRouter.get('/metal3/omni/manifests', (req: Request, res: Response) => {
   const clusterName = String(req.query.cluster_name || 'cluster-prod-gpu-k8s').trim();
-  const k8sVersion = String(req.query.k8s_version || 'v1.31.2').trim();
-  const bootImage = String(req.query.boot_image || 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2').trim();
+  const k8sVersion = String(req.query.k8s_version || 'v1.35.0').trim();
+  const bootImage = String(req.query.boot_image || 'ubuntu-24.04-metal3-k8s-v1.35.0.qcow2').trim();
   const lld = globalMetal3Engine.getSiteNetworkLld();
   const dataPlane = lld.planes.external_data;
   const pxePlane = lld.planes.pxe_provisioning;
@@ -6245,7 +6245,7 @@ apiRouter.post('/metal3/os-factory/deploy', (req: Request, res: Response) => {
 
     if (targetType === 'BAREMETAL_OS') {
       const clusterName = requestedName || `metal3-baremetal-${suffix}`;
-      const k8sVer = artifact?.k8s_version || 'v1.31.2';
+      const k8sVer = artifact?.k8s_version || 'v1.35.0';
       const resolvedManagedImg = imageId ? globalMetal3Engine.managedImages.get(imageId) : undefined;
       const osLabel = artifact?.name || resolvedManagedImg?.name || imageId || 'ubuntu-24.04-metal3-baremetal.qcow2';
       const useDefaultNet = Boolean(req.body?.use_system_default_network);

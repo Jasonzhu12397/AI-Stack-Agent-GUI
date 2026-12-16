@@ -27,8 +27,8 @@ export interface SupportedK8sVersion {
 
 export const SUPPORTED_K8S_VERSIONS: SupportedK8sVersion[] = [
   {
-    id: 'v1.36.0-dev',
-    version: 'v1.36.0-dev',
+    id: 'v1.36.0',
+    version: 'v1.36.0',
     major_minor: 'v1.36',
     display_name: 'Kubernetes v1.36 (Bleeding-Edge / 2026 Q4)',
     display_name_zh: 'Kubernetes v1.36 (超前研发预览版 / 2026 Q4)',
@@ -150,89 +150,4 @@ export const SUPPORTED_K8S_VERSIONS: SupportedK8sVersion[] = [
     ],
     recommended_for: 'Regulated Telecom, Healthcare, Government Private Cloud'
   },
-  {
-    id: 'v1.32.3',
-    version: 'v1.32.3',
-    major_minor: 'v1.32',
-    display_name: 'Kubernetes v1.32 (Active Maintenance / 2024 Q4)',
-    display_name_zh: 'Kubernetes v1.32 (活跃维护版 / 2024 Q4)',
-    channel: 'MAINTENANCE',
-    release_date: '2024-11-28',
-    status: 'Maintenance',
-    status_zh: '维护期',
-    badge_color: 'slate',
-    talos_linux: 'v1.7.6',
-    containerd_version: 'v1.7.18',
-    roce_optimized: false,
-    dra_version: 'CDI GA',
-    description_en: 'Container Device Interface (CDI) GA, enhanced swap memory QoS, and deterministic pod lifecycle sleep actions.',
-    description_zh: 'Container Device Interface (CDI) GA，增强 Swap 内存 QoS 调优，确定性容器生命周期 Sleep 动作。',
-    features_zh: [
-      'Container Device Interface (CDI) GA',
-      '增强型 Swap 内存 QoS 调优',
-      'Pod 生命周期 Hook Sleep 动作'
-    ],
-    features_en: [
-      'Container Device Interface (CDI) GA',
-      'Enhanced node Swap memory QoS tuning',
-      'Pod lifecycle Hook Sleep action'
-    ],
-    recommended_for: 'Existing K8s 1.32 Infrastructure Migrations'
-  },
-  {
-    id: 'v1.31.4',
-    version: 'v1.31.4',
-    major_minor: 'v1.31',
-    display_name: 'Kubernetes v1.31 (Current Fleet Baseline / 2024 Q3)',
-    display_name_zh: 'Kubernetes v1.31 (当前存量基准 / 2024 Q3)',
-    channel: 'MAINTENANCE',
-    release_date: '2024-08-14',
-    status: 'Baseline',
-    status_zh: '当前基线',
-    badge_color: 'amber',
-    talos_linux: 'v1.7.0',
-    containerd_version: 'v1.7.15',
-    roce_optimized: false,
-    dra_version: 'AppArmor GA',
-    description_en: 'Current deployment baseline running across initial bare-metal cluster instances, with nftables kube-proxy and AppArmor GA.',
-    description_zh: '当前存量裸金属初始安装的基线版本，集成 AppArmor GA 与 nftables 转发。',
-    features_zh: [
-      'AppArmor 字段原生一等公民支持',
-      'Kube-proxy nftables 模式 GA',
-      '持久卷在线弹性扩容'
-    ],
-    features_en: [
-      'AppArmor fields native first-class citizen support',
-      'Kube-proxy nftables mode GA',
-      'PersistentVolume online elastic expansion'
-    ],
-    recommended_for: 'Baseline reference, backward compatibility testbeds'
-  },
-  {
-    id: 'v1.30.8',
-    version: 'v1.30.8',
-    major_minor: 'v1.30',
-    display_name: 'Kubernetes v1.30 (Legacy Extended Support)',
-    display_name_zh: 'Kubernetes v1.30 (存量拓展支持)',
-    channel: 'MAINTENANCE',
-    release_date: '2024-04-17',
-    status: 'Legacy',
-    status_zh: '归档维护',
-    badge_color: 'zinc',
-    talos_linux: 'v1.6.4',
-    containerd_version: 'v1.7.14',
-    roce_optimized: false,
-    dra_version: 'Structured Parameters (Alpha)',
-    description_en: 'Legacy Kubernetes version for backward compatibility validation and older hardware firmware support.',
-    description_zh: '归档支持版本，用于旧硬件带外固件的向后兼容与迁移验证。',
-    features_zh: [
-      'DRA 结构化参数初版测试',
-      '节点内存 cgroup v2 换页调优'
-    ],
-    features_en: [
-      'Initial structured parameters for DRA',
-      'Node memory cgroup v2 swap tuning'
-    ],
-    recommended_for: 'Legacy systems deprecation, compatibility audits'
-  }
 ];

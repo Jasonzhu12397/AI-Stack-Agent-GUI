@@ -134,7 +134,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [buildFormat, setBuildFormat] = useState<'iso' | 'qcow2' | 'raw'>('qcow2');
   const [buildArch, setBuildArch] = useState<'amd64' | 'arm64'>('amd64');
   const [buildVersion, setBuildVersion] = useState<string>('v2.6.0');
-  const [buildK8sVersion, setBuildK8sVersion] = useState<string>('v1.31.2');
+  const [buildK8sVersion, setBuildK8sVersion] = useState<string>('v1.35.0');
   const [buildStorageClass, setBuildStorageClass] = useState<'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none'>('rook-ceph-rbd-external');
   const [buildingFactory, setBuildingFactory] = useState<boolean>(false);
   const [factoryBusyId, setFactoryBusyId] = useState<string | null>(null);
@@ -180,7 +180,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [ncError, setNcError] = useState<string | null>(null);
   const [ncResult, setNcResult] = useState<ValidatedNoCloudSpec | null>(null);
 
-  const [selectedBmImageKey, setSelectedBmImageKey] = useState<string>('artifact:fact-baremetal-ubuntu-v1.31.2');
+  const [selectedBmImageKey, setSelectedBmImageKey] = useState<string>('artifact:fact-baremetal-ubuntu-v1.35.0');
   const [selectedVmImageKey, setSelectedVmImageKey] = useState<string>('artifact:fact-ubuntu-vnf-v2.6.0');
   const [selectedPodImageId, setSelectedPodImageId] = useState<string>('pod-5gc-amf-cnf');
   const [siteLldSummary, setSiteLldSummary] = useState<{
@@ -291,7 +291,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [formSize, setFormSize] = useState<string>('6.4 GB');
   const [formPool, setFormPool] = useState<ManagedImageEntry['target_pool']>('pool1');
   const [formSourceUri, setFormSourceUri] = useState<string>('');
-  const [formK8sVersion, setFormK8sVersion] = useState<string>('v1.31.2');
+  const [formK8sVersion, setFormK8sVersion] = useState<string>('v1.35.0');
   const [formStorageClass, setFormStorageClass] = useState<'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none'>('rook-ceph-rbd-external');
   const [formCdiTemplate, setFormCdiTemplate] = useState<string>('');
   const [formHugePages, setFormHugePages] = useState<boolean>(true);
@@ -630,7 +630,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           format: buildFormat,
           arch: buildArch,
           version: buildVersion.trim() || 'v2.6.0',
-          k8s_version: includesK8s ? buildK8sVersion.trim() || 'v1.31.2' : undefined,
+          k8s_version: includesK8s ? buildK8sVersion.trim() || 'v1.35.0' : undefined,
           storage_class: buildStorageClass,
         }),
       });
@@ -741,7 +741,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           version: buildVersion.trim() || 'v2.6.0',
-          k8s_version: buildK8sVersion.trim() || 'v1.31.2',
+          k8s_version: buildK8sVersion.trim() || 'v1.35.0',
           arch: buildArch,
           storage_class: buildStorageClass,
         }),
@@ -989,13 +989,13 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           type: 'success',
           text:
             targetType === 'BAREMETAL_OS'
-              ? `裸机 OS 集群「${d.resource_name}」部署成功（预置 kubeadm/kubelet ${d.k8s_version || 'v1.31.2'} · 状态: ${d.status}）。`
+              ? `裸机 OS 集群「${d.resource_name}」部署成功（预置 kubeadm/kubelet ${d.k8s_version || 'v1.35.0'} · 状态: ${d.status}）。`
               : targetType === 'KUBEVIRT_VM'
                 ? `KubeVirt 虚机「${d.resource_name}」部署成功（Pool 1 · Rook-Ceph CDI PVC · 状态: ${d.status}）。`
                 : `Pod 工作负载「${d.resource_name}」部署成功（Pool 2 · imagePullPolicy: Never · 状态: ${d.status}）。`,
           textEn:
             targetType === 'BAREMETAL_OS'
-              ? `Bare-Metal OS cluster '${d.resource_name}' deployed cleanly (${d.k8s_version || 'v1.31.2'} · ${d.status}).`
+              ? `Bare-Metal OS cluster '${d.resource_name}' deployed cleanly (${d.k8s_version || 'v1.35.0'} · ${d.status}).`
               : targetType === 'KUBEVIRT_VM'
                 ? `KubeVirt VM '${d.resource_name}' deployed on Pool 1 via CDI PVC (${d.status}).`
                 : `Pod workload '${d.resource_name}' deployed on Pool 2 with air-gapped OCI (${d.status}).`,
@@ -1798,7 +1798,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
             </div>
             <div className="text-[11px] font-mono text-slate-700 shrink-0 tabular-nums border-l border-sky-200 pl-3 space-y-0.5">
               <div className="font-semibold text-[#3B5F82]">
-                Release Lock: {factoryOverview?.release_lock?.kubernetes_version || 'v1.31.2'} · CAPI {factoryOverview?.release_lock?.cluster_api_version || 'v1.8.4'}
+                Release Lock: {factoryOverview?.release_lock?.kubernetes_version || 'v1.35.0'} · CAPI {factoryOverview?.release_lock?.cluster_api_version || 'v1.8.4'}
               </div>
               <div className="text-slate-500">
                 Debian 12 (EPH ISO) · Ubuntu 24.04 (Target/VM) · openSUSE 15.6

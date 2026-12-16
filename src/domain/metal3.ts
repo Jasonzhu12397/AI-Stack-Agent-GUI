@@ -195,7 +195,7 @@ export interface BareMetalHostIpAddresses {
   target_ip: string;
 }
 
-export const SUPPORTED_KUBERNETES_VERSIONS = ['v1.33.0', 'v1.35.0', 'v1.36.0'] as const;
+export const SUPPORTED_KUBERNETES_VERSIONS = ['v1.33.2', 'v1.34.1', 'v1.35.0', 'v1.36.0'] as const;
 
 function parseK8sSemver(version: string): [number, number, number] {
   const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
@@ -1197,7 +1197,7 @@ export class Metal3Engine {
       id: 'eph-node-bootstrap-01',
       name: 'eph-node.bootstrap.infra.local',
       role: 'SINGLE_NODE_BOOTSTRAP_K8S',
-      k8s_version: 'v1.31.2',
+      k8s_version: 'v1.35.0',
       status: 'ONLINE',
       ip_address: '10.200.0.10',
       host_specs: {
@@ -1342,8 +1342,8 @@ export class Metal3Engine {
         assigned_role: 'control-plane',
         node_pool: 'control-plane',
         target_cluster_id: 'cluster_ai_superpod_01',
-        boot_image: 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2',
-        k8s_version: 'v1.31.2',
+        boot_image: 'ubuntu-24.04-metal3-k8s-v1.35.0.qcow2',
+        k8s_version: 'v1.35.0',
         upgrade_status: 'IDLE',
         last_inspection_at: new Date(Date.now() - 3600000 * 4).toISOString(),
         provisioning_progress_percent: 100,
@@ -1402,7 +1402,7 @@ export class Metal3Engine {
         node_pool: 'pool2',
         target_cluster_id: 'cluster_ai_superpod_01',
         boot_image: 'ubuntu-24.04-metal3-cuda12.4-h100.qcow2',
-        k8s_version: isProvisioned ? 'v1.31.2' : undefined,
+        k8s_version: isProvisioned ? 'v1.35.0' : undefined,
         upgrade_status: 'IDLE',
         last_inspection_at: new Date(Date.now() - 3600000 * 2).toISOString(),
         provisioning_progress_percent: isProvisioned ? 100 : isProvisioning ? 74 : 0,
@@ -1456,8 +1456,8 @@ export class Metal3Engine {
         assigned_role: 'worker-compute',
         node_pool: 'pool1',
         target_cluster_id: 'cluster_ai_superpod_01',
-        boot_image: 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2',
-        k8s_version: 'v1.31.2',
+        boot_image: 'ubuntu-24.04-metal3-k8s-v1.35.0.qcow2',
+        k8s_version: 'v1.35.0',
         upgrade_status: 'IDLE',
         last_inspection_at: new Date(Date.now() - 3600000 * 3).toISOString(),
         provisioning_progress_percent: 100,
@@ -1489,7 +1489,7 @@ export class Metal3Engine {
     this.clusters.set('cluster_ai_superpod_01', {
       id: 'cluster_ai_superpod_01',
       name: 'ai-superpod-h100-prod',
-      k8s_version: 'v1.31.2',
+      k8s_version: 'v1.35.0',
       cni: 'Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK',
       gpu_operator: 'NVIDIA GPU Operator v24.6.0 (CUDA 12.4 + FabricManager)',
       scale: {
@@ -1618,7 +1618,7 @@ export class Metal3Engine {
         timestamp: new Date(baseTime - 3000000).toISOString(),
         stream: 'k8s-install',
         source: 'k8s-kubeadm',
-        message: 'kubeadm init: [init] Using Kubernetes version: v1.31.2, pulling images and generating PKI certificates.',
+        message: 'kubeadm init: [init] Using Kubernetes version: v1.35.0, pulling images and generating PKI certificates.',
         level: 'info',
         raw_output: '[kubeadm:certs] Generated ca, apiserver, front-proxy-ca, etcd-ca and service account key pair in /etc/kubernetes/pki',
       },
@@ -1976,7 +1976,7 @@ export class Metal3Engine {
     const defaultImage =
       role === 'worker-gpu'
         ? 'ubuntu-24.04-metal3-cuda12.4-h100.qcow2'
-        : 'ubuntu-24.04-metal3-k8s-v1.31.2.qcow2';
+        : 'ubuntu-24.04-metal3-k8s-v1.35.0.qcow2';
 
     const newHost: BareMetalHost = {
       name: cleanName,
@@ -2286,7 +2286,7 @@ export class Metal3Engine {
     const newCluster: TargetCluster = {
       id,
       name: params.name,
-      k8s_version: params.k8s_version || 'v1.31.2',
+      k8s_version: params.k8s_version || 'v1.35.0',
       boot_image: params.boot_image || 'ubuntu-24.04-metal3-master-prebaked.qcow2',
       cni: params.cni || 'Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK',
       gpu_operator: params.gpu_operator || 'NVIDIA GPU Operator v24.6.0',
@@ -4462,7 +4462,7 @@ spec:
           target_role: 'eph-node',
           os_name: 'EPH-Live OS v2.4.0 (RAM SquashFS + overlayfs)',
           kernel: '6.8.0-45-generic',
-          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/bin/kubectl (v1.31.2)', '/usr/local/bin/clusterctl (v1.8.4)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)'],
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.35.0)', '/usr/bin/kubelet (v1.35.0)', '/usr/bin/kubectl (v1.35.0)', '/usr/local/bin/clusterctl (v1.8.4)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)'],
           runtime_download_required: false,
           sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
         },
@@ -4471,7 +4471,7 @@ spec:
           target_role: 'control-plane',
           os_name: 'Ubuntu 24.04 Metal3 Master Immutable QCOW2',
           kernel: '6.8.0-45-generic',
-          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/bin/kubectl (v1.31.2)', '/usr/local/bin/clusterctl (v1.8.4)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)'],
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.35.0)', '/usr/bin/kubelet (v1.35.0)', '/usr/bin/kubectl (v1.35.0)', '/usr/local/bin/clusterctl (v1.8.4)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)'],
           runtime_download_required: false,
           sha256: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
         },
@@ -4480,7 +4480,7 @@ spec:
           target_role: 'pool1-vm-vnf',
           os_name: 'Ubuntu 24.04 KVM + 1Gi HugePages + OVS-DPDK Worker QCOW2',
           kernel: '6.8.0-45-lowlatency',
-          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/bin/kubectl (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/qemu-system-x86_64', '/usr/bin/ovs-vsctl'],
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.35.0)', '/usr/bin/kubelet (v1.35.0)', '/usr/bin/kubectl (v1.35.0)', '/usr/sbin/chronyd (4.5)', '/usr/bin/qemu-system-x86_64', '/usr/bin/ovs-vsctl'],
           runtime_download_required: false,
           sha256: '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae',
         },
@@ -4489,7 +4489,7 @@ spec:
           target_role: 'pool2-cnf-pod',
           os_name: 'Ubuntu 24.04 Cloud-Native CNF + Multi-CNI + Ceph CSI QCOW2',
           kernel: '6.8.0-45-generic',
-          prebaked_binaries: ['/usr/bin/kubeadm (v1.31.2)', '/usr/bin/kubelet (v1.31.2)', '/usr/bin/kubectl (v1.31.2)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)', '/usr/bin/rbd'],
+          prebaked_binaries: ['/usr/bin/kubeadm (v1.35.0)', '/usr/bin/kubelet (v1.35.0)', '/usr/bin/kubectl (v1.35.0)', '/usr/sbin/chronyd (4.5)', '/usr/bin/containerd (v1.7.20)', '/usr/bin/rbd'],
           runtime_download_required: false,
           sha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
         },
@@ -4501,8 +4501,8 @@ spec:
           clusterctl_action: 'clusterctl init --config=/etc/cluster-api/clusterctl.yaml (5 Providers from file://)',
           clusterctl_config: '/etc/cluster-api/clusterctl.yaml',
           local_provider_repo: 'file:///opt/metal3/offline-repo/cluster-api',
-          prebaked_kubeadm: '/usr/bin/kubeadm (v1.31.2)',
-          prebaked_kubelet: '/usr/bin/kubelet (v1.31.2)',
+          prebaked_kubeadm: '/usr/bin/kubeadm (v1.35.0)',
+          prebaked_kubelet: '/usr/bin/kubelet (v1.35.0)',
           prebaked_clusterctl: '/usr/local/bin/clusterctl (v1.8.4)',
           agent_pod: 'metal3-eph-agent-inmem (/bin/eph-agent)',
           offline_verified: true,
@@ -4513,8 +4513,8 @@ spec:
           clusterctl_action: 'clusterctl init --kubeconfig=target + clusterctl move (Zero-GitHub Pivot)',
           clusterctl_config: '/etc/cluster-api/clusterctl.yaml',
           local_provider_repo: 'file:///opt/metal3/offline-repo/cluster-api',
-          prebaked_kubeadm: '/usr/bin/kubeadm (v1.31.2)',
-          prebaked_kubelet: '/usr/bin/kubelet (v1.31.2)',
+          prebaked_kubeadm: '/usr/bin/kubeadm (v1.35.0)',
+          prebaked_kubelet: '/usr/bin/kubelet (v1.35.0)',
           prebaked_clusterctl: '/usr/local/bin/clusterctl (v1.8.4)',
           agent_pod: 'capm3-target-agent-operator (/bin/target-agent)',
           offline_verified: true,
@@ -5145,7 +5145,7 @@ spec:
         name: 'ubuntu-24.04-metal3-master-prebaked.qcow2',
         category: 'K8S_NODE_OS',
         format: 'qcow2',
-        version: 'v1.31.2-2026Q2',
+        version: 'v1.35.0-2026Q2',
         arch: 'amd64',
         size_display: '3.4 GB',
         size_bytes: 3650722201,
@@ -5154,7 +5154,7 @@ spec:
         target_pool: 'control-plane',
         image_pull_policy: 'LocalCache',
         build_policy: 'Pre-baked kubeadm + kubelet + chronyd (Upstream External NTP)',
-        k8s_version: 'v1.31.2',
+        k8s_version: 'v1.35.0',
         prebaked_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/local/bin/clusterctl', '/usr/sbin/chronyd'],
         storage_class: 'none',
         preheated_nodes: 3,
@@ -5170,7 +5170,7 @@ spec:
         name: 'ubuntu-24.04-pool1-kvm-hugepages-prebaked.qcow2',
         category: 'K8S_NODE_OS',
         format: 'qcow2',
-        version: 'v1.31.2-kvm-hp',
+        version: 'v1.35.0-kvm-hp',
         arch: 'amd64',
         size_display: '4.1 GB',
         size_bytes: 4402341478,
@@ -5179,7 +5179,7 @@ spec:
         target_pool: 'pool1',
         image_pull_policy: 'LocalCache',
         build_policy: 'Pre-baked kubeadm/kubelet + 1Gi HugePages + KVM/VFIO + chronyd(10.240.10.20)',
-        k8s_version: 'v1.31.2',
+        k8s_version: 'v1.35.0',
         prebaked_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/sbin/chronyd', '/usr/bin/qemu-system-x86_64'],
         storage_class: 'none',
         hugepages_required: true,
@@ -5196,7 +5196,7 @@ spec:
         name: 'ubuntu-24.04-pool2-cnf-multicni-prebaked.qcow2',
         category: 'K8S_NODE_OS',
         format: 'qcow2',
-        version: 'v1.31.2-cnf',
+        version: 'v1.35.0-cnf',
         arch: 'amd64',
         size_display: '4.6 GB',
         size_bytes: 4939212390,
@@ -5205,7 +5205,7 @@ spec:
         target_pool: 'pool2',
         image_pull_policy: 'LocalCache',
         build_policy: 'Pre-baked kubeadm/kubelet + Multus/Kube-OVN/SR-IOV + chronyd(10.240.10.20)',
-        k8s_version: 'v1.31.2',
+        k8s_version: 'v1.35.0',
         prebaked_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/sbin/chronyd'],
         storage_class: 'none',
         preheated_nodes: 8,
@@ -5230,7 +5230,7 @@ spec:
         target_pool: 'eph-bootstrap',
         image_pull_policy: 'LocalCache',
         build_policy: 'Pure-RAM SquashFS + overlayfs (toram, 0 disk writes)',
-        k8s_version: 'v1.31.2',
+        k8s_version: 'v1.35.0',
         prebaked_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/local/bin/clusterctl', '/usr/sbin/chronyd', '/bin/eph-agent'],
         storage_class: 'none',
         preheated_nodes: 1,
@@ -5605,7 +5605,7 @@ spec:
           : payload.category === 'VM_DISK'
             ? `KubeVirt CDI (${payload.storage_class || 'rook-ceph-rbd-external'})`
             : 'Pre-baked kubeadm + kubelet + chronyd',
-      k8s_version: payload.category === 'K8S_NODE_OS' ? String(payload.k8s_version || 'v1.31.2') : undefined,
+      k8s_version: payload.category === 'K8S_NODE_OS' ? String(payload.k8s_version || 'v1.35.0') : undefined,
       prebaked_binaries: payload.category === 'K8S_NODE_OS' ? ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/sbin/chronyd'] : undefined,
       storage_class: payload.category === 'VM_DISK' ? (payload.storage_class || 'rook-ceph-rbd-external') : 'none',
       cdi_datavolume_template:

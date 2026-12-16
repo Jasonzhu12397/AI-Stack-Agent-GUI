@@ -32,7 +32,7 @@ test('Metal3 API: /metal3/status and /metal3/eph-node return bootstrap node and 
     const statusBody = await statusRes.json();
     assert.ok(statusBody.data);
     assert.equal(statusBody.data.eph_node.status, 'ONLINE');
-    assert.equal(statusBody.data.eph_node.k8s_version, 'v1.31.2');
+    assert.equal(statusBody.data.eph_node.k8s_version, 'v1.35.0');
     assert.ok(statusBody.data.stats.total_bmh_hosts > 0);
 
     const ephRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/eph-node`);
@@ -182,6 +182,7 @@ test('Metal3 API: provides agent live status, stream-filtered logs and baremetal
 });
 
 test('Metal3 API: AI Agent orchestrates cluster scale up, scale down, and rolling version upgrade', async () => {
+  globalMetal3Engine.reset();
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
@@ -219,12 +220,12 @@ test('Metal3 API: AI Agent orchestrates cluster scale up, scale down, and rollin
     const upgRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/clusters/${clusterId}/upgrade`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target_k8s_version: 'v1.33.0' }),
+      body: JSON.stringify({ target_k8s_version: 'v1.36.0' }),
     });
     assert.equal(upgRes.status, 200);
     const upgBody = await upgRes.json();
     assert.equal(upgBody.success, true);
-    assert.equal(upgBody.data.k8s_version, 'v1.33.0');
+    assert.equal(upgBody.data.k8s_version, 'v1.36.0');
   } finally {
     server.close();
   }
@@ -232,6 +233,7 @@ test('Metal3 API: AI Agent orchestrates cluster scale up, scale down, and rollin
 
 
 test('Metal3 API: applies supported Kubernetes versions and rejects unsupported targets', async () => {
+  globalMetal3Engine.reset();
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
@@ -240,7 +242,7 @@ test('Metal3 API: applies supported Kubernetes versions and rejects unsupported 
   try {
     const clusterId = 'cluster_ai_superpod_01';
 
-    for (const targetVersion of ['v1.35.0', 'v1.36.0']) {
+    for (const targetVersion of ['v1.36.0']) {
       const response = await fetch('http://127.0.0.1:' + port + '/api/v1/metal3/clusters/' + clusterId + '/upgrade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -269,7 +271,7 @@ test('Metal3 API: applies supported Kubernetes versions and rejects unsupported 
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target_k8s_version: 'v1.33.0' }),
+        body: JSON.stringify({ target_k8s_version: 'v1.33.2' }),
       }
     );
     assert.equal(downgradeResponse.status, 400);
@@ -294,13 +296,13 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
     const verBody = await verRes.json();
     assert.equal(verBody.success, true);
     assert.ok(Array.isArray(verBody.data));
-    assert.ok(verBody.data.length >= 7);
+    assert.ok(verBody.data.length >= 4);
 
-    // Verify presence of bleeding-edge v1.36.0-dev, production v1.35.0, enterprise v1.33.2
-    const v136 = verBody.data.find((v: any) => v.version === 'v1.36.0-dev');
+    // Verify presence of bleeding-edge v1.36.0, production v1.35.0, enterprise v1.33.2
+    const v136 = verBody.data.find((v: any) => v.version === 'v1.36.0');
     const v135 = verBody.data.find((v: any) => v.version === 'v1.35.0');
     const v133 = verBody.data.find((v: any) => v.version === 'v1.33.2');
-    assert.ok(v136, 'Must support v1.36.0-dev');
+    assert.ok(v136, 'Must support v1.36.0');
     assert.ok(v135, 'Must support v1.35.0');
     assert.ok(v136.dra_version);
     assert.ok(v135.roce_optimized);
@@ -311,7 +313,7 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        target_k8s_version: 'v1.35.0',
+        target_k8s_version: 'v1.36.0',
         policy: 'rolling',
         drain_timeout: 300,
       }),
@@ -319,16 +321,16 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
     assert.equal(upgradeRes.status, 200);
     const upgradeBody = await upgradeRes.json();
     assert.equal(upgradeBody.success, true);
-    assert.equal(upgradeBody.data.k8s_version, 'v1.35.0');
+    assert.equal(upgradeBody.data.k8s_version, 'v1.36.0');
     assert.equal(upgradeBody.policy, 'rolling');
 
-    // 3. POST /api/v1/metal3/nodes/version-apply for single node v1.36.0-dev
+    // 3. POST /api/v1/metal3/nodes/version-apply for single node v1.36.0
     const nodeApplyRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/nodes/version-apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         node_name: 'bmh-gpu-supernode-01',
-        target_k8s_version: 'v1.36.0-dev',
+        target_k8s_version: 'v1.36.0',
         policy: 'canary',
         drain_timeout: 180,
       }),
@@ -337,7 +339,7 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
     const nodeApplyBody = await nodeApplyRes.json();
     assert.equal(nodeApplyBody.success, true);
     assert.equal(nodeApplyBody.data.host.name, 'bmh-gpu-supernode-01');
-    assert.equal(nodeApplyBody.data.host.k8s_version, 'v1.36.0-dev');
+    assert.equal(nodeApplyBody.data.host.k8s_version, 'v1.36.0');
     assert.equal(nodeApplyBody.data.host.upgrade_status, 'HEALTHY_VERIFIED');
 
     // 4. GET /api/v1/metal3/clusters/:id/upgrade-status
@@ -346,7 +348,7 @@ test('Metal3 API: Kubernetes Version Matrix & Fleet Node Version Selector (v1.33
     const statusBody = await statusRes.json();
     assert.equal(statusBody.success, true);
     assert.equal(statusBody.data.steps.length, 5);
-    assert.equal(statusBody.data.current_version, 'v1.35.0');
+    assert.equal(statusBody.data.current_version, 'v1.36.0');
   } finally {
     server.close();
   }

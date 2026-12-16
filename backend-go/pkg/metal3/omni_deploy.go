@@ -30,7 +30,7 @@ func cloneOmniProgress(in *models.OmniDeployProgress) models.OmniDeployProgress 
 func omniStepDefinitions(req models.OmniDeployRequest) []models.OmniDeployStep {
 	k8sVer := strings.TrimSpace(req.K8sVersion)
 	if k8sVer == "" {
-		k8sVer = "v1.31.2"
+		k8sVer = "v1.35.0"
 	}
 	return []models.OmniDeployStep{
 		{ID: "step_1_eph_boot", Name: "Eph-Node Boot & Ironic Conductor Spinup", NameZh: "临时引导节点启动与 Ironic Conductor 就绪", AgentSource: "EPH_AGENT", DurationMs: 12400, Detail: "Awaiting a live Ironic API probe."},
@@ -52,7 +52,7 @@ func (e *Engine) StartOmniDeployV2(req *models.OmniDeployRequest) (models.OmniDe
 		request.ClusterName = "omni-baremetal-cluster-01"
 	}
 	if strings.TrimSpace(request.K8sVersion) == "" {
-		request.K8sVersion = "v1.31.2"
+		request.K8sVersion = "v1.35.0"
 	}
 	if request.ControlPlaneNodes <= 0 {
 		request.ControlPlaneNodes = 3

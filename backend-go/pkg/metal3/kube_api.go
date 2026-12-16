@@ -121,7 +121,7 @@ func (e *Engine) verifyTargetKubernetesAPI(req models.OmniDeployRequest, cpHosts
 	if req.K8sVersion != "" {
 		normalized := strings.TrimSpace(req.K8sVersion)
 		if !strings.HasPrefix(gitVersion, strings.TrimSuffix(normalized, ".0")) && normalized != "any" {
-			// Kubernetes reports v1.31.2 while requests may say v1.31.2; allow
+			// Kubernetes reports v1.35.0 while requests may say v1.35.0; allow
 			// patch-level drift but reject a different minor version.
 			if !strings.HasPrefix(gitVersion, minorVersionPrefix(normalized)) {
 				return "", fmt.Errorf("target Kubernetes version %s does not match requested %s", gitVersion, normalized)

@@ -54,7 +54,7 @@ func NewEngine() *Engine {
 			"name":               "eph-node.bootstrap.infra.local",
 			"status":             "ONLINE",
 			"node_name":          "eph-bootstrap-node-01",
-			"k8s_version":        "v1.31.2",
+			"k8s_version":        "v1.35.0",
 			"ip_address":         "10.200.0.10",
 			"control_plane":      "Ready",
 			"ironic_conductor":   "RUNNING",
@@ -148,12 +148,12 @@ func (e *Engine) seed() {
 		}
 
 		status := "ActiveInCluster"
-		k8sVer := "v1.31.2"
-		bootImg := "talos-v1.8.2-k8s-v1.31.2.iso"
+		k8sVer := "v1.35.0"
+		bootImg := "talos-v1.8.2-k8s-v1.35.0.iso"
 		progPct := 100
 		if clusterID == nil {
 			status = "Available"
-			k8sVer = "v1.31.2"
+			k8sVer = "v1.35.0"
 			bootImg = "ironic-ipa-ramdisk.iso"
 			progPct = 0
 		}
@@ -214,8 +214,8 @@ func (e *Engine) seed() {
 	e.clusters["cluster-prod-gpu-k8s"] = &models.TargetCluster{
 		ID:                "cluster-prod-gpu-k8s",
 		Name:              "Production Large-Scale GPU Cluster",
-		Version:           "v1.31.2",
-		K8sVersion:        "v1.31.2",
+		Version:           "v1.35.0",
+		K8sVersion:        "v1.35.0",
 		Status:            "READY",
 		ControlPlaneNodes: 3,
 		WorkerNodes:       7,
@@ -230,7 +230,13 @@ func (e *Engine) seed() {
 		ProgressPercent: 100,
 		CurrentStage:    "FLEET_READY",
 		APIEndpoint:     "https://10.240.10.10:6443",
-		CreatedAt:       time.Now().Add(-72 * time.Hour),
+		Stages: []models.TargetClusterStage{
+			{ID: "eph-preflight", Name: "EPH Live OS Preflight", Status: "COMPLETED", Description: "In-memory bootstrap and BMC power verification"},
+			{ID: "capi-apply", Name: "CAPI + Metal3 Apply", Status: "COMPLETED", Description: "Cluster API and BareMetalHost CRDs reconciled"},
+			{ID: "target-pivot", Name: "Target Cluster Pivot", Status: "COMPLETED", Description: "Control plane handed over to target workers"},
+			{ID: "fleet-ready", Name: "Fleet Ready", Status: "COMPLETED", Description: "10 nodes registered and GPU operators healthy"},
+		},
+		CreatedAt: time.Now().Add(-72 * time.Hour),
 	}
 
 	// Seed Alert
@@ -535,7 +541,7 @@ func (e *Engine) seed() {
 				AgentSource: "EPH_AGENT",
 				Status:      "COMPLETED",
 				DurationMs:  12400,
-				Detail:      "Bootstrap Minikube K8s v1.31.2 started, Ironic conductor listening on port 6385, Dnsmasq PXE DHCP active.",
+				Detail:      "Bootstrap Minikube K8s v1.35.0 started, Ironic conductor listening on port 6385, Dnsmasq PXE DHCP active.",
 			},
 			{
 				ID:          "step_2_bmh_discovery",
@@ -592,7 +598,7 @@ func (e *Engine) seed() {
 				Detail:      "Target cluster cluster-prod-gpu-k8s 100% operational in 98 seconds. Talos Omni-grade readiness.",
 			},
 		},
-		Manifests:       e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.31.2"),
+		Manifests:       e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.35.0"),
 		ActiveDualAgent: e.dualAgentStatus,
 	}
 }
@@ -1079,7 +1085,7 @@ func (e *Engine) CreateCluster(name, version, cni, gpuOperator string, masters, 
 	defer e.mu.Unlock()
 
 	if version == "" {
-		version = "v1.31.2"
+		version = "v1.35.0"
 	}
 	if cni == "" {
 		cni = "Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK"
@@ -1111,7 +1117,13 @@ func (e *Engine) CreateCluster(name, version, cni, gpuOperator string, masters, 
 		ProgressPercent: 100,
 		CurrentStage:    "FLEET_READY",
 		APIEndpoint:     "https://10.240.10.10:6443",
-		CreatedAt:       time.Now(),
+		Stages: []models.TargetClusterStage{
+			{ID: "eph-preflight", Name: "EPH Live OS Preflight", Status: "COMPLETED", Description: "In-memory bootstrap and BMC power verification"},
+			{ID: "capi-apply", Name: "CAPI + Metal3 Apply", Status: "COMPLETED", Description: "Cluster API and BareMetalHost CRDs reconciled"},
+			{ID: "target-pivot", Name: "Target Cluster Pivot", Status: "COMPLETED", Description: "Control plane handed over to target workers"},
+			{ID: "fleet-ready", Name: "Fleet Ready", Status: "COMPLETED", Description: "Nodes registered and GPU operators healthy"},
+		},
+		CreatedAt: time.Now(),
 	}
 	e.clusters[cID] = cl
 	return cl
@@ -1630,8 +1642,8 @@ func (e *Engine) ScaleCluster(clusterID string, targetWorkers int) (*models.Targ
 		c = &models.TargetCluster{
 			ID:                clusterID,
 			Name:              clusterID,
-			Version:           "v1.31.2",
-			K8sVersion:        "v1.31.2",
+			Version:           "v1.35.0",
+			K8sVersion:        "v1.35.0",
 			Status:            "READY",
 			ControlPlaneNodes: 3,
 			WorkerNodes:       targetWorkers,
@@ -1663,8 +1675,8 @@ func (e *Engine) ScaleCluster(clusterID string, targetWorkers int) (*models.Targ
 func (e *Engine) GetSupportedK8sVersions() []models.SupportedK8sVersion {
 	return []models.SupportedK8sVersion{
 		{
-			ID:                "v1.36.0-dev",
-			Version:           "v1.36.0-dev",
+			ID:                "v1.36.0",
+			Version:           "v1.36.0",
 			MajorMinor:        "v1.36",
 			DisplayName:       "Kubernetes v1.36 (Bleeding-Edge / 2026 Q4)",
 			DisplayNameZh:     "Kubernetes v1.36 (超前研发预览版 / 2026 Q4)",
@@ -1785,91 +1797,6 @@ func (e *Engine) GetSupportedK8sVersions() []models.SupportedK8sVersion {
 				"Cross-region control plane network-jitter isolation",
 			},
 			RecommendedFor: "Regulated Telecom, Healthcare, Government Private Cloud",
-		},
-		{
-			ID:                "v1.32.3",
-			Version:           "v1.32.3",
-			MajorMinor:        "v1.32",
-			DisplayName:       "Kubernetes v1.32 (Active Maintenance / 2024 Q4)",
-			DisplayNameZh:     "Kubernetes v1.32 (活跃维护版 / 2024 Q4)",
-			Channel:           "MAINTENANCE",
-			ReleaseDate:       "2024-11-28",
-			Status:            "Maintenance",
-			StatusZh:          "维护期",
-			BadgeColor:        "slate",
-			TalosLinux:        "v1.7.6",
-			ContainerdVersion: "v1.7.18",
-			RoceOptimized:     false,
-			DRAVersion:        "CDI GA",
-			DescriptionEn:     "Container Device Interface (CDI) GA, enhanced swap memory QoS, and deterministic pod lifecycle sleep actions.",
-			DescriptionZh:     "Container Device Interface (CDI) GA，增强 Swap 内存 QoS 调优，确定性容器生命周期 Sleep 动作。",
-			FeaturesZh: []string{
-				"Container Device Interface (CDI) GA",
-				"增强型 Swap 内存 QoS 调优",
-				"Pod 生命周期 Hook Sleep 动作",
-			},
-			FeaturesEn: []string{
-				"Container Device Interface (CDI) GA",
-				"Enhanced node Swap memory QoS tuning",
-				"Pod lifecycle Hook Sleep action",
-			},
-			RecommendedFor: "Existing K8s 1.32 Infrastructure Migrations",
-		},
-		{
-			ID:                "v1.31.4",
-			Version:           "v1.31.4",
-			MajorMinor:        "v1.31",
-			DisplayName:       "Kubernetes v1.31 (Current Fleet Baseline / 2024 Q3)",
-			DisplayNameZh:     "Kubernetes v1.31 (当前存量基准 / 2024 Q3)",
-			Channel:           "MAINTENANCE",
-			ReleaseDate:       "2024-08-14",
-			Status:            "Baseline",
-			StatusZh:          "当前基线",
-			BadgeColor:        "amber",
-			TalosLinux:        "v1.7.0",
-			ContainerdVersion: "v1.7.15",
-			RoceOptimized:     false,
-			DRAVersion:        "AppArmor GA",
-			DescriptionEn:     "Current deployment baseline running across initial bare-metal cluster instances, with nftables kube-proxy and AppArmor GA.",
-			DescriptionZh:     "当前存量裸金属初始安装的基线版本，集成 AppArmor GA 与 nftables 转发。",
-			FeaturesZh: []string{
-				"AppArmor 字段原生一等公民支持",
-				"Kube-proxy nftables 模式 GA",
-				"持久卷在线弹性扩容",
-			},
-			FeaturesEn: []string{
-				"AppArmor fields native first-class citizen support",
-				"Kube-proxy nftables mode GA",
-				"PersistentVolume online elastic expansion",
-			},
-			RecommendedFor: "Baseline reference, backward compatibility testbeds",
-		},
-		{
-			ID:                "v1.30.8",
-			Version:           "v1.30.8",
-			MajorMinor:        "v1.30",
-			DisplayName:       "Kubernetes v1.30 (Legacy Extended Support)",
-			DisplayNameZh:     "Kubernetes v1.30 (存量拓展支持)",
-			Channel:           "MAINTENANCE",
-			ReleaseDate:       "2024-04-17",
-			Status:            "Legacy",
-			StatusZh:          "归档维护",
-			BadgeColor:        "zinc",
-			TalosLinux:        "v1.6.4",
-			ContainerdVersion: "v1.7.14",
-			RoceOptimized:     false,
-			DRAVersion:        "Structured Parameters (Alpha)",
-			DescriptionEn:     "Legacy Kubernetes version for backward compatibility validation and older hardware firmware support.",
-			DescriptionZh:     "归档支持版本，用于旧硬件带外固件的向后兼容与迁移验证。",
-			FeaturesZh: []string{
-				"DRA 结构化参数初版测试",
-				"节点内存 cgroup v2 换页调优",
-			},
-			FeaturesEn: []string{
-				"Initial structured parameters for DRA",
-				"Node memory cgroup v2 swap tuning",
-			},
-			RecommendedFor: "Legacy systems deprecation, compatibility audits",
 		},
 	}
 }
@@ -2205,7 +2132,7 @@ func (e *Engine) generateDeclarativeManifests(clusterName, k8sVersion string) ma
 		clusterName = "cluster-prod-gpu-k8s"
 	}
 	if k8sVersion == "" {
-		k8sVersion = "v1.31.2"
+		k8sVersion = "v1.35.0"
 	}
 
 	manifests := make(map[string]string)
@@ -2477,7 +2404,7 @@ func (e *Engine) ResetOmniDeploy() models.OmniDeployProgress {
 				Detail:      "Target cluster operational. Talos Omni-grade readiness verification complete.",
 			},
 		},
-		Manifests:       e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.31.2"),
+		Manifests:       e.generateDeclarativeManifests("cluster-prod-gpu-k8s", "v1.35.0"),
 		ActiveDualAgent: e.dualAgentStatus,
 	}
 

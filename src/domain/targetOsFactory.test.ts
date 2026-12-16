@@ -134,7 +134,7 @@ test('TargetOsFactoryEngine: builds Debian 12 EPH ISO, Target Bare-Metal OS & Ku
   assert.ok(sbomCheck.message.includes('zero EPH secret leakage'));
 
   const rolled = engine.performArtifactAction(builtK8s.id, 'rollback');
-  assert.equal(rolled.artifact.id, 'fact-ubuntu-k8s-v1.31.2');
+  assert.equal(rolled.artifact.id, 'fact-ubuntu-k8s-v1.35.0');
   assert.equal(rolled.artifact.channel, 'active');
   assert.equal(engine.getArtifactById(builtK8s.id)?.channel, 'superseded');
 

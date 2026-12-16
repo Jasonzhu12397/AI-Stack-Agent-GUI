@@ -2674,7 +2674,7 @@ func (s *Server) registerRoutes() {
 			"success":               true,
 			"data":                  s.Metal3.GetSupportedK8sVersions(),
 			"default_version":       "v1.35.0",
-			"current_fleet_version": "v1.31.2",
+			"current_fleet_version": "v1.35.0",
 		})
 	})
 

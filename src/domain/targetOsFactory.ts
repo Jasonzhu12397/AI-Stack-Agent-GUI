@@ -207,29 +207,29 @@ export const SUPPORTED_OS_DISTROS: OsDistributionSpec[] = [
 export const UNIFIED_RELEASE_LOCK_BINARIES: LockedBinarySpec[] = [
   {
     name: 'kubeadm',
-    version: 'v1.31.2',
+    version: 'v1.35.0',
     arch: 'amd64',
     install_path: '/usr/bin/kubeadm',
     staged_path: 'deploy/metal3-offline/k8s-bins/kubeadm',
-    sha256_expected: 'sha256:prebaked-lock-kubeadm-v1.31.2-linux-amd64',
+    sha256_expected: 'sha256:prebaked-lock-kubeadm-v1.35.0-linux-amd64',
     required_profiles: ['EPH_LIVE_OS', 'TARGET_BAREMETAL_OS', 'KUBEVIRT_TARGET_K8S_NODE'],
   },
   {
     name: 'kubelet',
-    version: 'v1.31.2',
+    version: 'v1.35.0',
     arch: 'amd64',
     install_path: '/usr/bin/kubelet',
     staged_path: 'deploy/metal3-offline/k8s-bins/kubelet',
-    sha256_expected: 'sha256:prebaked-lock-kubelet-v1.31.2-linux-amd64',
+    sha256_expected: 'sha256:prebaked-lock-kubelet-v1.35.0-linux-amd64',
     required_profiles: ['EPH_LIVE_OS', 'TARGET_BAREMETAL_OS', 'KUBEVIRT_TARGET_K8S_NODE'],
   },
   {
     name: 'kubectl',
-    version: 'v1.31.2',
+    version: 'v1.35.0',
     arch: 'amd64',
     install_path: '/usr/bin/kubectl',
     staged_path: 'deploy/metal3-offline/k8s-bins/kubectl',
-    sha256_expected: 'sha256:prebaked-lock-kubectl-v1.31.2-linux-amd64',
+    sha256_expected: 'sha256:prebaked-lock-kubectl-v1.35.0-linux-amd64',
     required_profiles: ['EPH_LIVE_OS', 'TARGET_BAREMETAL_OS', 'KUBEVIRT_TARGET_K8S_NODE'],
   },
   {
@@ -270,23 +270,23 @@ export const UNIFIED_RELEASE_LOCK_BINARIES: LockedBinarySpec[] = [
   },
   {
     name: 'crictl',
-    version: 'v1.31.1',
+    version: 'v1.35.0',
     arch: 'amd64',
     install_path: '/usr/local/bin/crictl',
     staged_path: 'deploy/metal3-offline/k8s-bins/crictl',
-    sha256_expected: 'sha256:prebaked-lock-crictl-v1.31.1-linux-amd64',
+    sha256_expected: 'sha256:prebaked-lock-crictl-v1.35.0-linux-amd64',
     required_profiles: ['EPH_LIVE_OS', 'TARGET_BAREMETAL_OS', 'KUBEVIRT_TARGET_K8S_NODE'],
   },
 ];
 
 export const UNIFIED_COMPONENT_MATRIX: ComponentMatrixEntry[] = [
-  { component: 'kubeadm (v1.31.2)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
-  { component: 'kubelet (v1.31.2)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
-  { component: 'kubectl (v1.31.2)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
+  { component: 'kubeadm (v1.35.0)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
+  { component: 'kubelet (v1.35.0)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
+  { component: 'kubectl (v1.35.0)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
   { component: 'containerd (v1.7.23)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
   { component: 'runc (v1.1.15)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
   { component: 'CNI binaries (v1.6.0)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
-  { component: 'crictl (v1.31.1)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
+  { component: 'crictl (v1.35.0)', category: 'k8s_runtime', eph_os: 'REQUIRED', target_baremetal_os: 'REQUIRED', kubevirt_guest_os: 'REQUIRED (K8s Node) / NO (VNF)' },
   { component: 'chrony & cloud-init', category: 'os_core', eph_os: 'REQUIRED (NoCloud Seed)', target_baremetal_os: 'REQUIRED (CAPI Template)', kubevirt_guest_os: 'REQUIRED (CDI + NoCloud)' },
   { component: 'Python3 Runtime', category: 'os_core', eph_os: 'REQUIRED (EPH Bootstrap)', target_baremetal_os: 'OPTIONAL (Diag/Agent)', kubevirt_guest_os: 'OPTIONAL' },
   { component: 'qemu-guest-agent', category: 'os_core', eph_os: 'NOT_REQUIRED', target_baremetal_os: 'NOT_REQUIRED', kubevirt_guest_os: 'REQUIRED' },
@@ -785,10 +785,10 @@ export class TargetOsFactoryEngine {
       { name: 'containerd', version: 'v1.7.23', license: 'Apache-2.0' },
       { name: 'runc', version: 'v1.1.15', license: 'Apache-2.0' },
       { name: 'cni-plugins', version: 'v1.6.0', license: 'Apache-2.0' },
-      { name: 'crictl', version: 'v1.31.1', license: 'Apache-2.0' },
-      { name: 'kubeadm', version: 'v1.31.2', license: 'Apache-2.0' },
-      { name: 'kubelet', version: 'v1.31.2', license: 'Apache-2.0' },
-      { name: 'kubectl', version: 'v1.31.2', license: 'Apache-2.0' },
+      { name: 'crictl', version: 'v1.35.0', license: 'Apache-2.0' },
+      { name: 'kubeadm', version: 'v1.35.0', license: 'Apache-2.0' },
+      { name: 'kubelet', version: 'v1.35.0', license: 'Apache-2.0' },
+      { name: 'kubectl', version: 'v1.35.0', license: 'Apache-2.0' },
       { name: 'clusterctl', version: 'v1.8.4', license: 'Apache-2.0' },
       { name: 'cloud-init', version: '24.1', license: 'Apache-2.0' },
       { name: 'chrony', version: '4.5', license: 'GPL-2.0-only' },
@@ -801,7 +801,7 @@ export class TargetOsFactoryEngine {
         distro: 'debian-12-bookworm',
         profile: 'EPH_LIVE_OS',
         version: 'v2.4.0-ramdisk',
-        k8s_version: 'v1.31.2',
+        k8s_version: 'v1.35.0',
         format: 'iso',
         arch: 'amd64',
         size_display: '1.8 GB',
@@ -832,19 +832,19 @@ export class TargetOsFactoryEngine {
         created_at: now,
       },
       {
-        id: 'fact-baremetal-ubuntu-v1.31.2',
-        name: 'ubuntu-24.04-metal3-baremetal-v1.31.2.qcow2',
+        id: 'fact-baremetal-ubuntu-v1.35.0',
+        name: 'ubuntu-24.04-metal3-baremetal-v1.35.0.qcow2',
         distro: 'ubuntu-24.04',
         profile: 'TARGET_BAREMETAL_OS',
-        version: 'v1.31.2-bm',
-        k8s_version: 'v1.31.2',
+        version: 'v1.35.0-bm',
+        k8s_version: 'v1.35.0',
         format: 'qcow2',
         arch: 'amd64',
         size_display: '3.8 GB',
         sha256: '71c320b98e12a4d1190fa7e80034d1189c6a22f30918b7e65d4c3b2a1908f7e6',
         signature_digest: 'cosign-sig:sha256:12de98a4b7c01122fe3344',
         http_uri: 'http://10.240.10.20:6180/images/ubuntu-24.04-metal3-master-prebaked.qcow2',
-        oci_uri: 'registry.metal3.local:5000/metal3/target-node-os-control-plane:v1.31.2',
+        oci_uri: 'registry.metal3.local:5000/metal3/target-node-os-control-plane:v1.35.0',
         storage_class: 'none',
         channel: 'active',
         eph_secrets_excluded: true,
@@ -939,19 +939,19 @@ export class TargetOsFactoryEngine {
         created_at: new Date(Date.now() - 86400_000 * 3).toISOString(),
       },
       {
-        id: 'fact-ubuntu-k8s-v1.31.2',
-        name: 'ubuntu-24.04-target-k8s-node-v1.31.2.qcow2',
+        id: 'fact-ubuntu-k8s-v1.35.0',
+        name: 'ubuntu-24.04-target-k8s-node-v1.35.0.qcow2',
         distro: 'ubuntu-24.04',
         profile: 'KUBEVIRT_TARGET_K8S_NODE',
-        version: 'v1.31.2-k8s',
-        k8s_version: 'v1.31.2',
+        version: 'v1.35.0-k8s',
+        k8s_version: 'v1.35.0',
         format: 'qcow2',
         arch: 'amd64',
         size_display: '4.2 GB',
         sha256: '9c1130d84f7e2a1b4480a7a9b3d6f552e819a21f4040a1180be772f8e930c412',
         signature_digest: 'cosign-sig:sha256:9f21e88b76c14a09d2c11f',
-        http_uri: 'http://10.240.10.20:6180/vm-images/ubuntu-24.04-target-k8s-node-v1.31.2.qcow2',
-        oci_uri: 'registry.metal3.local:5000/target-os/ubuntu-24.04-target-k8s:v1.31.2',
+        http_uri: 'http://10.240.10.20:6180/vm-images/ubuntu-24.04-target-k8s-node-v1.35.0.qcow2',
+        oci_uri: 'registry.metal3.local:5000/target-os/ubuntu-24.04-target-k8s:v1.35.0',
         storage_class: 'rook-ceph-rbd-external',
         channel: 'active',
         eph_secrets_excluded: true,
@@ -1016,7 +1016,7 @@ export class TargetOsFactoryEngine {
   }
 
   private seedBuildJobs(): void {
-    const seededArtifacts = ['fact-eph-debian12-v2.4.0', 'fact-baremetal-ubuntu-v1.31.2', 'fact-ubuntu-k8s-v1.31.2'];
+    const seededArtifacts = ['fact-eph-debian12-v2.4.0', 'fact-baremetal-ubuntu-v1.35.0', 'fact-ubuntu-k8s-v1.35.0'];
     for (const artId of seededArtifacts) {
       const art = this.artifacts.get(artId);
       if (!art) continue;
@@ -1073,7 +1073,7 @@ export class TargetOsFactoryEngine {
         const parsed = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
         return {
           release_id: String(parsed.release_id || 'ai-agent-stack-v2.4.0-offline'),
-          kubernetes_version: String(parsed.kubernetes_version || 'v1.31.2'),
+          kubernetes_version: String(parsed.kubernetes_version || 'v1.35.0'),
           cluster_api_version: String(parsed.cluster_api_version || 'v1.8.4'),
           metal3_capm3_version: String(parsed.metal3_capm3_version || 'v1.8.0'),
           bmo_version: String(parsed.bmo_version || 'v0.7.1'),
@@ -1086,7 +1086,7 @@ export class TargetOsFactoryEngine {
     }
     return {
       release_id: 'ai-agent-stack-v2.4.0-offline',
-      kubernetes_version: 'v1.31.2',
+      kubernetes_version: 'v1.35.0',
       cluster_api_version: 'v1.8.4',
       metal3_capm3_version: 'v1.8.0',
       bmo_version: 'v0.7.1',
@@ -1124,7 +1124,7 @@ export class TargetOsFactoryEngine {
       simulation_baseline: true as const,
       default_distro: 'ubuntu-24.04' as OsDistributionId,
       architecture_recommendation_zh:
-        '统一 Offline OS Image Factory 由单份 Release Lock (v1.31.2 / CAPI v1.8.4) 锁定 8 大核心二进制、/node_files 与容器镜像；Debian 12 EPH Live OS、Target 裸金属 OS 与 KubeVirt Guest OS 各自独立构建、严禁 EPH 密钥渗透至 Target OS。',
+        '统一 Offline OS Image Factory 由单份 Release Lock (v1.35.0 / CAPI v1.8.4) 锁定 8 大核心二进制、/node_files 与容器镜像；Debian 12 EPH Live OS、Target 裸金属 OS 与 KubeVirt Guest OS 各自独立构建、严禁 EPH 密钥渗透至 Target OS。',
       architecture_recommendation_en:
         'Unified Offline OS Image Factory pins 8 core binaries, /node_files, and OCI images under one Release Lock across Debian 12 EPH Live OS, Target Bare-Metal OS, and KubeVirt Guest OS, guaranteeing zero EPH secret leakage into Target images.',
       release_lock: releaseLock,
@@ -1243,7 +1243,7 @@ export class TargetOsFactoryEngine {
         ? `DISTRO=${artifact.distro} OUT_DIR=./dist-offline/eph-live-os bash deploy/metal3-offline/eph-live-os/build-eph-live-iso.sh`
         : artifact.profile === 'TARGET_BAREMETAL_OS'
           ? `OUT_DIR=./dist-offline/target-node-os bash deploy/metal3-offline/target-node-os/build-target-node-os.sh`
-          : `DISTRO=${artifact.distro} PROFILE=${artifact.profile} VERSION=${artifact.version} FORMAT=${artifact.format} K8S_VERSION=${artifact.k8s_version || 'v1.31.2'} bash deploy/metal3-offline/target-os-factory/build-image-factory.sh`;
+          : `DISTRO=${artifact.distro} PROFILE=${artifact.profile} VERSION=${artifact.version} FORMAT=${artifact.format} K8S_VERSION=${artifact.k8s_version || 'v1.35.0'} bash deploy/metal3-offline/target-os-factory/build-image-factory.sh`;
 
     return {
       schema_version: 'metal3.os-artifact-bundle/v1',
@@ -1446,7 +1446,7 @@ export class TargetOsFactoryEngine {
           distro,
           profile,
           version: cleanVer,
-          k8s_version: input.k8s_version || 'v1.31.2',
+          k8s_version: input.k8s_version || 'v1.35.0',
           format: artifactFormat,
           arch: 'amd64',
           size_display: `${(stats.size / (1024 * 1024 * 1024)).toFixed(2)} GB`,
@@ -1554,7 +1554,7 @@ export class TargetOsFactoryEngine {
       profile === 'EPH_LIVE_OS' ||
       profile === 'TARGET_BAREMETAL_OS' ||
       profile === 'KUBEVIRT_TARGET_K8S_NODE';
-    const k8sVer = includesK8s ? String(input.k8s_version || 'v1.31.2').trim() : undefined;
+    const k8sVer = includesK8s ? String(input.k8s_version || 'v1.35.0').trim() : undefined;
     const storageClass: TargetOsFactoryArtifact['storage_class'] =
       profile === 'EPH_LIVE_OS' || profile === 'TARGET_BAREMETAL_OS'
         ? 'none'
@@ -1612,10 +1612,10 @@ export class TargetOsFactoryEngine {
         { name: 'containerd', version: 'v1.7.23', license: 'Apache-2.0' },
         { name: 'runc', version: 'v1.1.15', license: 'Apache-2.0' },
         { name: 'cni-plugins', version: 'v1.6.0', license: 'Apache-2.0' },
-        { name: 'crictl', version: 'v1.31.1', license: 'Apache-2.0' },
-        { name: 'kubeadm', version: k8sVer || 'v1.31.2', license: 'Apache-2.0' },
-        { name: 'kubelet', version: k8sVer || 'v1.31.2', license: 'Apache-2.0' },
-        { name: 'kubectl', version: k8sVer || 'v1.31.2', license: 'Apache-2.0' },
+        { name: 'crictl', version: 'v1.35.0', license: 'Apache-2.0' },
+        { name: 'kubeadm', version: k8sVer || 'v1.35.0', license: 'Apache-2.0' },
+        { name: 'kubelet', version: k8sVer || 'v1.35.0', license: 'Apache-2.0' },
+        { name: 'kubectl', version: k8sVer || 'v1.35.0', license: 'Apache-2.0' },
         { name: 'clusterctl', version: 'v1.8.4', license: 'Apache-2.0' },
       );
     }
@@ -1791,7 +1791,7 @@ export class TargetOsFactoryEngine {
     release_manifest: ReturnType<TargetOsFactoryEngine['buildUnifiedReleaseManifest']>;
   } {
     const version = String(input?.version || `v2.6.${Math.floor((Date.now() / 1000) % 90) + 1}`).trim();
-    const k8sVersion = String(input?.k8s_version || 'v1.31.2').trim();
+    const k8sVersion = String(input?.k8s_version || 'v1.35.0').trim();
     const arch = input?.arch === 'arm64' ? 'arm64' : 'amd64';
     const storageClass = input?.storage_class || 'rook-ceph-rbd-external';
 
@@ -1873,7 +1873,7 @@ export class TargetOsFactoryEngine {
       throw new Error('The locked offline image profiles are amd64 only; arm64 has no pinned assets.');
     }
     const version = String(input?.version || 'v1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '') || 'v1.0.0';
-    const k8sVersion = String(input?.k8s_version || 'v1.31.2').trim();
+    const k8sVersion = String(input?.k8s_version || 'v1.35.0').trim();
     const storageClass = input?.storage_class || 'rook-ceph-rbd-external';
     const specs: Array<{
       profile: OsProfileId;

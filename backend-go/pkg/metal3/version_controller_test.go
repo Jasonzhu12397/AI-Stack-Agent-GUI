@@ -9,7 +9,7 @@ import (
 func TestValidateK8sVersionMatrix(t *testing.T) {
 	eng := NewEngine()
 
-	validVersions := []string{"v1.31.4", "v1.32.3", "v1.33.2", "v1.34.1", "v1.35.0", "v1.36.0-dev"}
+	validVersions := []string{"v1.33.2", "v1.34.1", "v1.35.0", "v1.36.0"}
 	for _, v := range validVersions {
 		meta, err := eng.ValidateK8sVersion(v)
 		if err != nil || meta == nil {
@@ -19,6 +19,11 @@ func TestValidateK8sVersionMatrix(t *testing.T) {
 
 	if _, err := eng.ValidateK8sVersion("v1.99.0"); err == nil {
 		t.Fatalf("expected unsupported version v1.99.0 to be rejected")
+	}
+	for _, legacy := range []string{"v1.31.4", "v1.30.8"} {
+		if _, err := eng.ValidateK8sVersion(legacy); err == nil {
+			t.Fatalf("legacy Kubernetes %s must be rejected", legacy)
+		}
 	}
 	if _, err := eng.ValidateK8sVersion("  "); err == nil {
 		t.Fatalf("expected empty version to be rejected")
@@ -104,13 +109,13 @@ func TestApplyVersionToNodesAndStartControllerGracefulStop(t *testing.T) {
 	eng.StartController(ctx)
 	defer cancel()
 
-	upgraded, err := eng.ApplyVersionToNodes([]string{"bmh-worker-k8s-02"}, "v1.36.0-dev")
+	upgraded, err := eng.ApplyVersionToNodes([]string{"bmh-worker-k8s-02"}, "v1.36.0")
 	if err != nil || len(upgraded) != 1 || upgraded[0] != "bmh-worker-k8s-02" {
 		t.Fatalf("expected targeted node upgrade to succeed, got upgraded=%v err=%v", upgraded, err)
 	}
 	h, err := eng.GetHost("bmh-worker-k8s-02")
-	if err != nil || h.K8sVersion != "v1.36.0-dev" {
-		t.Fatalf("expected bmh-worker-k8s-02 at v1.36.0-dev, got %v (err=%v)", h, err)
+	if err != nil || h.K8sVersion != "v1.36.0" {
+		t.Fatalf("expected bmh-worker-k8s-02 at v1.36.0, got %v (err=%v)", h, err)
 	}
 
 	if _, err := eng.ApplyVersionToNodes([]string{"bmh-nonexistent"}, "v1.35.0"); err == nil {
