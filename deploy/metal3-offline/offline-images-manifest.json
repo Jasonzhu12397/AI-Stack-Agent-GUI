@@ -101,7 +101,7 @@
       "clusterctl_config": "/etc/cluster-api/clusterctl.yaml",
       "local_provider_repo": "file:///opt/metal3/offline-repo/cluster-api",
       "init_command": "clusterctl init --config=/etc/cluster-api/clusterctl.yaml --core=cluster-api:v1.8.4 --bootstrap=kubeadm:v1.8.4 --control-plane=kubeadm:v1.8.4 --infrastructure=metal3:v1.8.0 --ipam=metal3:v1.8.0",
-      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/bin/eph-agent"]
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl"]
     },
     "target_node_os": {
       "roles": ["control-plane", "pool1", "pool2"],
@@ -110,7 +110,7 @@
       "local_provider_repo": "file:///opt/metal3/offline-repo/cluster-api",
       "init_command": "clusterctl init --kubeconfig=/etc/kubernetes/target-admin.conf --config=/etc/cluster-api/clusterctl.yaml --core=cluster-api:v1.8.4 --bootstrap=kubeadm:v1.8.4 --control-plane=kubeadm:v1.8.4 --infrastructure=metal3:v1.8.0 --ipam=metal3:v1.8.0",
       "move_command": "clusterctl move --to-kubeconfig=/etc/kubernetes/target-admin.conf --namespace=metal3-system",
-      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl", "/bin/target-agent"]
+      "prebaked_binaries": ["/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/bin/kubectl", "/usr/local/bin/clusterctl"]
     }
   },
   "network_and_ntp_planes": {
