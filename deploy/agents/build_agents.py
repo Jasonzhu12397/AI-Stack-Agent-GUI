@@ -54,6 +54,8 @@ def build_image(
     image_output_dir: Path,
     build_args: list[str],
 ) -> str:
+    dockerfile_path = ROOT_DIR / "deploy" / "offline" / dockerfile
+    require(dockerfile_path.is_file(), f"{name}_DOCKERFILE_MISSING")
     metadata_file = image_output_dir / f"{name}.metadata.json"
     archive_file = image_output_dir / f"{name}.tar"
     run(
@@ -64,7 +66,7 @@ def build_image(
             "--platform",
             platforms,
             "--file",
-            str(ROOT_DIR / dockerfile),
+            str(ROOT_DIR / "deploy" / "offline" / dockerfile),
             *build_args,
             "--tag",
             f"{repository}:{image_tag}",
