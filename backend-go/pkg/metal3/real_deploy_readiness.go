@@ -192,6 +192,10 @@ func (e *Engine) checkImageURL(req *models.ClusterDeployRequest, report *Readine
 		report.add("os-image", "OS 镜像", "OS image", "FAIL", fmt.Sprintf("OS image URL returned HTTP %d", resp.StatusCode))
 		return
 	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		report.add("os-image", "OS 镜像", "OS image", "FAIL", "OS image URL returned an HTML page, not an image artifact; use a direct download URL")
+		return
+	}
 	if resp.ContentLength > 0 && resp.ContentLength < 50*1024*1024 {
 		report.add("os-image", "OS 镜像", "OS image", "WARN", fmt.Sprintf("OS image is only %d bytes; verify it is a complete ISO", resp.ContentLength))
 		return
