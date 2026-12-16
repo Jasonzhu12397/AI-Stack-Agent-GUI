@@ -573,6 +573,12 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
         entry["sha256_mode"] = "verified-from-upstream-checksum"
         entry["sha256_expected"] = actual
         entry["transit_source"] = assets[asset_name]["browser_download_url"]
+        if key == "containerd":
+            with tarfile.open(destination) as archive:
+                for member in archive.getmembers():
+                    if member.name.startswith("bin/") and member.isfile():
+                        archive.extract(member, bin_dir)
+                        (bin_dir / member.name.split("/")[-1]).chmod(0o755)
         updated.append(entry)
     return updated
 
