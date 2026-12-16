@@ -98,6 +98,11 @@ jobs:
           docker build -t registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0             -f deploy/offline/Dockerfile.eph-agent .
           docker save -o deploy/metal3-offline/images/eph-agent-v2.5.0-python.tar             registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0
 
+      - name: Build Complete Offline Image Bundle
+        run: |
+          bash deploy/metal3-offline/scripts/build-offline-image-bundle.sh
+          test "$(ls deploy/metal3-offline/images/*.tar | wc -l)" -eq 10
+
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
         run: |
           bash deploy/metal3-offline/scripts/verify-offline-bundle.sh
