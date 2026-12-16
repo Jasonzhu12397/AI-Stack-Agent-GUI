@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import tarfile
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
