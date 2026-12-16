@@ -793,7 +793,7 @@ export class PluginOAuthManager {
   }
 
   public async handleCallback(
-    query: { code?: string; state?: string; error?: string; error_description?: string },
+    query: { code?: string; authCode?: string; auth_code?: string; state?: string; error?: string; error_description?: string },
     opts: {
       env?: Record<string, string | undefined>;
       fetchImpl?: typeof fetch;
@@ -838,7 +838,7 @@ export class PluginOAuthManager {
       };
     }
 
-    const code = String(query.code || '').trim();
+    const code = String(query.code || query.authCode || query.auth_code || '').trim();
     if (!code) {
       return {
         ok: false,
@@ -992,6 +992,7 @@ export class PluginOAuthManager {
                   profileData?.id ||
                     profileData?.sub ||
                     profileData?.user_id ||
+                    profileData?.userId ||
                     profileData?.open_id ||
                     profileData?.unionId ||
                     extSubject ||
@@ -1186,7 +1187,6 @@ export class PluginOAuthManager {
       };
     }
 
-    const expiresIn = Number(json?.expires_in || 3600);
     existing.access_token = String(refreshedAccessToken);
     const rotatedRefreshToken = json?.refresh_token || json?.data?.refresh_token || json?.refreshToken;
     if (rotatedRefreshToken) existing.refresh_token = String(rotatedRefreshToken);
