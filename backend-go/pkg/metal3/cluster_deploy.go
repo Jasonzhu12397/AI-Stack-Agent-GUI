@@ -163,6 +163,12 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	if imageURL != "" && !strings.HasPrefix(strings.ToLower(imageURL), "http://") && !strings.HasPrefix(strings.ToLower(imageURL), "https://") {
 		return nil, fmt.Errorf("Ironic image_source must be an HTTP(S) URL that the Ironic conductor can fetch; local paths cannot provision bare metal")
 	}
+	if realDeployGateEnabled() {
+		readiness := e.CheckRealDeployReadiness(req)
+		if !readiness.Ready {
+			return nil, fmt.Errorf("real-machine readiness check failed: %s", strings.Join(readiness.Blockers, "; "))
+		}
+	}
 	cni := strings.TrimSpace(req.CNI)
 	if cni == "" {
 		cni = "Calico BGP Overlay"
@@ -535,4 +541,15 @@ func normalizeImageChecksum(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.TrimPrefix(value, "sha256:")
 	return strings.TrimSpace(value)
+}
+
+// realDeployGateEnabled is true by default. It can only be disabled for unit
+// tests that mock Ironic and do not stage a real offline bundle.
+func realDeployGateEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("METAL3_REAL_DEPLOY_GATE"))) {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
