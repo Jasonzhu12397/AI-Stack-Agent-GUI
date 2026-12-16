@@ -489,7 +489,16 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         ],
         "ironic_upstream": ironic,
     }
-    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")  # noqa: E501
+    manifest_path = stage_root / "staged-release-manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    plan["state"] = "CANDIDATE_MANIFESTS_STAGED"
+    plan["offline_bundle"]["manifests_staged"] = True
+    plan["offline_bundle"]["staged_manifest_sha256"] = hashlib.sha256(
+        manifest_path.read_bytes()
+    ).hexdigest()
+    plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
