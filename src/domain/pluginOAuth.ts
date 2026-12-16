@@ -14,6 +14,7 @@ export interface OAuthProviderSpec {
   name_zh: string;
   auth_url: string;
   token_url: string;
+  refresh_url?: string;
   userinfo_url?: string;
   revoke_url?: string;
   default_scopes: string[];
@@ -161,6 +162,7 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     name_zh: '抖音开放平台 (OAuth 2.0)',
     auth_url: 'https://open.douyin.com/platform/oauth/connect/',
     token_url: 'https://open.douyin.com/oauth/access_token/',
+    refresh_url: 'https://open.douyin.com/oauth/refresh_token/',
     userinfo_url: 'https://open.douyin.com/oauth/userinfo/',
     default_scopes: ['user_info'],
     login_scopes: ['user_info'],
@@ -921,6 +923,17 @@ export class PluginOAuthManager {
           },
           body: JSON.stringify({ grant_type: 'authorization_code', code }),
         });
+      } else if (effective.spec.provider === 'DINGTALK') {
+        tokenResp = await doFetch(effective.tokenUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            clientId: effective.clientId,
+            clientSecret: effective.clientSecret,
+            code,
+            grantType: 'authorization_code',
+          }),
+        });
       } else {
         tokenResp = await doFetch(effective.tokenUrl, {
           method: 'POST',
@@ -933,7 +946,7 @@ export class PluginOAuthManager {
       }
 
       const tokenJson: any = await tokenResp.json().catch(() => ({}));
-      const accessToken = tokenJson?.access_token || tokenJson?.data?.access_token;
+      const accessToken = tokenJson?.access_token || tokenJson?.data?.access_token || tokenJson?.accessToken;
       if (!tokenResp.ok || !accessToken) {
         return {
           ok: false,
@@ -945,7 +958,7 @@ export class PluginOAuthManager {
         };
       }
 
-      const rawExpiresIn = tokenJson?.expires_in ?? tokenJson?.data?.expires_in;
+      const rawExpiresIn = tokenJson?.expires_in ?? tokenJson?.data?.expires_in ?? tokenJson?.expireIn;
       const expiresIn = rawExpiresIn !== undefined ? Number(rawExpiresIn) : 3600;
       const grantedScopesRaw = tokenJson?.scope || pending.scopes.join(' ');
       const grantedScopes = String(grantedScopesRaw)
@@ -965,7 +978,9 @@ export class PluginOAuthManager {
               const userResp = await doFetch(effective.userinfoUrl, {
                 method: 'GET',
                 headers: {
-                  Authorization: `Bearer ${accessToken}`,
+                  ...(effective.spec.provider === 'DINGTALK'
+                    ? { 'x-acs-dingtalk-access-token': accessToken }
+                    : { Authorization: `Bearer ${accessToken}` }),
                   Accept: 'application/json',
                   'User-Agent': 'AI-Agent-Stack-OAuth2/1.0',
                 },
@@ -1042,7 +1057,7 @@ export class PluginOAuthManager {
         tenant_id: pending.tenant_id,
         actor_id: pending.actor_id,
         access_token: String(accessToken),
-        refresh_token: tokenJson?.refresh_token ? String(tokenJson.refresh_token) : undefined,
+        refresh_token: tokenJson?.refresh_token || tokenJson?.data?.refresh_token || tokenJson?.refreshToken ? String(tokenJson?.refresh_token || tokenJson?.data?.refresh_token || tokenJson?.refreshToken) : undefined,
         token_type: String(tokenJson?.token_type || 'Bearer'),
         scopes: grantedScopes,
         account_label: tokenJson?.authed_user?.id || tokenJson?.account || `${effective.spec.provider} Authorized`,
@@ -1123,33 +1138,61 @@ export class PluginOAuthManager {
     }
 
     const doFetch = opts.fetchImpl || fetch;
-    const formBody = new URLSearchParams({
-      grant_type: 'refresh_token',
-      client_id: effective.clientId,
-      client_secret: effective.clientSecret,
-      refresh_token: existing.refresh_token,
-    });
-
-    const resp = await doFetch(effective.tokenUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: formBody.toString(),
-    });
+    let resp: Response;
+    if (effective.spec.provider === 'DINGTALK') {
+      resp = await doFetch(effective.tokenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          clientId: effective.clientId,
+          clientSecret: effective.clientSecret,
+          refreshToken: existing.refresh_token,
+          grantType: 'refresh_token',
+        }),
+      });
+    } else if (effective.spec.provider === 'DOUYIN') {
+      const formBody = new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_key: effective.clientId,
+        client_secret: effective.clientSecret,
+        refresh_token: existing.refresh_token,
+      });
+      resp = await doFetch(effective.spec.refresh_url || effective.tokenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: formBody.toString(),
+      });
+    } else {
+      const formBody = new URLSearchParams({
+        grant_type: 'refresh_token',
+        [effective.spec.token_client_id_param || 'client_id']: effective.clientId,
+        client_secret: effective.clientSecret,
+        refresh_token: existing.refresh_token,
+      });
+      resp = await doFetch(effective.tokenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: formBody.toString(),
+      });
+    }
     const json: any = await resp.json().catch(() => ({}));
-    if (!resp.ok || !json?.access_token) {
+    const refreshedAccessToken = json?.access_token || json?.data?.access_token || json?.accessToken;
+    if (!resp.ok || !refreshedAccessToken) {
       return {
         ok: false,
         status: 502,
-        code: json?.error || 'REFRESH_FAILED',
-        message: json?.error_description || 'Token refresh failed.',
+        code: json?.error || json?.code || 'REFRESH_FAILED',
+        message: json?.error_description || json?.message || 'Token refresh failed.',
       };
     }
 
     const expiresIn = Number(json?.expires_in || 3600);
-    existing.access_token = String(json.access_token);
-    if (json?.refresh_token) existing.refresh_token = String(json.refresh_token);
+    existing.access_token = String(refreshedAccessToken);
+    const rotatedRefreshToken = json?.refresh_token || json?.data?.refresh_token || json?.refreshToken;
+    if (rotatedRefreshToken) existing.refresh_token = String(rotatedRefreshToken);
     existing.obtained_at = new Date().toISOString();
-    existing.expires_at = new Date(Date.now() + expiresIn * 1000).toISOString();
+    const refreshedExpiresIn = Number(json?.expires_in ?? json?.data?.expires_in ?? json?.expireIn ?? 3600);
+    existing.expires_at = new Date(Date.now() + refreshedExpiresIn * 1000).toISOString();
     this.tokenVault.set(key, existing);
     this.saveToDisk();
     return { ok: true, expires_at: existing.expires_at };
