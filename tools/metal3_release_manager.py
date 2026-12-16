@@ -555,7 +555,7 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
         assets = {asset["name"]: asset for asset in release.get("assets", [])}
         if asset_name not in assets or checksum_suffix not in assets:
             raise ReleaseError(f"{repo} {tag} is missing {asset_name} or its checksum")
-        destination = bin_dir / asset_name
+        destination = bin_dir / ("runc" if key == "runc" else asset_name)
         actual = download(assets[asset_name]["browser_download_url"], destination)
         download(assets[checksum_suffix]["browser_download_url"], bin_dir / checksum_suffix)
         checksum_text = (bin_dir / checksum_suffix).read_text(encoding="utf-8")
