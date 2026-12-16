@@ -28,38 +28,33 @@ COPY release-lock.json /opt/metal3-offline/release-lock.json
 COPY release-catalog.json /opt/metal3-offline/release-catalog.json
 COPY offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
 
-RUN install -m 0755 /opt/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/containerd-shim-runc-v2 /usr/local/bin/containerd-shim-runc-v2 && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/ctr /usr/local/bin/ctr && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl && \
-    install -m 0755 /opt/metal3-offline/k8s-bins/runc /usr/local/sbin/runc && \
-    mkdir -p /opt/cni/bin /etc/containerd /etc/kubernetes /etc/kubernetes/manifests /etc/cluster-api /etc/modules-load.d /etc/sysctl.d /run/containerd /var/lib/kubelet /var/lib/cloud/seed/nocloud && \
-    CNI_ARCHIVE="$(python3 -c 'import json,pathlib; d=json.load(open("/opt/metal3-offline/release-lock.json")); print(pathlib.Path(next(x["staged_path"] for x in d["binaries"] if x["name"]=="cni-plugins")).name)')" && \
-    test -s "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}" && \
-    tar -xzf "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}" -C /opt/cni/bin && \
-    containerd config default > /etc/containerd/config.toml && \
-    sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml && \
-    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
-    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
-    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
-    install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh && \
-    install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh && \
-    sed -i 's#root = "/var/lib/containerd"#root = "/run/containerd/root"#; s#state = "/run/containerd"#state = "/run/containerd/state"#' /etc/containerd/config.toml && \
-    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
-    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
-    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
-    install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh && \
-    install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh && \
-    cp /opt/metal3-offline/eph-live-os/systemd/containerd.service /etc/systemd/system/containerd.service && \
-    cp /opt/metal3-offline/eph-live-os/systemd/kubelet.service /etc/systemd/system/kubelet.service && \
-RUN chmod +x /usr/local/sbin/eph-live-init.sh /usr/local/sbin/bootstrap-eph-k8s.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
-    systemctl enable containerd kubelet chrony cloud-init-local cloud-init cloud-config cloud-final && \
-    test -s /opt/metal3-offline/manifests/eph-cni.yaml && \
-    truncate -s 0 /etc/machine-id && \
+RUN set -eux; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/containerd-shim-runc-v2 /usr/local/bin/containerd-shim-runc-v2; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/ctr /usr/local/bin/ctr; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl; \
+    install -m 0755 /opt/metal3-offline/k8s-bins/runc /usr/local/sbin/runc; \
+    mkdir -p /opt/cni/bin /etc/containerd /etc/kubernetes/manifests /etc/cluster-api /etc/modules-load.d /etc/sysctl.d /run/containerd /var/lib/kubelet /var/lib/cloud/seed/nocloud; \
+    CNI_ARCHIVE="$(python3 -c 'import json,pathlib; d=json.load(open("/opt/metal3-offline/release-lock.json")); print(pathlib.Path(next(x["staged_path"] for x in d["binaries"] if x["name"]=="cni-plugins")).name)')"; \
+    test -s "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}"; \
+    tar -xzf "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}" -C /opt/cni/bin; \
+    containerd config default > /etc/containerd/config.toml; \
+    sed -i 's/SystemdCgroup = false/SystemdCgroup = true/; s#root = "/var/lib/containerd"#root = "/run/containerd/root"#; s#state = "/run/containerd"#state = "/run/containerd/state"#' /etc/containerd/config.toml; \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf; \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf; \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh; \
+    install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh; \
+    install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh; \
+    cp /opt/metal3-offline/eph-live-os/systemd/containerd.service /etc/systemd/system/containerd.service; \
+    cp /opt/metal3-offline/eph-live-os/systemd/kubelet.service /etc/systemd/system/kubelet.service; \
+    chmod +x /usr/local/sbin/eph-live-init.sh /usr/local/sbin/bootstrap-eph-k8s.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh; \
+    systemctl enable containerd kubelet chrony cloud-init-local cloud-init cloud-config cloud-final; \
+    test -s /opt/metal3-offline/manifests/eph-cni.yaml; \
+    truncate -s 0 /etc/machine-id; \
     rm -f /etc/ssh/ssh_host_*
 
 LABEL org.opencontainers.image.title="Debian 12 EPH-Live OS" \
@@ -72,3 +67,5 @@ LABEL org.opencontainers.image.title="Debian 12 EPH-Live OS" \
       eph-live-os.prebaked-kubelet="true" \
       eph-live-os.shared-inference="agent-control-mtls-only" \
       eph-live-os.zero-github="true"
+
+CMD ["/sbin/init"]
