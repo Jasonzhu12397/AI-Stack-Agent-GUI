@@ -1,52 +1,93 @@
 # syntax=docker/dockerfile:1.7
-# Debian 12 EPH-Live OS: In-Memory Bootstrap OS + RAM AI Agent + Zero-GitHub Metal3 Archive
-# Pre-bakes all 8 Release-Lock binaries (kubeadm, kubelet, kubectl, clusterctl, containerd, runc, cni-plugins, crictl),
-# Python3 runtime for EPH bootstrap, chrony, cloud-init (NoCloud Seed), net/diag tools, kernel modules, audited /node_files,
-# and embedded local Registry / Ironic / Metal3 OCI archives. Does NOT require qemu-guest-agent.
+FROM debian:bookworm-slim
 
-FROM debian:bookworm-slim AS eph-live-rootfs
-ARG EPH_LIVE_VERSION=v2.4.0-ramdisk
-ARG K8S_VERSION=v1.31.2
+ARG EPH_LIVE_VERSION=metal3-candidate
+ARG K8S_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    systemd systemd-sysv squashfs-tools live-boot cloud-init chrony \
+    systemd systemd-sysv live-boot cloud-init chrony \
+    linux-image-amd64 initramfs-tools grub-common grub-pc-bin grub-efi-amd64-bin xorriso squashfs-tools \
     python3 python3-minimal python3-yaml \
     iproute2 dnsmasq iptables conntrack ethtool socat iputils-ping curl ca-certificates kmod pciutils \
     && rm -rf /var/lib/apt/lists/*
 
-# Pre-bake all 8 Release Lock binaries; Agent workloads run as Python 3.12 containers
-COPY deploy/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm
-COPY deploy/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet
-COPY deploy/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl
-COPY deploy/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl
-COPY deploy/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl
-COPY deploy/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd
-COPY deploy/metal3-offline/k8s-bins/runc /usr/local/sbin/runc
-COPY deploy/metal3-offline/k8s-bins/ /opt/metal3-offline/k8s-bins/
+COPY k8s-bins/ /opt/metal3-offline/k8s-bins/
+COPY images/ /opt/metal3-offline/images/
+COPY manifests/ /opt/metal3-offline/manifests/
+COPY node-files/ /opt/metal3-offline/node-files/
+COPY scripts/ /opt/metal3-offline/scripts/
+COPY source-build/ /opt/metal3-offline/source-build/
+COPY clusterctl-repo/ /opt/metal3-offline/clusterctl-repo/
+COPY staged-releases/ /opt/metal3-offline/staged-releases/
+COPY cloud-init/ /opt/metal3-offline/cloud-init/
+COPY eph-live-os/ /opt/metal3-offline/eph-live-os/
+COPY target-node-os/ /opt/metal3-offline/target-node-os/
+COPY target-os-factory/ /opt/metal3-offline/target-os-factory/
+COPY release-lock.json /opt/metal3-offline/release-lock.json
+COPY release-catalog.json /opt/metal3-offline/release-catalog.json
+COPY offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
 
-# Embed Release Lock, audited /node_files, CAPI local file:// repo & offline manifests
-COPY deploy/metal3-offline/release-lock.json /opt/metal3-offline/release-lock.json
-COPY deploy/metal3-offline/node-files /opt/metal3-offline/node-files
-COPY deploy/metal3-offline/manifests /opt/metal3-offline/manifests
-COPY deploy/metal3-offline/source-build /opt/metal3-offline/source-build
-COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/clusterctl-repo
-COPY deploy/metal3-offline/scripts /opt/metal3-offline/scripts
-COPY deploy/metal3-offline/offline-images-manifest.json /opt/metal3-offline/offline-images-manifest.json
-COPY deploy/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh
-
-RUN mkdir -p /opt/cni/bin /etc/chrony /etc/cluster-api /etc/kubernetes/manifests /etc/modules-load.d /etc/sysctl.d /run/containerd /opt/metal3-offline/images /opt/metal3/offline-repo/cluster-api /var/lib/cloud/seed/nocloud && \
-    if [ -f /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /opt/metal3-offline/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi && \
+RUN install -m 0755 /opt/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/containerd-shim-runc-v2 /usr/local/bin/containerd-shim-runc-v2 && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/ctr /usr/local/bin/ctr && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl && \
+    install -m 0755 /opt/metal3-offline/k8s-bins/runc /usr/local/sbin/runc && \
+    mkdir -p /opt/cni/bin /etc/containerd /etc/kubernetes /etc/kubernetes/manifests /etc/cluster-api /etc/modules-load.d /etc/sysctl.d /run/containerd /var/lib/kubelet /var/lib/cloud/seed/nocloud && \
+    CNI_ARCHIVE="$(python3 -c 'import json,pathlib; d=json.load(open("/opt/metal3-offline/release-lock.json")); print(pathlib.Path(next(x["staged_path"] for x in d["binaries"] if x["name"]=="cni-plugins")).name)')" && \
+    test -s "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}" && \
+    tar -xzf "/opt/metal3-offline/k8s-bins/${CNI_ARCHIVE}" -C /opt/cni/bin && \
+    containerd config default > /etc/containerd/config.toml && \
+    sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml && \
     cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
     cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
     cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
-    printf "# EPH-Live OS chronyd (Upstream External NTP)\nserver ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf && \
-    cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
-    cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
-    cp /opt/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml && \
-    chmod +x /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl \
-      /usr/local/sbin/eph-live-init.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
-    truncate -s 0 /etc/machine-id || true && \
+    install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh && \
+    install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh && \
+    cat > /etc/systemd/system/containerd.service <<'EOF'
+[Unit]
+Description=containerd container runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/containerd
+Restart=always
+RestartSec=5
+Delegate=yes
+KillMode=process
+OOMScoreAdjust=-999
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+RUN cat > /etc/systemd/system/kubelet.service <<'EOF'
+[Unit]
+Description=kubelet
+After=containerd.service
+Requires=containerd.service
+
+[Service]
+ExecStart=/usr/bin/kubelet
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+RUN chmod +x /usr/local/sbin/eph-live-init.sh /usr/local/sbin/bootstrap-eph-k8s.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
+    systemctl enable containerd kubelet chrony cloud-init-local cloud-init cloud-config cloud-final && \
+    test -s /opt/metal3-offline/manifests/eph-cni.yaml && \
+    truncate -s 0 /etc/machine-id && \
     rm -f /etc/ssh/ssh_host_*
 
 LABEL org.opencontainers.image.title="Debian 12 EPH-Live OS" \
@@ -55,8 +96,7 @@ LABEL org.opencontainers.image.title="Debian 12 EPH-Live OS" \
       eph-live-os.k8s-version="${K8S_VERSION}" \
       eph-live-os.runtime="ram-tmpfs" \
       eph-live-os.boot-seed="nocloud" \
-      eph-live-os.python-runtime="true" \
       eph-live-os.prebaked-kubeadm="true" \
       eph-live-os.prebaked-kubelet="true" \
-      eph-live-os.clusterctl-offline-repo="file:///opt/metal3/offline-repo/cluster-api" \
+      eph-live-os.shared-inference="agent-control-mtls-only" \
       eph-live-os.zero-github="true"
