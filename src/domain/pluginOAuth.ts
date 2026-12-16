@@ -250,6 +250,7 @@ export class PluginOAuthManager {
   private tokenVault: Map<string, StoredOAuthToken> = new Map();
   private persistFilePath: string | null;
   private encryptedTokenVaultUnavailable = false;
+  private refreshInFlight = new Map<string, Promise<{ ok: true; expires_at?: string } | { ok: false; status: number; code: string; message: string }>>();
   public lastSavedAt: string | null = null;
 
   constructor(persistFilePath?: string | null) {
@@ -273,6 +274,8 @@ export class PluginOAuthManager {
       file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
       client_overrides_count: this.clientOverrides.size,
       tokens_count: this.tokenVault.size,
+      token_encryption_configured: Boolean(this.getTokenEncryptionKey()),
+      token_persistence_ready: !this.persistFilePath || Boolean(this.getTokenEncryptionKey()),
       last_checkpoint_at: this.lastSavedAt,
     };
   }
@@ -480,7 +483,7 @@ export class PluginOAuthManager {
         client_secret_env: spec.client_secret_env,
         client_configured: clientConfigured,
         secret_configured: Boolean(effective.clientSecret),
-        oauth_ready: clientConfigured && Boolean(effective.clientSecret),
+        oauth_ready: clientConfigured && Boolean(effective.clientSecret) && (!this.persistFilePath || Boolean(this.getTokenEncryptionKey())),
         supports_pat: spec.plugin_id === 'github_repo_connector',
         status,
         account_label: token?.account_label,
@@ -610,6 +613,19 @@ export class PluginOAuthManager {
         details: {
           redirect_uri: redirectUri,
           required_env: [effective.spec.client_id_env, effective.spec.client_secret_env],
+          dashboard_url: effective.spec.dashboard_url,
+        },
+      };
+    }
+    if (this.persistFilePath && !this.getTokenEncryptionKey()) {
+      return {
+        ok: false,
+        status: 412,
+        code: 'OAUTH_TOKEN_ENCRYPTION_KEY_MISSING',
+        message: 'OAuth token persistence is disabled until OAUTH_TOKEN_ENCRYPTION_KEY is configured on the server.',
+        details: {
+          redirect_uri: redirectUri,
+          required_env: ['OAUTH_TOKEN_ENCRYPTION_KEY'],
           dashboard_url: effective.spec.dashboard_url,
         },
       };
@@ -1039,6 +1055,23 @@ export class PluginOAuthManager {
     opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {},
   ): Promise<{ ok: true; expires_at?: string } | { ok: false; status: number; code: string; message: string }> {
     const key = this.vaultKey(principal.tenant_id, principal.actor_id, pluginId);
+    const inFlight = this.refreshInFlight.get(key);
+    if (inFlight) return inFlight;
+    const task = this.performRefreshToken(principal, pluginId, opts);
+    this.refreshInFlight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      if (this.refreshInFlight.get(key) === task) this.refreshInFlight.delete(key);
+    }
+  }
+
+  private async performRefreshToken(
+    principal: Principal,
+    pluginId: string,
+    opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {},
+  ): Promise<{ ok: true; expires_at?: string } | { ok: false; status: number; code: string; message: string }> {
+    const key = this.vaultKey(principal.tenant_id, principal.actor_id, pluginId);
     const existing = this.tokenVault.get(key);
     if (!existing) {
       return { ok: false, status: 404, code: 'TOKEN_NOT_FOUND', message: 'No active OAuth token found for this plugin.' };
@@ -1138,6 +1171,14 @@ export class PluginOAuthManager {
         status: 400,
         code: 'PAT_UNSUPPORTED_PROVIDER',
         message: `Personal Access Token authentication is only supported for 'github_repo_connector'.`,
+      };
+    }
+    if (this.persistFilePath && !this.getTokenEncryptionKey()) {
+      return {
+        ok: false,
+        status: 412,
+        code: 'OAUTH_TOKEN_ENCRYPTION_KEY_MISSING',
+        message: 'GitHub PAT persistence requires OAUTH_TOKEN_ENCRYPTION_KEY on the server.',
       };
     }
 
