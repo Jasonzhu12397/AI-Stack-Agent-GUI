@@ -67,8 +67,6 @@ jobs:
           subprocess.run([sys.executable, "tools/metal3_release_manager.py", "stage", "--plan", str(stage / "release-lock.candidate.json"), "--output", str(stage)], check=True)
           subprocess.run([sys.executable, "tools/metal3_release_manager.py", "verify", "--manifest", str(stage / "staged-release-manifest.json")], check=True)
           STAGE
-      - name: Debug staged binaries
-        run: ls -l deploy/metal3-offline/k8s-bins || true
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
         run: |
           bash deploy/metal3-offline/scripts/verify-offline-bundle.sh
