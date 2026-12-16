@@ -256,7 +256,7 @@ manifest = {
     ],
 }
 manifest_path = binary_dir / "binary-manifest.json"
-manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+Path(manifest_path).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 for item in results:
     entries[item["name"]]["sha256_expected"] = item["sha256"]
     entries[item["name"]]["source_sha256_expected"] = item["source_sha256"]
