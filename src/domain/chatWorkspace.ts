@@ -1598,18 +1598,19 @@ export class ChatWorkspaceEngine {
           : [personalCtx.promptBlock, quantumContextNote].filter(Boolean).join('\n'),
       });
       void (async () => {
-        let liveContext = '';
+        let liveGeo: Awaited<ReturnType<typeof buildLiveGeoContext>> = null;
         try {
-          liveContext = await buildLiveGeoContext(cleanContent);
+          liveGeo = await buildLiveGeoContext(cleanContent);
         } catch {
-          liveContext = '';
+          liveGeo = null;
         }
         await this.executeRealLLMRun({
           state: streamState,
           assistantMsg,
           conv,
           prompt: cleanContent,
-          systemPrompt: liveContext ? `${systemPrompt}\n\n${liveContext}` : systemPrompt,
+          systemPrompt: liveGeo?.context ? `${systemPrompt}\n\n${liveGeo.context}` : systemPrompt,
+          directAnswer: liveGeo?.answer,
           history: historyMessages,
           routeDecision,
           isInfraDeploy,
@@ -1812,6 +1813,7 @@ export class ChatWorkspaceEngine {
     toolsUsed: string[];
     personalAgentId?: string;
     tenantId?: string;
+    directAnswer?: string;
   }) {
     const { state, assistantMsg, conv, routeDecision } = params;
     const startMs = Date.now();
@@ -1874,6 +1876,28 @@ export class ChatWorkspaceEngine {
         status: 'RUNNING',
         output_summary: `Calling ${routeDecision.selectedModelString} (${routeDecision.selectedProvider})`,
       });
+    }
+
+    // Live weather/map tools already produced a deterministic answer. Stream it
+    // directly instead of asking a 1.5B CPU model to re-summarise structured data.
+    if (params.directAnswer) {
+      const chunks = splitTextForStreaming(params.directAnswer, 6);
+      for (const chunk of chunks) {
+        if (state.cancelled) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assistantMsg.content += chunk;
+        assistantMsg.updated_at = new Date().toISOString();
+        this.emitEvent(state, 'message.delta', { delta: chunk });
+      }
+      this.finalizeRunSuccess(
+        state,
+        assistantMsg,
+        conv,
+        startMs,
+        Math.ceil(params.directAnswer.length / 3),
+        undefined,
+      );
+      return;
     }
 
     const useDeterministicSandbox =

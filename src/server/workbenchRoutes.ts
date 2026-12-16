@@ -646,10 +646,12 @@ function findGeoCity(prompt: string): string | null {
 }
 
 function isCodeTroubleshooting(prompt: string): boolean {
-  return /bug|报错|错误|异常|接口|代码|开发|修复|部署|超时|timeout|failed|stack trace/i.test(prompt);
+  return /bug|报错|错误|异常|接口|代码|开发|修复|部署|超时|timeout|failed|stack trace|(?:查询|功能|页面|地图|天气).{0,10}(?:问题|故障|坏了|不正常|不能用|用不了|查不了)/i.test(prompt);
 }
 
-function formatWeatherContext(payload: Awaited<ReturnType<typeof weatherForPlace>>): string {
+function formatWeatherContext(
+  payload: Awaited<ReturnType<typeof weatherForPlace>>,
+): LiveGeoResult {
   const current: any = payload.current || {};
   const days = Array.isArray(payload.days) ? payload.days.slice(0, 5) : [];
   const dayLines = days.map((d: any) => {
@@ -657,35 +659,63 @@ function formatWeatherContext(payload: Awaited<ReturnType<typeof weatherForPlace
     const low = Number.isFinite(Number(d.temperature_min_c)) ? `${Math.round(Number(d.temperature_min_c))}°C` : '—';
     return `- ${d.date}: ${d.condition || '未知'}，最高 ${high}，最低 ${low}`;
   });
-  return [
+  const context = [
     '[实时天气工具结果]',
     `数据源: ${payload.source}`,
     `地点: ${payload.place?.name || ''}${payload.place?.admin1 ? `，${payload.place.admin1}` : ''}`,
     `当前: ${current.temperature_c ?? '—'}°C，${current.condition || '未知'}，湿度 ${current.humidity_percent ?? '—'}%，风 ${current.wind_kmh ?? '—'} km/h${current.wind_direction ? `（${current.wind_direction}）` : ''}，AQI ${current.aqi ?? '—'}（${current.aqi_status || '未知'}）`,
     `观测时间: ${current.observed_at || '—'}`,
     dayLines.length ? `未来天气:\n${dayLines.join('\n')}` : '',
-    '请直接依据以上实时数据回答用户，禁止回答“无法获取实时天气”或要求用户自行查询。',
   ]
     .filter(Boolean)
     .join('\n');
+  const answer = [
+    `**${payload.place?.name || '当前位置'}实时天气**（${payload.source}）`,
+    `- 当前：${current.temperature_c ?? '—'}°C，${current.condition || '未知'}`,
+    `- 湿度：${current.humidity_percent ?? '—'}%，风：${current.wind_kmh ?? '—'} km/h${current.wind_direction ? `（${current.wind_direction}）` : ''}`,
+    `- 空气质量：AQI ${current.aqi ?? '—'}（${current.aqi_status || '未知'}）`,
+    days.length
+      ? `\n**未来几天**\n${days
+          .slice(0, 3)
+          .map((d: any) => `- ${d.date}：${d.condition || '未知'}，${Math.round(Number(d.temperature_min_c))}～${Math.round(Number(d.temperature_max_c))}°C`)
+          .join('\n')}`
+      : '',
+    `\n观测时间：${current.observed_at || '—'}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return { context, answer };
 }
 
-function formatPoiContext(city: string, query: string, places: Array<AmapPlace & { distance_m?: number; type?: string }>): string {
+function formatPoiContext(
+  city: string,
+  query: string,
+  places: Array<AmapPlace & { distance_m?: number; type?: string }>,
+): LiveGeoResult {
   const lines = places.slice(0, 8).map((p, index) => {
-    const distance = Number.isFinite(Number(p.distance_m)) ? `，距离约 ${Math.round(Number(p.distance_m))} 米` : '';
-    return `${index + 1}. ${p.name}｜${p.address || p.city || city}${distance}${p.type ? `｜${p.type}` : ''}`;
+    const distance = Number.isFinite(Number(p.distance_m)) ? `，约 ${Math.round(Number(p.distance_m))} 米` : '';
+    const type = p.type ? `（${p.type.split(';').slice(-1)[0]}）` : '';
+    return `${index + 1}. **${p.name}**${type}${distance}\n   ${p.address || p.city || city}`;
   });
-  return [
+  const context = [
     '[实时地图工具结果]',
     `地点: ${city}｜检索: ${query}`,
     lines.length ? `高德地图返回:\n${lines.join('\n')}` : '高德地图未返回可用地点。',
-    '请直接依据以上高德实时结果回答，不要编造不存在的 POI、距离或地址。',
   ].join('\n');
+  const answer = lines.length
+    ? `**${city} · ${query} 的高德实时结果**\n\n${lines.join('\n')}`
+    : `高德地图没有返回“${query}”附近的地点，请换一个更具体的关键词。`;
+  return { context, answer };
 }
 
-export async function buildLiveGeoContext(prompt: string): Promise<string> {
+export interface LiveGeoResult {
+  context: string;
+  answer: string;
+}
+
+export async function buildLiveGeoContext(prompt: string): Promise<LiveGeoResult | null> {
   const text = String(prompt || '').trim();
-  if (!text || isCodeTroubleshooting(text)) return '';
+  if (!text || isCodeTroubleshooting(text)) return null;
   const city = findGeoCity(text);
 
   const weatherIntent = /天气|气温|温度|下雨|降雨|湿度|空气质量|aqi|weather|forecast|temperature/i.test(text);
@@ -694,14 +724,14 @@ export async function buildLiveGeoContext(prompt: string): Promise<string> {
     try {
       return formatWeatherContext(await weatherForPlace(place));
     } catch (error: any) {
-      return `[实时天气工具失败]\n地点: ${place}\n错误: ${error?.message || 'unknown'}\n请如实说明实时天气暂不可用。`;
+      const message = `实时天气服务暂不可用：${error?.message || 'unknown'}`;
+      return { context: `[实时天气工具失败]\n地点: ${place}\n${message}`, answer: message };
     }
   }
 
   const mapIntent = /地图|附近|周边|路线|导航|怎么走|多远|距离|地点|在哪|poi|map|route|nearby|direction/i.test(text);
-  if (!mapIntent) return '';
+  if (!mapIntent) return null;
 
-  // Route query: 从 A 到 B 怎么走 / 多远
   const routeMatch = text.match(/从(.{2,40}?)(?:到|去)(.{2,40}?)(?:怎么走|路线|导航|多远|距离|开车|驾车|步行|骑行|公交|地铁|$)/);
   if (routeMatch) {
     const originName = routeMatch[1].replace(/[，。！？?]/g, '').trim();
@@ -712,24 +742,38 @@ export async function buildLiveGeoContext(prompt: string): Promise<string> {
         geocodeAmap(destinationName, city || undefined),
       ]);
       if (!origin || !destination) {
-        return `[实时地图工具结果]\n无法在高德地图定位起点或终点（起点: ${originName}，终点: ${destinationName}）。请如实说明未能定位，不要编造路线。`;
+        const answer = `无法在高德地图定位起点或终点（${originName} → ${destinationName}）。`;
+        return { context: `[实时地图工具结果]\n${answer}`, answer };
       }
       const mode = /步行/.test(text) ? 'walking' : /骑行/.test(text) ? 'bicycling' : /公交|地铁/.test(text) ? 'transit' : 'driving';
       const route = await routeAmap([origin.longitude, origin.latitude], [destination.longitude, destination.latitude], mode, city || undefined);
       if (!route) {
-        return `[实时地图工具结果]\n高德地图未返回 ${originName} 到 ${destinationName} 的可用路线。请如实说明，不要编造。`;
+        const answer = `高德地图未返回 ${originName} 到 ${destinationName} 的可用路线。`;
+        return { context: `[实时地图工具结果]\n${answer}`, answer };
       }
       const distance = route.distance_m >= 1000 ? `${(route.distance_m / 1000).toFixed(1)} km` : `${route.distance_m} m`;
       const duration = route.duration_s >= 3600 ? `${(route.duration_s / 3600).toFixed(1)} 小时` : `${Math.round(route.duration_s / 60)} 分钟`;
-      return [
+      const steps = route.steps?.slice(0, 5) || [];
+      const context = [
         '[实时地图工具结果]',
         `路线: ${originName} → ${destinationName}（${route.mode}）`,
         `距离: ${distance}，预计耗时: ${duration}`,
-        route.steps?.length ? `分段导航:\n${route.steps.slice(0, 10).map((step, i) => `${i + 1}. ${step}`).join('\n')}` : '高德未返回分段导航文本。',
-        '请直接依据以上高德路线回答，不要编造距离或耗时。',
-      ].join('\n');
+        steps.length ? `前几段导航:\n${steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const answer = [
+        `**${originName} → ${destinationName}**（高德地图 · ${route.mode}）`,
+        `- 距离：${distance}`,
+        `- 预计耗时：${duration}`,
+        steps.length ? `\n**简要路线**\n${steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return { context, answer };
     } catch (error: any) {
-      return `[实时地图工具失败]\n路线: ${originName} → ${destinationName}\n错误: ${error?.message || 'unknown'}\n请如实说明路线服务暂不可用。`;
+      const message = `路线服务暂不可用：${error?.message || 'unknown'}`;
+      return { context: `[实时地图工具失败]\n${originName} → ${destinationName}\n${message}`, answer: message };
     }
   }
 
@@ -739,15 +783,12 @@ export async function buildLiveGeoContext(prompt: string): Promise<string> {
     .replace(/\s+/g, ' ')
     .trim();
   const effectiveQuery = query || city;
-  if (!effectiveQuery) return '';
+  if (!effectiveQuery) return null;
   try {
-    const places = await searchPoiAmap({
-      query: effectiveQuery,
-      city: city || undefined,
-      limit: 8,
-    });
+    const places = await searchPoiAmap({ query: effectiveQuery, city: city || undefined, limit: 8 });
     return formatPoiContext(city || '中国', effectiveQuery, places);
   } catch (error: any) {
-    return `[实时地图工具失败]\n检索: ${effectiveQuery}\n错误: ${error?.message || 'unknown'}\n请如实说明地图服务暂不可用。`;
+    const message = `地图服务暂不可用：${error?.message || 'unknown'}`;
+    return { context: `[实时地图工具失败]\n检索: ${effectiveQuery}\n${message}`, answer: message };
   }
 }
