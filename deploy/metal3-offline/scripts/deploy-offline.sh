@@ -8,6 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${BUNDLE_ROOT}/../.." && pwd)"
+export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
 RELEASE_BUNDLE_ROOT="${RELEASE_BUNDLE_ROOT:-${BUNDLE_ROOT}/staged-releases}"
 ACTIVE_RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
 RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${RELEASE_BUNDLE_ROOT}/release-lock.candidate.json}"
@@ -61,15 +62,26 @@ echo "[5/5] Deploying Cluster API (Core/Kubeadm/Metal3/IPAM) & Ironic / Agent ma
 if command -v kubectl >/dev/null 2>&1; then
   kubectl apply -f "${BUNDLE_ROOT}/manifests/00-namespaces-rbac.yaml"
   AGENT_CONTROL_URL="${AGENT_CONTROL_URL:-}" bash "${SCRIPT_DIR}/configure-agent-control-plane.sh"
-  if command -v clusterctl >/dev/null 2>&1; then
+  KUBECONFIG="${KUBECONFIG}" bash "${SCRIPT_DIR}/verify-agent-secrets.sh"
+  command -v clusterctl >/dev/null 2>&1 || {
+    echo "[ERROR] clusterctl is required; the EPH OS image must preinstall the selected clusterctl binary." >&2
+    exit 1
+  }
+  if ! kubectl get crd clusters.cluster.x-k8s.io >/dev/null 2>&1; then
     clusterctl init \
+      --kubeconfig="${KUBECONFIG}" \
       --config=/etc/cluster-api/clusterctl.yaml \
       --core "cluster-api:${CAPI_VERSION}" \
       --bootstrap "kubeadm:${CAPI_VERSION}" \
       --control-plane "kubeadm:${CAPI_VERSION}" \
       --infrastructure "metal3:${CAPM3_VERSION}" \
       --ipam "metal3:${IPAM_VERSION}"
+  else
+    echo "[metal3] Cluster API CRDs already exist; skipping duplicate clusterctl init."
   fi
+  for deployment in capi-controller-manager capi-kubeadm-bootstrap-controller-manager capi-kubeadm-control-plane-controller-manager; do
+    kubectl -n capi-system rollout status "deployment/${deployment}" --timeout=300s
+  done
   RENDERED_MANIFEST_DIR="$(mktemp -d)"
   trap 'rm -rf "${RENDERED_MANIFEST_DIR}"' EXIT
   for version in "${IRONIC_VERSION}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}"; do
@@ -89,8 +101,17 @@ if command -v kubectl >/dev/null 2>&1; then
   fi
   kubectl apply -f "${RENDERED_MANIFEST_DIR}/01-ironic-stack-offline.yaml"
   kubectl apply -f "${RENDERED_MANIFEST_DIR}/02-bmo-capm3-offline.yaml"
+  kubectl -n metal3-system rollout status deployment/metal3-ironic-offline --timeout=300s
+  kubectl -n metal3-system rollout status deployment/baremetal-operator-controller-manager --timeout=300s
+  kubectl -n capi-system rollout status deployment/capm3-controller-manager --timeout=300s
+  kubectl -n capi-system rollout status deployment/ipam-controller-manager --timeout=300s
+  for crd in baremetalhosts.metal3.io metal3clusters.infrastructure.cluster.x-k8s.io metal3machines.infrastructure.cluster.x-k8s.io; do
+    kubectl wait --for=condition=Established "crd/${crd}" --timeout=180s
+  done
   kubectl apply -f "${BUNDLE_ROOT}/manifests/03-eph-agent-inmem-pod.yaml"
+  kubectl -n metal3-system wait --for=condition=Ready pod/metal3-eph-agent-inmem --timeout=180s
   kubectl apply -f "${BUNDLE_ROOT}/manifests/04-target-agent-offline-ds.yaml"
+  kubectl -n capi-system rollout status daemonset/metal3-target-agent --timeout=180s
   if [ "${WITH_HYBRID_PLANES}" = "true" ]; then
     kubectl apply -f "${BUNDLE_ROOT}/manifests/05-capi-hybrid-pools-cluster.yaml"
     kubectl apply -f "${BUNDLE_ROOT}/manifests/06-kubevirt-kubeovn-rookceph-planes.yaml"
