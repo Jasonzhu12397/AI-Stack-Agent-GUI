@@ -3156,7 +3156,11 @@ func (s *Server) registerRoutes() {
 			Command string `json:"command"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		res := s.Metal3.ExecuteAgentCommand(req.Command)
+		res, status, err := s.queueManualAgentCommand(req.Command)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": res})
 	})
 

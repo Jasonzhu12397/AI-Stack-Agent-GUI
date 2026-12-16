@@ -3917,7 +3917,9 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 <div className="font-bold text-[#00875A] mb-1 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-[#00A971]" />
                   <span>
-                    {language === 'zh' ? '远端智能体决策与执行完毕' : 'Remote Agent Decision Completed'}:
+                    {commandFeedback.execution_state === 'QUEUED'
+                      ? (language === 'zh' ? '命令已进入远端智能体队列，等待领取' : 'Command queued for the remote agent')
+                      : (language === 'zh' ? '远端智能体决策与执行完毕' : 'Remote Agent Decision Completed')}:
                   </span>
                 </div>
                 <div className="text-slate-800 mb-2 font-mono">{commandFeedback.decision}</div>

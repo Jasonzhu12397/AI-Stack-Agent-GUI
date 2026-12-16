@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -514,4 +516,65 @@ func (s *Server) livePodDaemons() map[string]interface{} {
 		"agent_2_target":   convert(dual["target_agent"]),
 		"source":           "agent-control-snapshot",
 	}
+}
+
+func manualActionsFor(input string) (string, bool) {
+	command := strings.ToLower(input)
+	switch {
+	case strings.Contains(command, "controlstack"):
+		return "eph.controlstack.apply", true
+	case strings.Contains(command, "capi"):
+		return "eph.capi.cluster.apply", true
+	case strings.Contains(command, "bmh") || strings.Contains(command, "host") || strings.Contains(command, "ironic"):
+		return "metal3.host.inspect", true
+	case strings.Contains(command, "preflight") || strings.Contains(command, "网络"):
+		return "eph.preflight", true
+	default:
+		return "", false
+	}
+}
+
+func (s *Server) queueManualAgentCommand(input string) (map[string]interface{}, int, error) {
+	action, ok := manualActionsFor(input)
+	if !ok {
+		return nil, http.StatusBadRequest, fmt.Errorf("unsupported command: only preflight, controlstack, capi and bmh inspection map to registered agent actions")
+	}
+	if s.AgentControl == nil {
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("agent control store is unavailable")
+	}
+	agents, _ := s.agentSnapshotParts()
+	var agent *agentcontrol.Agent
+	for _, candidate := range agents {
+		if candidate.Role == "eph" && candidate.Readiness == "ready" {
+			agent = candidate
+			break
+		}
+	}
+	if agent == nil {
+		return nil, http.StatusConflict, fmt.Errorf("no ready EPH agent is registered; the command was not queued")
+	}
+	payload := map[string]interface{}{"command": input, "source": "gui-console"}
+	body, _ := json.Marshal(payload)
+	digest := sha256.Sum256(body)
+	deploymentID := fmt.Sprintf("manual-%s-%d", agent.ID, time.Now().UTC().UnixNano())
+	if _, err := s.AgentControl.CreateDeployment(deploymentID, agent.ClusterID, agent.ID, ""); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	if _, err := s.AgentControl.SetSpec(deploymentID, map[string]interface{}{"cluster_id": agent.ClusterID, "console_command": input}); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	payload["deployment_id"] = deploymentID
+	command, err := s.AgentControl.Enqueue(deploymentID, agent.ID, "eph", action, "gui-console:"+deploymentID, payload, hex.EncodeToString(digest[:]), 10*time.Minute)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	return map[string]interface{}{
+		"decision":        fmt.Sprintf("Queued %s to EPH agent %s as command %s", action, agent.ID, command.ID),
+		"actions_taken":   []string{action},
+		"command_id":      command.ID,
+		"status":          command.Status,
+		"execution_state": "QUEUED",
+		"agent_id":        agent.ID,
+		"deployment_id":   deploymentID,
+	}, http.StatusOK, nil
 }
