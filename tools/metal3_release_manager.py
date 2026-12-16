@@ -16,6 +16,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -54,11 +55,6 @@ SUPPORTED_MINOR = {
     "capm3": {"1.14", "1.13"},
     "ipam": {"1.14", "1.13"},
     "bmo": {"0.14", "0.13"},
-}
-K8S_CAPI_MINIMUM = {
-    "1.37": {"1.14": "1.14.1", "1.15": "1.15.0"},
-    "1.36": {"1.13": "1.13.6", "1.14": "1.14.1", "1.15": "1.15.0"},
-    "1.35": {"1.12": "1.12.1", "1.13": "1.13.0", "1.14": "1.14.0", "1.15": "1.15.0"},
 }
 SEMVER = re.compile(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$")
 
@@ -162,6 +158,87 @@ def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: boo
     raise ReleaseError(f"release {tag} was not found in upstream GitHub Releases")
 
 
+
+class ReleaseTableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[list[list[str]]] = []
+        self._table: list[list[str]] | None = None
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "table":
+            self._table = []
+        elif tag == "tr" and self._table is not None:
+            self._row = []
+        elif tag in {"td", "th"} and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"td", "th"} and self._cell is not None and self._row is not None:
+            self._row.append(" ".join(" ".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None and self._table is not None:
+            self._table.append(self._row)
+            self._row = None
+        elif tag == "table" and self._table is not None:
+            self.tables.append(self._table)
+            self._table = None
+
+
+def get_capi_k8s_matrix() -> dict[str, dict[str, str]]:
+    url = "https://cluster-api.sigs.k8s.io/reference/versions"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            document = response.read().decode("utf-8")
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise ReleaseError(f"cannot refresh CAPI/Kubernetes compatibility matrix from {url}: {exc}") from exc
+
+    parser = ReleaseTableParser()
+    parser.feed(document)
+    matrix: dict[str, dict[str, str]] = {}
+    for rows in parser.tables:
+        if not rows:
+            continue
+        headers = rows[0]
+        capi_columns: dict[int, str] = {}
+        for index, header in enumerate(headers[1:], start=1):
+            match = re.search(r"v(1\\.\\d+)", header)
+            if match:
+                capi_columns[index] = match.group(1)
+        if not capi_columns:
+            continue
+        for row in rows[1:]:
+            if not row:
+                continue
+            k8s_match = re.search(r"Kubernetes\\s+v(1\\.\\d+)", row[0])
+            if not k8s_match:
+                continue
+            supported: dict[str, str] = {}
+            for index, capi_minor in capi_columns.items():
+                if index >= len(row):
+                    continue
+                cell = row[index]
+                if "only workload" in cell.lower() or "✓" not in cell:
+                    continue
+                minimum_match = re.search(r">=\\s*v(\\d+\\.\\d+\\.\\d+)", cell)
+                supported[capi_minor] = (
+                    f"v{minimum_match.group(1)}"
+                    if minimum_match
+                    else f"v{capi_minor}.0"
+                )
+            if supported:
+                matrix[k8s_match.group(1)] = supported
+    if not matrix:
+        raise ReleaseError("CAPI compatibility matrix parser found no Kubernetes support rows")
+    return matrix
+
+
 def get_support_windows() -> dict[str, set[str]]:
     policy_url = "https://book.metal3.io/version_support.html"
     try:
@@ -205,6 +282,7 @@ def discover() -> dict[str, Any]:
         "discovered_at": datetime.now(timezone.utc).isoformat(),
         "policy_source": "https://book.metal3.io/version_support.html",
         "support_windows": {key: sorted(value, reverse=True) for key, value in support_windows.items()},
+        "capi_kubernetes_compatibility": get_capi_k8s_matrix(),
         "components": {},
     }
     for component in REPOSITORIES:
@@ -229,6 +307,7 @@ def discover() -> dict[str, Any]:
 def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     all_releases = {component: list_releases(component) for component in REPOSITORIES}
     support_windows = get_support_windows()
+    capi_k8s_matrix = get_capi_k8s_matrix()
     capm3_default = latest_in_supported_window(all_releases["capm3"], support_windows["capm3"])
     capm3_minor = version_minor(capm3_default["tag"])
     defaults = {
@@ -264,7 +343,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     ):
         raise ReleaseError(f"Ironic {selected['ironic']} is outside the upstream supported window")
     capi_minor = version_minor(selected["capi"])
-    minimum = K8S_CAPI_MINIMUM.get(k8s_minor, {}).get(capi_minor)
+    minimum = capi_k8s_matrix.get(k8s_minor, {}).get(capi_minor)
     if minimum is None or not version_at_least(selected["capi"], minimum):
         raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")
     if not args.allow_unsupported:
