@@ -45,7 +45,7 @@ RUN set -eux; \
     containerd config default > /etc/containerd/config.toml; \
     sed -i 's/SystemdCgroup = false/SystemdCgroup = true/; s#root = "/var/lib/containerd"#root = "/run/containerd/root"#; s#state = "/run/containerd"#state = "/run/containerd/state"#' /etc/containerd/config.toml; \
     sed -i 's#sandbox_image = .*#sandbox_image = "registry.metal3.local:5000/k8s/pause:3.9"#' /etc/containerd/config.toml; \
-    printf '\n[plugins."io.containerd.grpc.v1.cri".registry.configs."registry.metal3.local:5000".tls]\n  insecure_skip_verify = true\n' >> /etc/containerd/config.toml; \
+    printf '\n[plugins."io.containerd.grpc.v1.cri".registry.mirrors."registry.metal3.local:5000"]\n  endpoint = ["http://registry.metal3.local:5000"]\n\n[plugins."io.containerd.grpc.v1.cri".registry.configs."registry.metal3.local:5000".tls]\n  insecure_skip_verify = true\n' >> /etc/containerd/config.toml; \
     cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf; \
     cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf; \
     cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh; \
@@ -53,6 +53,8 @@ RUN set -eux; \
     install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh; \
     cp /opt/metal3-offline/eph-live-os/systemd/containerd.service /etc/systemd/system/containerd.service; \
     cp /opt/metal3-offline/eph-live-os/systemd/kubelet.service /etc/systemd/system/kubelet.service; \
+    mkdir -p /etc/systemd/system/kubelet.service.d; \
+    cp /opt/metal3-offline/node-files/kubelet.service.d/10-kubeadm.conf /etc/systemd/system/kubelet.service.d/10-kubeadm.conf; \
     chmod +x /usr/local/sbin/eph-live-init.sh /usr/local/sbin/bootstrap-eph-k8s.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh; \
     systemctl enable containerd kubelet chrony cloud-init-local cloud-init cloud-config cloud-final; \
     test -s /opt/metal3-offline/manifests/eph-cni.yaml; \

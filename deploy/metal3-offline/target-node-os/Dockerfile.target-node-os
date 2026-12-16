@@ -38,11 +38,14 @@ RUN mkdir -p /opt/cni/bin /etc/cluster-api /opt/metal3/offline-repo/cluster-api 
     cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
     cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
     cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    cp -r /opt/metal3-offline/node-files/kubelet.service.d /etc/systemd/system/kubelet.service.d && \
+    cp /opt/metal3-offline/eph-live-os/systemd/kubelet.service /etc/systemd/system/kubelet.service && \
+    systemctl enable kubelet && \
     cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
     cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
     containerd config default > /etc/containerd/config.toml && \
     sed -i 's/SystemdCgroup = false/SystemdCgroup = true/; s#sandbox_image = .*#sandbox_image = "registry.metal3.local:5000/k8s/pause:3.9"#' /etc/containerd/config.toml && \
-    printf '\n[plugins."io.containerd.grpc.v1.cri".registry.configs."registry.metal3.local:5000".tls]\n  insecure_skip_verify = true\n' >> /etc/containerd/config.toml && \
+    printf '\n[plugins."io.containerd.grpc.v1.cri".registry.mirrors."registry.metal3.local:5000"]\n  endpoint = ["http://registry.metal3.local:5000"]\n\n[plugins."io.containerd.grpc.v1.cri".registry.configs."registry.metal3.local:5000".tls]\n  insecure_skip_verify = true\n' >> /etc/containerd/config.toml && \
     systemctl enable containerd && \
     chmod +x /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl /usr/local/sbin/preflight-net-ntp-diag.sh && \
     if [ "${TARGET_ROLE}" = "control-plane" ]; then \
