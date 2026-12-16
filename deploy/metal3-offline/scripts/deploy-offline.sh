@@ -7,7 +7,23 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${BUNDLE_ROOT}/../.." && pwd)"
+RELEASE_BUNDLE_ROOT="${RELEASE_BUNDLE_ROOT:-${BUNDLE_ROOT}/staged-releases}"
+ACTIVE_RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${RELEASE_BUNDLE_ROOT}/release-lock.candidate.json}"
 WITH_HYBRID_PLANES="${WITH_HYBRID_PLANES:-false}"
+CANDIDATE_RELEASE=false
+if [[ -f "${RELEASE_LOCK_FILE}" ]]; then CANDIDATE_RELEASE=true; else RELEASE_LOCK_FILE="${ACTIVE_RELEASE_LOCK}"; fi
+if [[ "${CANDIDATE_RELEASE}" == "true" ]]; then
+  python3 -c 'import json,sys; b=json.load(open(sys.argv[1], encoding="utf-8")).get("offline_bundle", {}); sys.exit(0 if all(b.get(k) for k in ("manifests_staged", "oci_digests_pinned", "kubernetes_binaries_verified")) else 1)' "${RELEASE_LOCK_FILE}" || { echo "[ERROR] Candidate release is not deployable until manifests, OCI digests, and Kubernetes binaries are verified." >&2; exit 1; }
+fi
+readarray -t RELEASE_VALUES < <(python3 -c 'import json,sys; l=json.load(open(sys.argv[1], encoding="utf-8")); print(l["cluster_api_version"]); print(l["metal3_capm3_version"]); print(l.get("ipam_version", l["metal3_capm3_version"])); print(l.get("bmo_version", "")); print(l.get("ironic_version", ""))' "${RELEASE_LOCK_FILE}")
+CAPI_VERSION="${RELEASE_VALUES[0]}"
+CAPM3_VERSION="${RELEASE_VALUES[1]}"
+IPAM_VERSION="${RELEASE_VALUES[2]}"
+BMO_VERSION="${RELEASE_VALUES[3]}"
+IRONIC_VERSION="${RELEASE_VALUES[4]}"
+export RELEASE_BUNDLE_ROOT RELEASE_LOCK_FILE
 
 echo "================================================================="
 echo "  Metal3 + EPH-Live OS 全离线部署程序 (Zero GitHub)"
@@ -20,7 +36,9 @@ fi
 
 echo "[2/5] Initializing local air-gapped clusterctl provider repository (/opt/metal3/offline-repo)..."
 if [ -x "${SCRIPT_DIR}/init-offline-clusterctl-repo.sh" ]; then
-  bash "${SCRIPT_DIR}/init-offline-clusterctl-repo.sh"
+  RELEASE_BUNDLE_ROOT="${RELEASE_BUNDLE_ROOT}" \
+    RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE}" \
+    bash "${SCRIPT_DIR}/init-offline-clusterctl-repo.sh"
 fi
 
 echo "[3/5] Loading pre-bundled & source-built OCI images into containerd (air-gapped)..."
@@ -45,11 +63,11 @@ if command -v kubectl >/dev/null 2>&1; then
   if command -v clusterctl >/dev/null 2>&1; then
     clusterctl init \
       --config=/etc/cluster-api/clusterctl.yaml \
-      --core cluster-api:v1.8.4 \
-      --bootstrap kubeadm:v1.8.4 \
-      --control-plane kubeadm:v1.8.4 \
-      --infrastructure metal3:v1.8.0 \
-      --ipam metal3:v1.8.0
+      --core "cluster-api:${CAPI_VERSION}" \
+      --bootstrap "kubeadm:${CAPI_VERSION}" \
+      --control-plane "kubeadm:${CAPI_VERSION}" \
+      --infrastructure "metal3:${CAPM3_VERSION}" \
+      --ipam "metal3:${IPAM_VERSION}"
   fi
   kubectl apply -f "${BUNDLE_ROOT}/manifests/01-ironic-stack-offline.yaml"
   kubectl apply -f "${BUNDLE_ROOT}/manifests/02-bmo-capm3-offline.yaml"
