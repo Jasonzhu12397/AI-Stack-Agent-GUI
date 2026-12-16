@@ -22,6 +22,6 @@ write_files:
       CRI_SOCKET=unix:///run/containerd/containerd.sock
 
 runcmd:
-  - [ bash, -lc, "systemctl enable --now chronyd" ]
+  - [ bash, -lc, "systemctl enable --now chrony" ]
   - [ bash, -lc, "set -a; source /etc/metal3-offline/runtime.env; set +a; /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh" ]
   - [ bash, -lc, "/opt/metal3-offline/eph-live-os/eph-live-init.sh" ]
