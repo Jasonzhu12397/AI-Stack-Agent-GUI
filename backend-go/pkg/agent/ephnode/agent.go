@@ -2,6 +2,7 @@ package ephnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -64,20 +65,20 @@ func New(cfg AgentConfig) *EphNodeAgent {
 			"In-Pod Healthz/Readyz Probe Server (:8081)",
 		},
 		metrics: map[string]interface{}{
-			"ironic_state":           "UNKNOWN",
-			"ironic_k8s_init_ip":     "",
-			"bmo_reconciles_sec":     0,
-			"dhcp_leases_active":     0,
-			"cpu_usage_percent":      1.4,
-			"mem_rss_mb":             28,
-			"ram_tmpfs_limit_mb":     512,
-			"disk_writes_bytes":      0,
-			"runtime_mode":           "RAM_TMPFS",
-			"image_pull_policy":      "Never",
-			"github_access_allowed":  false,
-			"chronyd_upstream":       "",
-			"prebaked_os_binaries":   []string{"/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"},
-			"probe_port":             cfg.ProbePort,
+			"ironic_state":          "UNKNOWN",
+			"ironic_k8s_init_ip":    "",
+			"bmo_reconciles_sec":    0,
+			"dhcp_leases_active":    0,
+			"cpu_usage_percent":     1.4,
+			"mem_rss_mb":            28,
+			"ram_tmpfs_limit_mb":    512,
+			"disk_writes_bytes":     0,
+			"runtime_mode":          "RAM_TMPFS",
+			"image_pull_policy":     "Never",
+			"github_access_allowed": false,
+			"chronyd_upstream":      "",
+			"prebaked_os_binaries":  []string{"/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"},
+			"probe_port":            cfg.ProbePort,
 		},
 		discoveredBMH: 0,
 		lastHeartbeat: time.Now(),
