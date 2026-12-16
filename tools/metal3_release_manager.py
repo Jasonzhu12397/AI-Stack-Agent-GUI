@@ -581,6 +581,13 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
                         target = bin_dir / member.name.split("/")[-1]
                         target.write_bytes(archive.extractfile(member).read())
                         target.chmod(0o755)
+        elif key == "crictl":
+            with tarfile.open(destination) as archive:
+                for member in archive.getmembers():
+                    if member.name == "crictl" and member.isfile():
+                        target = bin_dir / "crictl"
+                        target.write_bytes(archive.extractfile(member).read())
+                        target.chmod(0o755)
         updated.append(entry)
     return updated
 
