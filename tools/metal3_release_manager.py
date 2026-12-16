@@ -16,14 +16,13 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from html.parser import HTMLParser
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "deploy" / "metal3-offline"
-CATALOG = BUNDLE / "release-catalog.json"
 DEFAULT_STAGE = BUNDLE / "staged-releases"
 
 REPOSITORIES = {
@@ -50,11 +49,6 @@ ASSETS = {
         "metadata.yaml": "metadata.yaml",
     },
     "bmo": {"baremetal-operator.yaml": "baremetal-operator.yaml"},
-}
-SUPPORTED_MINOR = {
-    "capm3": {"1.14", "1.13"},
-    "ipam": {"1.14", "1.13"},
-    "bmo": {"0.14", "0.13"},
 }
 SEMVER = re.compile(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$")
 
