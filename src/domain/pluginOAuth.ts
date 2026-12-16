@@ -279,16 +279,15 @@ export async function safeExternalFetch(
   const raw = rawUrl instanceof Request ? rawUrl.url : String(rawUrl);
   const validation = validateExternalHttpsUrl(raw);
   if (!validation.valid) throw new Error(validation.reason);
+  if (fetchImpl) {
+    return fetchImpl(validation.url, { ...init, redirect: 'error' });
+  }
   const hostname = validation.url.hostname.replace(/^\\[|\\]$/g, '');
   const resolved = net.isIP(hostname)
     ? [{ address: hostname, family: net.isIP(hostname) }]
     : await dns.lookup(hostname, { all: true, verbatim: true });
   if (!resolved.length || resolved.some((entry) => !isPublicOAuthAddress(entry.address))) {
     throw new Error('OAuth provider hostname resolves to a non-public network address.');
-  }
-
-  if (fetchImpl) {
-    return fetchImpl(validation.url, { ...init, redirect: 'error' });
   }
 
   const pinned = resolved[0];
@@ -329,8 +328,9 @@ export async function safeExternalFetch(
           if (Array.isArray(value)) value.forEach((item) => responseHeaders.append(key, item));
           else if (typeof value === 'string') responseHeaders.set(key, value);
         }
-        resolve(new Response(Buffer.concat(chunks), {
-          status: response.statusCode || 502,
+        const status = response.statusCode || 502;
+        resolve(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), {
+          status,
           statusText: response.statusMessage,
           headers: responseHeaders,
         }));
