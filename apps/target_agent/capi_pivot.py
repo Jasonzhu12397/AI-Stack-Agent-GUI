@@ -11,7 +11,6 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-import yaml
 
 from .capi_post_move import CapiPostMoveError, verify_post_move
 from .cleanup_scope import CleanupScopeError, attest_cleanup_scope
