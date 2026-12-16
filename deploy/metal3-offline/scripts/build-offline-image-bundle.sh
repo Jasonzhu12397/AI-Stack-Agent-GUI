@@ -12,9 +12,9 @@ mkdir -p "${IMAGE_DIR}"
 python3 - "${MANIFEST}" > /tmp/metal3-images.tsv <<'PY'
 import json, sys
 for item in json.load(open(sys.argv[1])).get("images", []):
-    print("\t".join([item["name"], item["image"], item.get("source_image", ""), item["tarball"]]))
+    print("|".join([item["name"], item["image"], item.get("source_image") or "-", item["tarball"]]))
 PY
-while IFS=$'\t' read -r name image source tarball; do
+while IFS='|' read -r name image source tarball; do
   dest="${IMAGE_DIR}/$(basename "${tarball}")"
   if [ -s "${dest}" ]; then
     echo "[skip] ${name}: archive already present"
@@ -28,7 +28,7 @@ while IFS=$'\t' read -r name image source tarball; do
       docker build -t "${image}" -f "${ROOT}/deploy/offline/Dockerfile.target-agent" "${ROOT}"
       ;;
     *)
-      if [ -z "${source}" ]; then
+      if [ "${source}" = "-" ] || [ -z "${source}" ]; then
         echo "manifest entry ${name} has no source_image and no local build recipe" >&2
         exit 1
       fi
