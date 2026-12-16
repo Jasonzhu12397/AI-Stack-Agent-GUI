@@ -28,6 +28,7 @@ export interface OAuthProviderDetail {
   client_configured: boolean;
   secret_configured: boolean;
   oauth_ready?: boolean;
+  token_persistence_ready?: boolean;
   supports_pat?: boolean;
   status: 'CONNECTED' | 'NEEDS_AUTH' | 'EXPIRED' | 'UNCONFIGURED';
   account_label?: string;
@@ -415,7 +416,8 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                 {(prov.supports_pat || prov.plugin_id === 'github_repo_connector') && isAdmin && (
                   <button
                     type="button"
-                    disabled={busyPluginId === prov.plugin_id}
+                    disabled={busyPluginId === prov.plugin_id || !prov.token_persistence_ready}
+                    title={!prov.token_persistence_ready ? 'Configure OAUTH_TOKEN_ENCRYPTION_KEY on the server first' : undefined}
                     onClick={() => {
                       setPatPluginId(patPluginId === prov.plugin_id ? null : prov.plugin_id);
                       setPatTokenInput('');
@@ -425,6 +427,11 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     <KeyRound className="w-3 h-3" />
                     <span>{isZh ? 'PAT 免 Secrets 连接' : 'Connect via PAT'}</span>
                   </button>
+                )}
+                {prov.supports_pat && !prov.token_persistence_ready && (
+                  <span className="text-[11px] text-amber-700">
+                    {isZh ? '请先在服务端 Secrets 配置 OAUTH_TOKEN_ENCRYPTION_KEY' : 'Configure OAUTH_TOKEN_ENCRYPTION_KEY in server secrets first'}
+                  </span>
                 )}
 
                 {prov.has_refresh_token && (
