@@ -265,7 +265,7 @@ for item in results:
 lock.setdefault("offline_bundle", {})["kubernetes_binaries_verified"] = True
 lock["offline_bundle"]["binary_manifest_sha256"] = digest_file(manifest_path)
 lock["offline_bundle"]["binary_files_verified"] = True
-lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+Path(lock_path).write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
 checksums = []
 for path in sorted(binary_dir.iterdir()):
