@@ -97,7 +97,7 @@ func TestIronicInspectAndProvision(t *testing.T) {
 	}
 
 	transitions = nil
-	message, err = ironicProvisionHost("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "https://images.metal3.local/ubuntu-24.04.qcow2", "")
+	message, err = ironicProvisionHost("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "https://images.metal3.local/ubuntu-24.04.qcow2", "", "")
 	if err != nil {
 		t.Fatalf("ironic provision: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestIronicInspectAndProvision(t *testing.T) {
 		t.Fatalf("unexpected instance_info: %v", provisionBody)
 	}
 
-	if _, err := ironicProvisionHost("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "", ""); err == nil {
+	if _, err := ironicProvisionHost("bmh-lab-01", "https://10.0.0.50/redfish/v1/Systems/1", "", "", ""); err == nil {
 		t.Fatalf("expected missing image URL to be rejected")
 	}
 
@@ -166,7 +166,7 @@ func TestIronicProvisionFailsWhenNodeEntersDeployFailed(t *testing.T) {
 	defer server.Close()
 	t.Setenv("IRONIC_ENDPOINT", server.URL)
 
-	if _, err := ironicProvisionHost("bmh-fail-01", "", "https://images.metal3.local/node.qcow2", ""); err == nil {
+	if _, err := ironicProvisionHost("bmh-fail-01", "", "https://images.metal3.local/node.qcow2", "", ""); err == nil {
 		t.Fatalf("expected deploy failed to be reported instead of a successful provision")
 	} else if !strings.Contains(err.Error(), "deploy failed") {
 		t.Fatalf("expected deploy failed in error, got %v", err)

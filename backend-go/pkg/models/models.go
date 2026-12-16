@@ -431,6 +431,7 @@ type TargetCluster struct {
 	CurrentStage      string               `json:"current_stage"`
 	APIEndpoint       string               `json:"api_endpoint"`
 	ImageURL          string               `json:"image_url,omitempty"`
+	ImageSHA256       string               `json:"image_sha256,omitempty"`
 	SelectedHosts     []string             `json:"selected_hosts,omitempty"`
 	Error             string               `json:"error,omitempty"`
 	Stages            []TargetClusterStage `json:"stages"`
@@ -451,6 +452,7 @@ type ClusterDeployRequest struct {
 	GPUNodes          int      `json:"gpu_nodes"`
 	SelectedHostNames []string `json:"selected_host_names"`
 	ImageURL          string   `json:"image_url"`
+	ImageSHA256       string   `json:"image_sha256,omitempty"`
 }
 
 // TargetClusterStage is the pipeline checkpoint rendered by the Metal3 fleet UI.

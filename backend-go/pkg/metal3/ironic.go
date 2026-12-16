@@ -183,7 +183,7 @@ func ironicInspectHost(hostName, bmcAddress string) (string, map[string]interfac
 	return fmt.Sprintf("Ironic node %s (%s) inspection completed; provision_state=manageable, inventory=%v", uuidValue, hostName, summary), summary, nil
 }
 
-func ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive string) (string, error) {
+func ironicProvisionHost(hostName, bmcAddress, imageURL, imageSHA256, configDrive string) (string, error) {
 	if strings.TrimSpace(imageURL) == "" {
 		return "", fmt.Errorf("no OS image URL is configured. Set METAL3_DEFAULT_IMAGE_URL or pass image_url")
 	}
@@ -232,16 +232,12 @@ func ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive string) (st
 		return "", fmt.Errorf("Ironic node %s is %s; provision requires available", uuidValue, state)
 	}
 
-	instanceInfo := map[string]interface{}{
-		"image_source":      imageURL,
-		"image_disk_format": "qcow2",
-	}
-	if checksum := strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_SHA256")); checksum != "" {
+	instanceInfo, nodePatch := ironicImageContract(imageURL)
+	if checksum := normalizeImageChecksum(imageSHA256); checksum != "" {
 		instanceInfo["image_checksum"] = checksum
 	}
-	if _, _, err := client.request(http.MethodPatch, "/nodes/"+url.PathEscape(uuidValue), map[string]interface{}{
-		"instance_info": instanceInfo,
-	}); err != nil {
+	nodePatch["instance_info"] = instanceInfo
+	if _, _, err := client.request(http.MethodPatch, "/nodes/"+url.PathEscape(uuidValue), nodePatch); err != nil {
 		return "", fmt.Errorf("Ironic instance_info update failed: %w", err)
 	}
 	provisionBody := map[string]interface{}{"instance_info": instanceInfo}
@@ -259,6 +255,32 @@ func ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive string) (st
 		return "", err
 	}
 	return fmt.Sprintf("Ironic node %s (%s) is active with image %s (power_state=%v)", uuidValue, hostName, imageURL, node["power_state"]), nil
+}
+
+// ironicImageContract derives the Ironic instance_info and node interfaces from
+// the real image artifact. The OS image factory publishes a bootable ISO, which
+// cannot be treated as a qcow2 disk image; hardcoding qcow2 would make every
+// real ISO provisioning attempt fail after the image was built successfully.
+func ironicImageContract(imageURL string) (map[string]interface{}, map[string]interface{}) {
+	instanceInfo := map[string]interface{}{"image_source": imageURL}
+	nodePatch := map[string]interface{}{}
+	ext := strings.ToLower(imageURL)
+	if idx := strings.IndexAny(ext, "?#"); idx >= 0 {
+		ext = ext[:idx]
+	}
+	switch {
+	case strings.HasSuffix(ext, ".iso"):
+		// A live ISO is attached through virtual media; it is not written to a
+		// disk by the deploy ramdisk. Selecting the matching boot/deploy
+		// interfaces is part of the hardware contract, not a UI preference.
+		nodePatch["boot_interface"] = "redfish-virtualmedia"
+		nodePatch["deploy_interface"] = "ramdisk"
+	case strings.HasSuffix(ext, ".img"), strings.HasSuffix(ext, ".raw"):
+		instanceInfo["image_disk_format"] = "raw"
+	default:
+		instanceInfo["image_disk_format"] = "qcow2"
+	}
+	return instanceInfo, nodePatch
 }
 
 // ironicPowerAction executes out-of-band power through Ironic, so deployments

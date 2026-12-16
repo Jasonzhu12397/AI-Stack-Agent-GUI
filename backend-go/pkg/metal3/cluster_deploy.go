@@ -153,6 +153,16 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	if imageURL == "" {
 		imageURL = strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
 	}
+	imageSHA := normalizeImageChecksum(req.ImageSHA256)
+	if imageSHA == "" {
+		imageSHA = normalizeImageChecksum(os.Getenv("METAL3_DEFAULT_IMAGE_SHA256"))
+	}
+	if imageSHA != "" && len(imageSHA) != 64 {
+		return nil, fmt.Errorf("image_sha256 must be a 64-character SHA256 digest")
+	}
+	if imageURL != "" && !strings.HasPrefix(strings.ToLower(imageURL), "http://") && !strings.HasPrefix(strings.ToLower(imageURL), "https://") {
+		return nil, fmt.Errorf("Ironic image_source must be an HTTP(S) URL that the Ironic conductor can fetch; local paths cannot provision bare metal")
+	}
 	cni := strings.TrimSpace(req.CNI)
 	if cni == "" {
 		cni = "Calico BGP Overlay"
@@ -200,6 +210,7 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 		CurrentStage:    "PREFLIGHT",
 		APIEndpoint:     apiEndpoint,
 		ImageURL:        imageURL,
+		ImageSHA256:     imageSHA,
 		SelectedHosts:   append([]string(nil), hostNames...),
 		Stages:          e.clusterStageDefinitions(),
 		CreatedAt:       time.Now(),
@@ -242,8 +253,9 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	normalized.WorkerNodes = workers
 	normalized.GPUNodes = gpus
 	normalized.ImageURL = imageURL
+	normalized.ImageSHA256 = imageSHA
 	normalized.CNI = cni
-	go e.runClusterDeploy(clusterID, normalized, hostNames, imageURL, version)
+	go e.runClusterDeploy(clusterID, normalized, hostNames, imageURL, imageSHA, version)
 	return cluster, nil
 }
 
@@ -268,7 +280,7 @@ func isSupportedClusterVersion(version string) bool {
 	return false
 }
 
-func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequest, hosts []string, imageURL, version string) {
+func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequest, hosts []string, imageURL, imageSHA, version string) {
 	cpHosts := append([]string(nil), hosts[:req.ControlPlaneNodes]...)
 	remaining := append([]string(nil), hosts[req.ControlPlaneNodes:]...)
 	workerHosts := remaining
@@ -297,7 +309,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 	// any secondary is provisioned.
 	primaryHosts := cpHosts[:1]
 	secondaryHosts := cpHosts[1:]
-	if err := e.provisionHostsParallel(clusterID, primaryHosts, imageURL); err != nil {
+	if err := e.provisionHostsParallel(clusterID, primaryHosts, imageURL, imageSHA); err != nil {
 		e.failClusterDeploy(clusterID, "cp-provision", err.Error())
 		return
 	}
@@ -307,7 +319,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 		return
 	}
 	if len(secondaryHosts) > 0 {
-		if err := e.provisionHostsParallel(clusterID, secondaryHosts, imageURL); err != nil {
+		if err := e.provisionHostsParallel(clusterID, secondaryHosts, imageURL, imageSHA); err != nil {
 			e.failClusterDeploy(clusterID, "cp-provision", err.Error())
 			return
 		}
@@ -324,7 +336,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 
 	// Stage 5: provision workers and wait for active.
 	if len(workerHosts) > 0 {
-		if err := e.provisionHostsParallel(clusterID, workerHosts, imageURL); err != nil {
+		if err := e.provisionHostsParallel(clusterID, workerHosts, imageURL, imageSHA); err != nil {
 			e.failClusterDeploy(clusterID, "worker-provision", err.Error())
 			return
 		}
@@ -401,7 +413,7 @@ func (e *Engine) inspectHostsParallel(hosts []string) error {
 	})
 }
 
-func (e *Engine) provisionHostsParallel(clusterID string, hosts []string, imageURL string) error {
+func (e *Engine) provisionHostsParallel(clusterID string, hosts []string, imageURL, imageSHA string) error {
 	return runHostsParallel(hosts, func(name string) error {
 		e.mu.Lock()
 		host, ok := e.hosts[name]
@@ -416,7 +428,7 @@ func (e *Engine) provisionHostsParallel(clusterID string, hosts []string, imageU
 		if !ok {
 			return fmt.Errorf("bootstrap plan for %s is missing; refusing to provision without first-boot user-data", name)
 		}
-		_, err := e.ReprovisionHostWithBootstrap(name, plan.Token)
+		_, err := e.ReprovisionHostWithBootstrap(name, plan.Token, imageURL, imageSHA)
 		return err
 	})
 }
@@ -515,4 +527,12 @@ func (e *Engine) waitForCNIReady(req models.ClusterDeployRequest, cpHosts []stri
 		}
 		time.Sleep(clusterWaitTimeout("METAL3_CLUSTER_POLL_INTERVAL_SEC", 10*time.Second))
 	}
+}
+
+// normalizeImageChecksum accepts the digest formats emitted by build systems
+// and the image factory ("sha256:<hex>" or a bare hex digest).
+func normalizeImageChecksum(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.TrimPrefix(value, "sha256:")
+	return strings.TrimSpace(value)
 }

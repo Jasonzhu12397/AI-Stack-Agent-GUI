@@ -2554,66 +2554,12 @@ func (s *Server) registerRoutes() {
 		if !ok {
 			return
 		}
-		var req struct {
-			Name               string   `json:"name"`
-			KubernetesVersion  string   `json:"kubernetes_version"`
-			K8sVersion         string   `json:"k8s_version"`
-			CNIPlugin          string   `json:"cni_plugin"`
-			CNI                string   `json:"cni"`
-			GPUOperatorEnabled bool     `json:"gpu_operator_enabled"`
-			GPUOperator        string   `json:"gpu_operator"`
-			ControlPlaneMaster int      `json:"control_plane_masters"`
-			WorkerNodes        int      `json:"worker_nodes"`
-			GPUNodes           int      `json:"gpu_nodes"`
-			SelectedHostNames  []string `json:"selected_host_names"`
-			ImageURL           string   `json:"image_url"`
-			BootImage          string   `json:"boot_image"`
-			Scale              *struct {
-				ControlPlaneNodes int `json:"control_plane_nodes"`
-				WorkerNodes       int `json:"worker_nodes"`
-				GPUNodes          int `json:"gpu_nodes"`
-			} `json:"scale"`
+		deployReq, err := decodeClusterDeployRequest(r)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		masters, workers, gpus := req.ControlPlaneMaster, req.WorkerNodes, req.GPUNodes
-		if req.Scale != nil {
-			if req.Scale.ControlPlaneNodes > 0 {
-				masters = req.Scale.ControlPlaneNodes
-			}
-			if req.Scale.WorkerNodes > 0 {
-				workers = req.Scale.WorkerNodes
-			}
-			if req.Scale.GPUNodes > 0 {
-				gpus = req.Scale.GPUNodes
-			}
-		}
-		cni := req.CNIPlugin
-		if cni == "" {
-			cni = req.CNI
-		}
-		gpuOp := req.GPUOperator
-		if gpuOp == "" {
-			gpuOp = "NVIDIA GPU Operator v24.6.0"
-		}
-		version := req.KubernetesVersion
-		if version == "" {
-			version = req.K8sVersion
-		}
-		imageURL := req.ImageURL
-		if imageURL == "" && (strings.HasPrefix(req.BootImage, "http://") || strings.HasPrefix(req.BootImage, "https://")) {
-			imageURL = req.BootImage
-		}
-		cl, err := s.Metal3.StartClusterDeploy(&models.ClusterDeployRequest{
-			Name:              req.Name,
-			K8sVersion:        version,
-			CNI:               cni,
-			GPUOperator:       gpuOp,
-			ControlPlaneNodes: masters,
-			WorkerNodes:       workers,
-			GPUNodes:          gpus,
-			SelectedHostNames: req.SelectedHostNames,
-			ImageURL:          imageURL,
-		})
+		cl, err := s.Metal3.StartClusterDeploy(deployReq)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -2630,6 +2576,19 @@ func (s *Server) registerRoutes() {
 			Status:         "SUCCESS",
 		})
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": cl})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/clusters/readiness", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Cluster/Create", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		deployReq, err := decodeClusterDeployRequest(r)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		report := s.Metal3.CheckRealDeployReadiness(deployReq)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": report})
 	})
 
 	// Metal3 Release Manager API. All operations are available from the UI;
@@ -3718,4 +3677,74 @@ func metal3DeploymentPhases() []map[string]interface{} {
 			},
 		},
 	}
+}
+
+// decodeClusterDeployRequest normalizes the two payload shapes used by the
+// cluster wizard and the readiness check. Both paths must resolve to exactly
+// the same StartClusterDeploy request so the preflight cannot drift from deploy.
+func decodeClusterDeployRequest(r *http.Request) (*models.ClusterDeployRequest, error) {
+	var req struct {
+		Name               string   `json:"name"`
+		KubernetesVersion  string   `json:"kubernetes_version"`
+		K8sVersion         string   `json:"k8s_version"`
+		CNIPlugin          string   `json:"cni_plugin"`
+		CNI                string   `json:"cni"`
+		GPUOperatorEnabled bool     `json:"gpu_operator_enabled"`
+		GPUOperator        string   `json:"gpu_operator"`
+		ControlPlaneMaster int      `json:"control_plane_masters"`
+		WorkerNodes        int      `json:"worker_nodes"`
+		GPUNodes           int      `json:"gpu_nodes"`
+		SelectedHostNames  []string `json:"selected_host_names"`
+		ImageURL           string   `json:"image_url"`
+		ImageSHA256        string   `json:"image_sha256"`
+		BootImage          string   `json:"boot_image"`
+		Scale              *struct {
+			ControlPlaneNodes int `json:"control_plane_nodes"`
+			WorkerNodes       int `json:"worker_nodes"`
+			GPUNodes          int `json:"gpu_nodes"`
+		} `json:"scale"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return nil, fmt.Errorf("invalid cluster deployment payload: %w", err)
+	}
+	masters, workers, gpus := req.ControlPlaneMaster, req.WorkerNodes, req.GPUNodes
+	if req.Scale != nil {
+		if req.Scale.ControlPlaneNodes > 0 {
+			masters = req.Scale.ControlPlaneNodes
+		}
+		if req.Scale.WorkerNodes > 0 {
+			workers = req.Scale.WorkerNodes
+		}
+		if req.Scale.GPUNodes > 0 {
+			gpus = req.Scale.GPUNodes
+		}
+	}
+	cni := req.CNIPlugin
+	if cni == "" {
+		cni = req.CNI
+	}
+	gpuOp := req.GPUOperator
+	if gpuOp == "" {
+		gpuOp = "NVIDIA GPU Operator v24.6.0"
+	}
+	version := req.KubernetesVersion
+	if version == "" {
+		version = req.K8sVersion
+	}
+	imageURL := req.ImageURL
+	if imageURL == "" && (strings.HasPrefix(req.BootImage, "http://") || strings.HasPrefix(req.BootImage, "https://")) {
+		imageURL = req.BootImage
+	}
+	return &models.ClusterDeployRequest{
+		Name:              req.Name,
+		K8sVersion:        version,
+		CNI:               cni,
+		GPUOperator:       gpuOp,
+		ControlPlaneNodes: masters,
+		WorkerNodes:       workers,
+		GPUNodes:          gpus,
+		SelectedHostNames: req.SelectedHostNames,
+		ImageURL:          imageURL,
+		ImageSHA256:       req.ImageSHA256,
+	}, nil
 }

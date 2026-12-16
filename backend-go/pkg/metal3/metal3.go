@@ -1366,6 +1366,10 @@ type RegisterHostInput struct {
 	Vendor         string `json:"vendor"`
 	Cores          int    `json:"cores"`
 	RAMGB          int    `json:"ram_gb"`
+	BMCUsername    string `json:"bmc_username,omitempty"`
+	BMCPassword    string `json:"bmc_password,omitempty"`
+	BMCVerifyCA    *bool  `json:"bmc_verify_ca,omitempty"`
+	BootMode       string `json:"boot_mode,omitempty"`
 }
 
 // RegisterHost enrolls a physical server into the authoritative Metal3 inventory.
@@ -1410,7 +1414,12 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 	var enrollment *ironicEnrollment
 	if ironicEnabled() {
 		var err error
-		enrollment, err = ironicEnsureNode(name, bmcAddress, cores, ramGB, mac)
+		enrollment, err = ironicEnsureNode(name, bmcAddress, cores, ramGB, mac, bmcEnrollmentOptions{
+			Username: input.BMCUsername,
+			Password: input.BMCPassword,
+			VerifyCA: input.BMCVerifyCA,
+			BootMode: input.BootMode,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("enroll Ironic node %q: %w", name, err)
 		}
@@ -2815,7 +2824,7 @@ func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, erro
 // ReprovisionHostWithBootstrap provisions a host together with its first-boot
 // config drive so the booted OS performs kubeadm init/join instead of being
 // left in an undefined state.
-func (e *Engine) ReprovisionHostWithBootstrap(hostName, token string) (*models.BareMetalHost, error) {
+func (e *Engine) ReprovisionHostWithBootstrap(hostName, token, imageURL, imageSHA256 string) (*models.BareMetalHost, error) {
 	e.mu.RLock()
 	host, exists := e.hosts[hostName]
 	bmcAddress := ""
@@ -2835,7 +2844,10 @@ func (e *Engine) ReprovisionHostWithBootstrap(hostName, token string) (*models.B
 	if !ok {
 		return nil, fmt.Errorf("bootstrap plan %s not found", token)
 	}
-	imageURL := strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
+	imageURL = strings.TrimSpace(imageURL)
+	if imageURL == "" {
+		imageURL = strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
+	}
 	if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
 		imageURL = bootImage
 	}
@@ -2843,7 +2855,7 @@ func (e *Engine) ReprovisionHostWithBootstrap(hostName, token string) (*models.B
 	if err != nil {
 		return nil, fmt.Errorf("build config drive: %w", err)
 	}
-	message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive)
+	message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, imageSHA256, configDrive)
 	if err != nil {
 		return nil, fmt.Errorf("Ironic reprovision failed: %w", err)
 	}
@@ -2880,7 +2892,7 @@ func (e *Engine) ReprovisionHost(hostName string) (*models.BareMetalHost, error)
 		if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
 			imageURL = bootImage
 		}
-		message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, "")
+		message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, normalizeImageChecksum(os.Getenv("METAL3_DEFAULT_IMAGE_SHA256")), "")
 		if err != nil {
 			return nil, fmt.Errorf("Ironic reprovision failed: %w", err)
 		}

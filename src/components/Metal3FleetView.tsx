@@ -229,6 +229,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [newClusterK8sVer, setNewClusterK8sVer] = useState<string>('v1.35.0');
   const [newClusterCNI, setNewClusterCNI] = useState<string>('Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK');
   const [newClusterBootImage, setNewClusterBootImage] = useState<string>('');
+  const [newClusterImageSHA, setNewClusterImageSHA] = useState<string>('');
   const [useSystemDefaultNetwork, setUseSystemDefaultNetwork] = useState<boolean>(false);
   const [newClusterMasters, setNewClusterMasters] = useState<number>(3);
   const [newClusterWorkers, setNewClusterWorkers] = useState<number>(4);
@@ -236,6 +237,9 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [newClusterHostNames, setNewClusterHostNames] = useState<string[]>([]);
   const [deployingCluster, setDeployingCluster] = useState<boolean>(false);
   const [deployClusterError, setDeployClusterError] = useState<string>('');
+  const [readinessReport, setReadinessReport] = useState<any>(null);
+  const [checkingReadiness, setCheckingReadiness] = useState(false);
+
   const [selectedClusterId, setSelectedClusterId] = useState<string>('');
   const [bootstrapRows, setBootstrapRows] = useState<Array<{ host_name: string; role: string; status: string; message: string; has_join_command: boolean }>>([]);
 
@@ -1784,6 +1788,43 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     }
   };
 
+  const buildClusterDeployPayload = () => ({
+    name: newClusterName,
+    kubernetes_version: newClusterK8sVer,
+    k8s_version: newClusterK8sVer,
+    cni: newClusterCNI,
+    image_url: newClusterBootImage.trim(),
+    image_sha256: newClusterImageSHA.trim(),
+    selected_host_names: newClusterHostNames,
+    use_system_default_network: useSystemDefaultNetwork,
+    gpu_operator: 'NVIDIA GPU Operator v24.6.0 (CUDA 12.4 + FabricManager)',
+    scale: {
+      control_plane_nodes: Number(newClusterMasters),
+      worker_nodes: Number(newClusterWorkers),
+      gpu_nodes: Number(newClusterGpuNodes),
+    },
+  });
+
+  const handleCheckReadiness = async () => {
+    setCheckingReadiness(true);
+    setDeployClusterError('');
+    setReadinessReport(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/clusters/readiness', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildClusterDeployPayload()),
+      });
+      if (res?.data) {
+        setReadinessReport(res.data);
+      }
+    } catch (err: any) {
+      setDeployClusterError(err?.message || String(err));
+    } finally {
+      setCheckingReadiness(false);
+    }
+  };
+
   // Deploy Target Cluster
   const handleCreateCluster = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1793,21 +1834,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       const res = await safeJsonFetch('/api/v1/metal3/clusters', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: newClusterName,
-          kubernetes_version: newClusterK8sVer,
-          k8s_version: newClusterK8sVer,
-          cni: newClusterCNI,
-          image_url: newClusterBootImage.trim(),
-          selected_host_names: newClusterHostNames,
-          use_system_default_network: useSystemDefaultNetwork,
-          gpu_operator: 'NVIDIA GPU Operator v24.6.0 (CUDA 12.4 + FabricManager)',
-          scale: {
-            control_plane_nodes: Number(newClusterMasters),
-            worker_nodes: Number(newClusterWorkers),
-            gpu_nodes: Number(newClusterGpuNodes),
-          },
-        }),
+        body: JSON.stringify(buildClusterDeployPayload()),
       });
 
       if (res?.success) {
@@ -2109,7 +2136,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
 
           <div className="flex items-center gap-2.5 shrink-0">
             <button
-              onClick={() => setShowDeployModal(true)}
+              onClick={() => { setReadinessReport(null); setShowDeployModal(true); }}
               className="px-4 py-2 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-semibold flex items-center gap-2 shadow-xs transition cursor-pointer whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
@@ -8305,9 +8332,16 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 />
                 <span className="text-[10px] text-slate-500">
                   {language === 'zh'
-                    ? 'Ironic 的 image_source 必须是 HTTP(S) 地址；镜像名不能直接用于 provision。'
-                    : 'Ironic image_source must be an HTTP(S) URL; a bare filename cannot provision a node.'}
+                    ? 'Ironic 的 image_source 必须是 HTTP(S) 地址；.iso 会走 virtual media，.qcow2 会按磁盘镜像下发。'
+                    : 'Ironic image_source must be an HTTP(S) URL; .iso uses virtual media, .qcow2 is written as a disk image.'}
                 </span>
+                <input
+                  type="text"
+                  value={newClusterImageSHA}
+                  onChange={(e) => setNewClusterImageSHA(e.target.value)}
+                  placeholder={language === 'zh' ? '镜像 SHA256（建议填写，防止 Ironic 下载到损坏 ISO）' : 'Image SHA256 (recommended; rejects a corrupted ISO download)'}
+                  className="mt-2 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
+                />
               </div>
 
               <div>
@@ -8409,7 +8443,38 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 </div>
               )}
 
+              {readinessReport && (
+                <div className={`rounded-lg border p-3 text-[11px] space-y-1.5 ${readinessReport.ready ? 'border-emerald-200 bg-emerald-50' : 'border-rose-200 bg-rose-50'}`}>
+                  <div className={`font-semibold ${readinessReport.ready ? 'text-emerald-800' : 'text-rose-800'}`}>
+                    {readinessReport.ready
+                      ? (language === 'zh' ? '真机部署前置检查通过' : 'Real-machine preflight passed')
+                      : (language === 'zh' ? '真机部署前置检查未通过，禁止下发部署' : 'Real-machine preflight failed; deployment is blocked')}
+                  </div>
+                  {(readinessReport.checks || []).map((check: any) => (
+                    <div key={check.id} className="flex items-start gap-2">
+                      <span className={`font-mono font-semibold ${check.status === 'PASS' ? 'text-emerald-700' : check.status === 'WARN' ? 'text-amber-700' : 'text-rose-700'}`}>
+                        {check.status}
+                      </span>
+                      <span className="text-slate-700">
+                        <span className="font-medium">{language === 'zh' ? check.label : check.label_en}</span>
+                        {' · '}
+                        {check.detail}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCheckReadiness}
+                  disabled={checkingReadiness || deployingCluster}
+                  className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-medium cursor-pointer flex items-center gap-2"
+                >
+                  {checkingReadiness ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                  <span>{language === 'zh' ? '检查真机就绪' : 'Check real-machine readiness'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowDeployModal(false)}
