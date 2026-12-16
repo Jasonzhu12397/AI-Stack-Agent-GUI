@@ -317,7 +317,7 @@ export class PaymentGatewayService {
         tenant_id: 'tenant_acme_corp',
         project_id: 'proj_ai_analytics',
         actor_id: 'usr_app_dev',
-        subject: 'AI Agent Studio 企业算力包月订阅',
+        subject: 'Nova Atlas 企业算力包月订阅',
         amount_cents: 12850,
         total_amount: '128.50',
         refunded_cents: 0,

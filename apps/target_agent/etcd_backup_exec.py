@@ -24,7 +24,6 @@ from packages.agent_contracts.etcd_backup import (
     STAGING_STATE_ABANDONED,
     STAGING_STATE_PENDING,
     STAGING_STATE_PUBLISHED,
-    EtcdBackupError,
     assess,
     backup_filename,
     decode_staging_state,

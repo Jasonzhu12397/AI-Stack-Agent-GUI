@@ -1,0 +1,31 @@
+{
+  "saved_at": "2026-12-16T05:38:48.876Z",
+  "accounts": [
+    {
+      "id": "usr_demo_admin",
+      "name": "demo",
+      "email": "demo@aiagent.local",
+      "password_hash": "scrypt$aa0ac8137f6928924106cac53df9dfaf$6c1b3f01aab61b2a07299b5eb8a2b6071948768df8081aeb612c3b46794beeff1a2326d5cdcc00e1f903a4509f4f33f463006d8f2a695e0b294d5d272dd63ff1",
+      "role": "PLATFORM_ADMIN",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops",
+        "proj_ai_analytics"
+      ],
+      "status": "ACTIVE",
+      "email_verified": true,
+      "phone_verified": false,
+      "created_at": "2026-12-16T05:38:48.828Z",
+      "last_login_at": "2026-12-16T05:38:48.876Z"
+    }
+  ],
+  "sessions": [
+    {
+      "token": "ast_tok_d115e5ceb15363dd07742f9951e26fcff9a236b462828cdf972aaac9e7a73ad7",
+      "actor_id": "usr_demo_admin",
+      "tenant_id": "tenant_acme_corp",
+      "created_at": 1797399528876,
+      "expires_at": 1797485928876
+    }
+  ]
+}

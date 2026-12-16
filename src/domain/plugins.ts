@@ -475,7 +475,7 @@ export class PluginRegistry {
       auth_type: 'HMAC_SHA256',
       config: {
         webhook_url: 'https://oapi.dingtalk.com/robot/send?access_token=demo_token_8888',
-        webhook_secret: 'SEC_dingtalk_sha256_mock_sig',
+        webhook_secret: 'vault://dingtalk_integration/webhook_secret',
         timeout_ms: 3000,
       },
       metrics: {
@@ -1366,7 +1366,25 @@ export class PluginRegistry {
   public static updateConfig(id: string, newConfig: Partial<PluginItem['config']>): boolean {
     const p = this.plugins.get(id);
     if (!p) return false;
-    p.config = { ...p.config, ...newConfig };
+    const sanitizedConfig: Partial<PluginItem['config']> = { ...newConfig };
+    if (
+      typeof sanitizedConfig.webhook_secret === 'string' &&
+      sanitizedConfig.webhook_secret.trim() &&
+      !sanitizedConfig.webhook_secret.startsWith('vault://')
+    ) {
+      this.secretVault.set(id, sanitizedConfig.webhook_secret.trim());
+      sanitizedConfig.webhook_secret = `vault://${id}/webhook_secret`;
+    }
+    if (
+      typeof sanitizedConfig.api_key_ref === 'string' &&
+      sanitizedConfig.api_key_ref.trim() &&
+      !sanitizedConfig.api_key_ref.startsWith('vault://') &&
+      !sanitizedConfig.api_key_ref.startsWith('env://')
+    ) {
+      this.secretVault.set(id, sanitizedConfig.api_key_ref.trim());
+      sanitizedConfig.api_key_ref = `vault://${id}/api_key`;
+    }
+    p.config = { ...p.config, ...sanitizedConfig };
     p.is_configured = true;
     this.saveToDisk();
     return true;
@@ -1425,7 +1443,7 @@ export class PluginRegistry {
         risk: 'LOW',
         sample_args: {
           channel_id: '1099238821',
-          content: '🚀 AI Agent Studio: High-speed rail tickets secured for Beijing -> Shanghai',
+          content: '🚀 Nova Atlas: High-speed rail tickets secured for Beijing -> Shanghai',
           msg_type: 'text',
         },
       },
@@ -1516,7 +1534,7 @@ export class PluginRegistry {
         sample_args: {
           out_trade_no: 'ALI_TR_20261103_0019',
           total_amount: '128.50',
-          subject: 'AI Agent Studio Cloud Quota License',
+          subject: 'Nova Atlas Cloud Quota License',
           product_code: 'FAST_INSTANT_TRADE_PAY',
         },
       },
@@ -1871,12 +1889,12 @@ export class DomesticAppDispatcher {
         outboundPayload = {
           msg_type: payload.message_type === 'card' || payload.message_type === 'approval_notice' ? 'interactive' : 'text',
           content: {
-            title: payload.title || 'AI Agent Studio 平台通告',
+            title: payload.title || 'Nova Atlas 平台通告',
             text: DataSanitizer.sanitizeString(payload.content),
           },
           card: {
             header: {
-              title: { tag: 'plain_text', content: payload.title || 'AI Agent Studio 事件通知' },
+              title: { tag: 'plain_text', content: payload.title || 'Nova Atlas 事件通知' },
               template: payload.message_type === 'approval_notice' ? 'orange' : 'blue',
             },
             elements: [
@@ -1890,7 +1908,7 @@ export class DomesticAppDispatcher {
               {
                 tag: 'note',
                 elements: [
-                  { tag: 'plain_text', content: `来源: AI Agent Studio | 目标: ${payload.target_url ? '自定义群' : '企业研发总群'}` },
+                  { tag: 'plain_text', content: `来源: Nova Atlas | 目标: ${payload.target_url ? '自定义群' : '企业研发总群'}` },
                 ],
               },
             ],
@@ -1905,7 +1923,7 @@ export class DomesticAppDispatcher {
           msgtype: 'markdown',
           markdown: {
             title: payload.title || '钉钉智能体预警',
-            text: `### ${payload.title || '钉钉智能体预警'}\n\n${DataSanitizer.sanitizeString(payload.content)}\n\n> 来源: AI Agent Studio 自动化控制面`,
+            text: `### ${payload.title || '钉钉智能体预警'}\n\n${DataSanitizer.sanitizeString(payload.content)}\n\n> 来源: Nova Atlas 自动化控制面`,
           },
           at: {
             atMobiles: payload.at_users || [],

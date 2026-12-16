@@ -9,3 +9,8 @@ coverage/
 deploy/offline/assets/
 deploy/offline/output/
 deploy/agents/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.playwright-cli/

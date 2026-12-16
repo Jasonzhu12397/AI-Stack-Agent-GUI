@@ -113,7 +113,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
           }}
           className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          AI Agent Studio
+          Nova Atlas
         </button>
         <button
           type="button"
@@ -321,7 +321,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
               {[
                 { id: 'dashboard', label: isZh ? '集群与平台总览' : 'Platform Overview', icon: LayoutDashboard },
                 { id: 'metal3-images', label: isZh ? '镜像中心 · K8s/Pod/VM' : 'Image Center · K8s/Pod/VM', icon: HardDrive },
-                { id: 'agents', label: isZh ? '多代理编排工厂' : 'Agent Studio', icon: Bot },
+                { id: 'agents', label: isZh ? '多代理编排工厂' : 'Agent Factory', icon: Bot },
                 { id: 'approvals', label: isZh ? '治理与高危审批' : 'Governance & Approvals', icon: ShieldCheck },
                 { id: 'org', label: isZh ? '组织与 RBAC 权限' : 'Org & RBAC', icon: Users },
                 { id: 'backend', label: isZh ? '后端架构 & API' : 'Backend & API', icon: Code2 },

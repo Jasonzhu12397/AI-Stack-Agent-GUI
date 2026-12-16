@@ -160,3 +160,59 @@ def test_scale_pools_refuses_an_unknown_pool_before_any_patch():
     assert error.value.code == "CLUSTER_LIFECYCLE_MACHINE_DEPLOYMENT_NOT_FOUND"
     assert error.value.side_effects is False
     assert not [call for call in runner.calls if call[0] == "patch"]
+
+
+def test_capi_pivot_propagates_lease_lost_event_to_kubectl_reads(tmp_path, monkeypatch):
+    from threading import Event
+    from apps.target_agent import capi_pivot
+
+    source_kc = tmp_path / "source.kubeconfig"
+    target_kc = tmp_path / "target.kubeconfig"
+    source_kc.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+    target_kc.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+    monkeypatch.setenv("CAPI_PIVOT_SOURCE_KUBECONFIG", str(source_kc))
+    monkeypatch.setenv("CAPI_PIVOT_TARGET_KUBECONFIG", str(target_kc))
+
+    seen_events = []
+    lease_lost = Event()
+
+    def fake_run(
+        command,
+        kubeconfig,
+        timeout_seconds=30,
+        lease_lost_event=None,
+        max_output_bytes=0,
+    ):
+        seen_events.append(lease_lost_event)
+        return {
+            "ok": False,
+            "returncode": 1,
+            "stdout": "",
+            "stderr": "",
+            "error": "COMMAND_LEASE_LOST",
+        }
+
+    monkeypatch.setattr(capi_pivot, "_run", fake_run)
+    result = capi_pivot.execute_capi_pivot(
+        {
+            "action": "target.capi.pivot.dry_run",
+            "deployment_id": "dep-1",
+            "payload": {
+                "namespace": "metal3",
+                "cluster_name": "workload-1",
+                "stable_cluster_identity": "workload-1-id",
+                "expected_source_cluster_uid": "uid-1",
+                "expected_source_bmh_identities": [
+                    {
+                        "namespace": "metal3",
+                        "name": "bmh-1",
+                        "hardware_identity": "serial:sha256:abc",
+                    }
+                ],
+            },
+        },
+        lease_lost_event=lease_lost,
+    )
+    assert seen_events == [lease_lost]
+    assert result["status"] == "blocked"
+    assert result["error_code"] == "COMMAND_LEASE_LOST"

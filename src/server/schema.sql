@@ -1,5 +1,5 @@
 -- =========================================================================
--- AI AGENT STUDIO CONTROL PLANE - ENTERPRISE RELATIONAL DATABASE SCHEMA
+-- NOVA ATLAS CONTROL PLANE - ENTERPRISE RELATIONAL DATABASE SCHEMA
 -- Compatible with PostgreSQL 15+, Cloud SQL for PostgreSQL, and Neon/Supabase
 -- Version: 2.0.0-p0-1
 -- =========================================================================

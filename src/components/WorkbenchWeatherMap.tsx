@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { CloudSun, MapPin, RefreshCw, Search, Wind } from 'lucide-react';
 import { apiFetch } from '../utils/apiClient';
 
@@ -14,6 +16,7 @@ interface WeatherDay {
 }
 
 interface WeatherPayload {
+  source?: string;
   place: { name: string; admin1?: string; country?: string };
   current: {
     temperature_c: number | null;
@@ -21,12 +24,14 @@ interface WeatherPayload {
     humidity_percent: number | null;
     wind_kmh: number | null;
     weather_code: number | null;
+    condition?: string;
     observed_at?: string;
   };
   days: WeatherDay[];
 }
 
 interface PlacePayload {
+  source?: string;
   place: {
     name: string;
     address?: string;
@@ -55,18 +60,24 @@ const WEATHER_LABELS: Record<string, Record<number, string>> = {
 export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ language }) => {
   const isZh = language === 'zh';
   const defaultPlace = isZh ? '西安' : "Xi'an";
-  const defaultMapQuery = isZh ? '西安钟楼' : '西安钟楼';
+  const defaultMapQuery = '西安钟楼';
   const [weatherPlace, setWeatherPlace] = useState(defaultPlace);
   const [weather, setWeather] = useState<WeatherPayload | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState('');
   const [mapQuery, setMapQuery] = useState(defaultMapQuery);
   const [mapPlace, setMapPlace] = useState<PlacePayload['place']>(null);
+  const [mapSource, setMapSource] = useState<string>('');
   const [mapLoading, setMapLoading] = useState(false);
   const [mapError, setMapError] = useState('');
 
-  const weatherLabel = (code: number | null | undefined) =>
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const leafletMapRef = useRef<L.Map | null>(null);
+  const markerRef = useRef<L.CircleMarker | null>(null);
+
+  const weatherLabel = (code: number | null | undefined, fallbackCondition?: string) =>
     (code === null || code === undefined ? '' : WEATHER_LABELS[isZh ? 'zh' : 'en'][code] || '') ||
+    fallbackCondition ||
     (isZh ? '天气' : 'Weather');
 
   const loadWeather = async (place = weatherPlace) => {
@@ -102,7 +113,13 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
         { timeoutMs: 35_000 },
       );
       setMapPlace(payload.place);
+      setMapSource(payload.source || '');
       setMapQuery(next);
+      try {
+        localStorage.setItem('nova.workbench.map.query', next);
+      } catch {
+        // Storage is optional.
+      }
       if (!payload.place) setMapError(isZh ? '没有找到匹配地点' : 'No matching place found');
     } catch (error: any) {
       setMapError(error?.message || (isZh ? '地点查询失败' : 'Place lookup failed'));
@@ -125,16 +142,58 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const mapImageUrl = useMemo(() => {
-    if (!mapPlace?.latitude || !mapPlace?.longitude) return '';
-    return (
-      `/api/v1/workbench/static-map?longitude=${encodeURIComponent(String(mapPlace.longitude))}` +
-      `&latitude=${encodeURIComponent(String(mapPlace.latitude))}&zoom=16`
-    );
+  useEffect(() => {
+    if (!mapContainerRef.current || leafletMapRef.current) return;
+    const initialLat = mapPlace?.latitude ?? 34.25943;
+    const initialLng = mapPlace?.longitude ?? 108.94704;
+    const map = L.map(mapContainerRef.current, {
+      zoomControl: true,
+      attributionControl: false,
+      minZoom: 3,
+      maxZoom: 18,
+    }).setView([initialLat, initialLng], 14);
+
+    L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+      subdomains: ['1', '2', '3', '4'],
+      maxZoom: 18,
+      minZoom: 3,
+    }).addTo(map);
+
+    L.control.attribution({ position: 'bottomright', prefix: false })
+      .addAttribution('© AutoNavi · Nova Atlas')
+      .addTo(map);
+
+    leafletMapRef.current = map;
+    return () => {
+      map.remove();
+      leafletMapRef.current = null;
+      markerRef.current = null;
+    };
+    // Initialize map once; subsequent location changes update imperatively.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    if (!map || !mapPlace?.latitude || !mapPlace?.longitude) return;
+    const latLng: [number, number] = [mapPlace.latitude, mapPlace.longitude];
+    map.setView(latLng, 14);
+    if (markerRef.current) {
+      markerRef.current.remove();
+    }
+    markerRef.current = L.circleMarker(latLng, {
+      radius: 9,
+      color: '#00875A',
+      weight: 3,
+      fillColor: '#00A971',
+      fillOpacity: 0.9,
+    })
+      .addTo(map)
+      .bindTooltip(mapPlace.name, { permanent: true, direction: 'top', offset: [0, -10] });
   }, [mapPlace]);
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" data-testid="workbench-weather-map">
       <section className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
@@ -146,10 +205,16 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
               <h2 className="text-sm font-semibold text-slate-900">
                 {isZh ? '当前天气' : 'Current weather'}
               </h2>
+              {weather?.source && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200">
+                  {weather.source}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
             <input
+              aria-label={isZh ? '天气查询城市或地点' : 'Weather city or place'}
               value={weatherPlace}
               onChange={(event) => setWeatherPlace(event.target.value)}
               onKeyDown={(event) => {
@@ -159,6 +224,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
               className="w-40 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:border-[#00A971]"
             />
             <button
+              type="button"
               onClick={() => void loadWeather()}
               disabled={weatherLoading}
               className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
@@ -181,7 +247,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-900">
-                  {weatherLabel(weather.current.weather_code)}
+                  {weatherLabel(weather.current.weather_code, weather.current.condition)}
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
                   {weather.place.name}
@@ -216,7 +282,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
             </div>
 
             <div className="grid grid-cols-3 gap-2">
-              {weather.days.map((day) => (
+              {weather.days.slice(0, 3).map((day) => (
                 <div key={day.date} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
                   <div className="text-[11px] text-slate-500">{day.date.slice(5)}</div>
                   <div className="text-xs font-semibold text-slate-900 mt-0.5">
@@ -241,15 +307,21 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
             <div className="text-[11px] font-semibold tracking-wider text-[#00875A] uppercase">
-              {isZh ? '高德地点检索' : 'Amap place search'}
+              {isZh ? '空间地理服务' : 'Geospatial map'}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <MapPin className="w-4 h-4 text-[#00A971]" />
               <h2 className="text-sm font-semibold text-slate-900">{isZh ? '地图' : 'Map'}</h2>
+              {mapSource && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                  {mapSource}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
             <input
+              aria-label={isZh ? '地图地点检索' : 'Search map place'}
               value={mapQuery}
               onChange={(event) => setMapQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -259,6 +331,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
               className="w-40 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:border-[#00A971]"
             />
             <button
+              type="button"
               onClick={() => void loadPlace()}
               disabled={mapLoading}
               className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
@@ -273,18 +346,11 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
           <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">{mapError}</div>
         )}
 
-        {mapImageUrl ? (
-          <img
-            src={mapImageUrl}
-            alt={isZh ? '地点地图' : 'Place map'}
-            className="w-full h-56 object-cover rounded-lg border border-slate-200 bg-slate-50"
-          />
-        ) : (
-          <div className="h-56 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
-            <MapPin className="w-7 h-7 text-[#00A971]" />
-            <span>{mapLoading ? (isZh ? '正在加载地图' : 'Loading map') : isZh ? '搜索地点后会在地图上标注' : 'Search a place to show it on the map'}</span>
-          </div>
-        )}
+        <div
+          ref={mapContainerRef}
+          data-testid="workbench-leaflet-map"
+          className="w-full h-56 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden relative z-0"
+        />
 
         {mapPlace && (
           <div className="flex items-start justify-between gap-3">

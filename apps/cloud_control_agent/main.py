@@ -17,7 +17,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from apps.cloud_control_agent.workspace import WorkspaceError, normalize_plugin, normalize_skill
+from apps.cloud_control_agent.workspace import (
+    WorkspaceError,
+    normalize_plugin,
+    normalize_skill,
+    version_matches,
+)
 
 LOGGER = logging.getLogger("cloud-control-workspace")
 STOP = False
@@ -32,27 +37,34 @@ def _workspace() -> Path:
     return Path(os.environ.get("AGENT_SOFTWARE_WORKSPACE", "/workspace/repo"))
 
 
-def _read_manifests(directory: Path) -> list[dict[str, Any]]:
+def _read_manifests(
+    directory: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     if not directory.is_dir():
-        return []
+        return [], []
     documents: list[dict[str, Any]] = []
+    unreadable: list[dict[str, str]] = []
     for path in sorted(directory.glob("*.json")):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             LOGGER.warning("manifest %s is unreadable: %s", path, exc)
+            unreadable.append({"source": str(path), "error": type(exc).__name__})
             continue
         if isinstance(payload, dict):
             payload["_source"] = str(path)
             documents.append(payload)
-    return documents
+        else:
+            unreadable.append({"source": str(path), "error": "MANIFEST_NOT_OBJECT"})
+    return documents, unreadable
 
 
 def reconcile_once(root: Path) -> dict[str, Any]:
     directory = root / "workspace"
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, str]] = []
-    for payload in _read_manifests(directory):
+    documents, unreadable = _read_manifests(directory)
+    for payload in documents:
         source = str(payload.get("_source", ""))
         try:
             kind = str(payload.get("kind") or "skill")
@@ -74,29 +86,111 @@ def reconcile_once(root: Path) -> dict[str, Any]:
             accepted.append({"source": source, "record": record})
         except WorkspaceError as exc:
             rejected.append({"source": source, "error": str(exc)})
-    return {"accepted": accepted, "rejected": rejected, "root": str(root)}
+    return {
+        "accepted": accepted,
+        "rejected": rejected,
+        "unreadable": unreadable,
+        "root": str(root),
+    }
+
+
+def _reconcile_interval() -> float:
+    raw = os.environ.get("RECONCILE_SECONDS", "60")
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError("RECONCILE_SECONDS_INVALID") from exc
+    if not 1.0 <= value <= 3600.0:
+        raise ValueError("RECONCILE_SECONDS_OUT_OF_RANGE")
+    return max(10.0, min(600.0, value))
+
+
+def _liveness_check() -> dict[str, Any]:
+    _reconcile_interval()
+    skill = normalize_skill(
+        "healthcheck-probe",
+        "1.0.0",
+        {"entrypoint": "skills/probe.py", "actions": ["probe.ping"]},
+    )
+    plugin = normalize_plugin("healthcheck-plugin", "1.0.0", "connector")
+    if not version_matches(skill["version"], "^1.0.0") or plugin["version"] != "1.0.0":
+        raise WorkspaceError("WORKSPACE_VALIDATOR_SELF_TEST_FAILED")
+    return {"service": "cloud-control-workspace", "status": "healthy", "validator_ok": True}
+
+
+def _readiness_check(root: Path) -> tuple[bool, dict[str, Any]]:
+    _liveness_check()
+    readable = root.is_dir() and os.access(root, os.R_OK)
+    if not readable:
+        return False, {
+            "service": "cloud-control-workspace",
+            "status": "not_ready",
+            "reason": "WORKSPACE_UNAVAILABLE",
+            "root": str(root),
+        }
+    summary = reconcile_once(root)
+    healthy_manifests = not summary["rejected"] and not summary["unreadable"]
+    payload = {
+        "service": "cloud-control-workspace",
+        "status": "ready" if healthy_manifests else "not_ready",
+        "root": str(root),
+        "accepted_count": len(summary["accepted"]),
+        "rejected_count": len(summary["rejected"]),
+        "unreadable_count": len(summary["unreadable"]),
+    }
+    return healthy_manifests, payload
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cloud-control-workspace")
     parser.add_argument("--readiness-check", action="store_true")
     parser.add_argument("--healthcheck", action="store_true")
+    parser.add_argument("--functional-health", action="store_true")
     parser.add_argument("--reconcile-once", action="store_true")
     arguments = parser.parse_args(argv)
 
     root = _workspace()
     if arguments.healthcheck:
+        try:
+            payload = _liveness_check()
+        except (WorkspaceError, ValueError) as exc:
+            print(
+                json.dumps(
+                    {
+                        "service": "cloud-control-workspace",
+                        "status": "unhealthy",
+                        "error": str(exc),
+                    }
+                )
+            )
+            return 1
+        print(json.dumps(payload))
         return 0
-    if arguments.readiness_check:
-        return 0 if root.is_dir() and os.access(root, os.R_OK) else 1
+    if arguments.readiness_check or arguments.functional_health:
+        try:
+            ok, payload = _readiness_check(root)
+        except (WorkspaceError, ValueError) as exc:
+            print(
+                json.dumps(
+                    {
+                        "service": "cloud-control-workspace",
+                        "status": "not_ready",
+                        "error": str(exc),
+                    }
+                )
+            )
+            return 1
+        print(json.dumps(payload, sort_keys=True))
+        return 0 if ok else 1
     if arguments.reconcile_once:
-        print(json.dumps(reconcile_once(root), indent=2, sort_keys=True))
-        return 0
+        summary = reconcile_once(root)
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0 if not summary["rejected"] and not summary["unreadable"] else 1
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    interval = max(10.0, min(600.0, float(os.environ.get("RECONCILE_SECONDS", "60"))))
+    interval = _reconcile_interval()
     LOGGER.info("workspace reconciler started root=%s", root)
     while not STOP:
         result = reconcile_once(root)

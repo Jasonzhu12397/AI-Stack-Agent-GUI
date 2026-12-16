@@ -124,13 +124,20 @@ def _run(
     }
 
 
-def _kubectl(kubeconfig: str, arguments: list[str]) -> dict[str, Any]:
+def _kubectl(
+    kubeconfig: str,
+    arguments: list[str],
+    lease_lost_event: Event | None = None,
+) -> dict[str, Any]:
     result = _run(
         ["kubectl", "--kubeconfig", kubeconfig, *arguments],
         kubeconfig,
+        lease_lost_event=lease_lost_event,
         max_output_bytes=32 * 1024 * 1024,
     )
     if not result["ok"]:
+        if result.get("error") == "COMMAND_LEASE_LOST":
+            raise CapiPivotError("COMMAND_LEASE_LOST")
         raise CapiPivotError("CAPI_PIVOT_KUBECTL_READ_FAILED")
     try:
         document = json.loads(result["stdout"])
@@ -141,13 +148,19 @@ def _kubectl(kubeconfig: str, arguments: list[str]) -> dict[str, Any]:
     return document
 
 
-def _cluster(kubeconfig: str, namespace: str, name: str) -> dict[str, Any] | None:
+def _cluster(
+    kubeconfig: str,
+    namespace: str,
+    name: str,
+    lease_lost_event: Event | None = None,
+) -> dict[str, Any] | None:
     result = _run(
         [
             "kubectl", "--kubeconfig", kubeconfig, "get",
             "cluster.cluster.x-k8s.io", name, "--namespace", namespace, "-o", "json",
         ],
         kubeconfig,
+        lease_lost_event=lease_lost_event,
         max_output_bytes=2 * 1024 * 1024,
     )
     if result["ok"]:
@@ -158,6 +171,8 @@ def _cluster(kubeconfig: str, namespace: str, name: str) -> dict[str, Any] | Non
         if not isinstance(document, dict):
             raise CapiPivotError("CAPI_PIVOT_CLUSTER_OBJECT_INVALID")
         return document
+    if result.get("error") == "COMMAND_LEASE_LOST":
+        raise CapiPivotError("COMMAND_LEASE_LOST")
     if "NotFound" in result["stderr"] or "not found" in result["stderr"].lower():
         return None
     raise CapiPivotError("CAPI_PIVOT_CLUSTER_READ_FAILED")
@@ -191,16 +206,30 @@ def _image_version(image: str, deployment: dict[str, Any]) -> tuple[int, int, in
     return _version(candidate)
 
 
-def _kubernetes_cluster_uid(kubeconfig: str) -> str:
-    document = _kubectl(kubeconfig, ["get", "namespace", "kube-system", "-o", "json"])
+def _kubernetes_cluster_uid(
+    kubeconfig: str,
+    lease_lost_event: Event | None = None,
+) -> str:
+    document = _kubectl(
+        kubeconfig,
+        ["get", "namespace", "kube-system", "-o", "json"],
+        lease_lost_event=lease_lost_event,
+    )
     uid = document.get("metadata", {}).get("uid")
     if not isinstance(uid, str) or not uid:
         raise CapiPivotError("CAPI_PIVOT_KUBERNETES_CLUSTER_UID_MISSING")
     return uid
 
 
-def _ready_masters(kubeconfig: str) -> set[str]:
-    document = _kubectl(kubeconfig, ["get", "nodes", "-o", "json"])
+def _ready_masters(
+    kubeconfig: str,
+    lease_lost_event: Event | None = None,
+) -> set[str]:
+    document = _kubectl(
+        kubeconfig,
+        ["get", "nodes", "-o", "json"],
+        lease_lost_event=lease_lost_event,
+    )
     masters = set()
     for node in document.get("items", []):
         labels = node.get("metadata", {}).get("labels", {})
@@ -224,10 +253,12 @@ def _deployment(
     kubeconfig: str,
     namespace: str,
     name: str,
+    lease_lost_event: Event | None = None,
 ) -> dict[str, Any]:
     return _kubectl(
         kubeconfig,
         ["get", "deployment", name, "--namespace", namespace, "-o", "json"],
+        lease_lost_event=lease_lost_event,
     )
 
 
@@ -235,6 +266,7 @@ def _target_controllers_ready(
     kubeconfig: str,
     master_names: set[str],
     controllers: Any,
+    lease_lost_event: Event | None = None,
 ) -> dict[str, Any]:
     if not isinstance(controllers, list) or not controllers:
         raise CapiPivotError("CAPI_PIVOT_TARGET_CONTROLLER_LIST_REQUIRED")
@@ -247,7 +279,7 @@ def _target_controllers_ready(
         minimum = item.get("minimum_ready_replicas", 1)
         if not isinstance(minimum, int) or isinstance(minimum, bool) or minimum < 1:
             raise CapiPivotError("CAPI_PIVOT_CONTROLLER_REPLICA_REQUIREMENT_INVALID")
-        deployment = _deployment(kubeconfig, namespace, name)
+        deployment = _deployment(kubeconfig, namespace, name, lease_lost_event=lease_lost_event)
         spec = deployment.get("spec", {})
         status = deployment.get("status", {})
         generation = deployment.get("metadata", {}).get("generation", 0)
@@ -281,6 +313,7 @@ def _target_controllers_ready(
         pods = _kubectl(
             kubeconfig,
             ["get", "pods", "--namespace", namespace, "-l", label_selector, "-o", "json"],
+            lease_lost_event=lease_lost_event,
         )
         ready_pods = []
         for pod in pods.get("items", []):
@@ -306,6 +339,7 @@ def _provider_versions(
     source_kubeconfig: str,
     target_kubeconfig: str,
     providers: Any,
+    lease_lost_event: Event | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(providers, list) or not providers:
         raise CapiPivotError("CAPI_PIVOT_PROVIDER_VERSION_MATRIX_REQUIRED")
@@ -322,11 +356,13 @@ def _provider_versions(
             source_kubeconfig,
             _valid_name(source_ref.get("namespace"), "SOURCE_PROVIDER_NAMESPACE"),
             _valid_name(source_ref.get("name"), "SOURCE_PROVIDER_DEPLOYMENT"),
+            lease_lost_event=lease_lost_event,
         )
         target = _deployment(
             target_kubeconfig,
             _valid_name(target_ref.get("namespace"), "TARGET_PROVIDER_NAMESPACE"),
             _valid_name(target_ref.get("name"), "TARGET_PROVIDER_DEPLOYMENT"),
+            lease_lost_event=lease_lost_event,
         )
         if target.get("status", {}).get("readyReplicas", 0) < 1:
             raise CapiPivotError(f"CAPI_PIVOT_TARGET_PROVIDER_NOT_READY:{provider}")
@@ -400,10 +436,15 @@ def _hardware_identity(host: dict[str, Any]) -> str:
     raise CapiPivotError("CAPI_PIVOT_BMH_STABLE_HARDWARE_IDENTITY_MISSING")
 
 
-def _bmh_inventory(kubeconfig: str, namespace: str) -> list[dict[str, str]]:
+def _bmh_inventory(
+    kubeconfig: str,
+    namespace: str,
+    lease_lost_event: Event | None = None,
+) -> list[dict[str, str]]:
     document = _kubectl(
         kubeconfig,
         ["get", "baremetalhosts.metal3.io", "--namespace", namespace, "-o", "json"],
+        lease_lost_event=lease_lost_event,
     )
     identities = []
     hosts = document.get("items", [])
@@ -445,7 +486,11 @@ def _wait_for_target_bmh_inventory(
         if lease_lost_event is not None and lease_lost_event.is_set():
             raise CapiPivotError("COMMAND_LEASE_LOST_DURING_BMH_POSTFLIGHT")
         try:
-            observed = _bmh_inventory(kubeconfig, namespace)
+            observed = _bmh_inventory(
+                kubeconfig,
+                namespace,
+                lease_lost_event=lease_lost_event,
+            )
             observed_set = {
                 (item["namespace"], item["name"], item["hardware_identity"])
                 for item in observed
@@ -564,12 +609,17 @@ def _validate_pivot_inputs(command: dict[str, Any]) -> tuple[dict[str, Any], str
     return payload, source, target
 
 
-def _observe_post_move(target: str, namespace: str) -> dict[str, Any]:
+def _observe_post_move(
+    target: str,
+    namespace: str,
+    lease_lost_event: Event | None = None,
+) -> dict[str, Any]:
     """Read the moved CAPI objects and verify their Metal3 identity chain."""
 
     machines = _kubectl(
         target,
         ["get", "machines.cluster.x-k8s.io", "--namespace", namespace, "-o", "json"],
+        lease_lost_event=lease_lost_event,
     )
     metal3machines = _kubectl(
         target,
@@ -581,12 +631,18 @@ def _observe_post_move(target: str, namespace: str) -> dict[str, Any]:
             "-o",
             "json",
         ],
+        lease_lost_event=lease_lost_event,
     )
     baremetalhosts = _kubectl(
         target,
         ["get", "baremetalhosts.metal3.io", "--namespace", namespace, "-o", "json"],
+        lease_lost_event=lease_lost_event,
     )
-    nodes = _kubectl(target, ["get", "nodes", "-o", "json"])
+    nodes = _kubectl(
+        target,
+        ["get", "nodes", "-o", "json"],
+        lease_lost_event=lease_lost_event,
+    )
     try:
         return verify_post_move(
             namespace,
@@ -603,8 +659,9 @@ def _provider_preflight(
     payload: dict[str, Any],
     source: str,
     target: str,
+    lease_lost_event: Event | None = None,
 ) -> dict[str, Any]:
-    masters = _ready_masters(target)
+    masters = _ready_masters(target, lease_lost_event=lease_lost_event)
     controller_specs = payload.get("target_controller_deployments")
     provider_specs = payload.get("provider_deployments")
     if not isinstance(controller_specs, list) or not isinstance(provider_specs, list):
@@ -625,11 +682,13 @@ def _provider_preflight(
         target,
         masters,
         controller_specs,
+        lease_lost_event=lease_lost_event,
     )
     versions = _provider_versions(
         source,
         target,
         payload.get("provider_deployments"),
+        lease_lost_event=lease_lost_event,
     )
     return {
         "target_ready_master_names": sorted(masters),
@@ -650,21 +709,30 @@ def execute_capi_pivot(
         cluster_name = _valid_name(payload.get("cluster_name"), "CLUSTER_NAME")
         deployment_id = payload["deployment_id"]
         stable_identity = payload["stable_cluster_identity"].strip()
-        source_api_uid = _kubernetes_cluster_uid(source)
-        target_api_uid = _kubernetes_cluster_uid(target)
+        source_api_uid = _kubernetes_cluster_uid(source, lease_lost_event=lease_lost_event)
+        target_api_uid = _kubernetes_cluster_uid(target, lease_lost_event=lease_lost_event)
         if source_api_uid == target_api_uid:
             raise CapiPivotError("CAPI_PIVOT_SOURCE_AND_TARGET_API_ARE_IDENTICAL")
-        preflight = _provider_preflight(payload, source, target)
-        source_cluster = _cluster(source, namespace, cluster_name)
-        target_cluster = _cluster(target, namespace, cluster_name)
+        preflight = _provider_preflight(
+            payload,
+            source,
+            target,
+            lease_lost_event=lease_lost_event,
+        )
+        source_cluster = _cluster(source, namespace, cluster_name, lease_lost_event)
+        target_cluster = _cluster(target, namespace, cluster_name, lease_lost_event)
         if source_cluster is None and target_cluster is not None:
             annotations = target_cluster.get("metadata", {}).get("annotations", {})
             if (
                 annotations.get(SOURCE_UID_ANNOTATION) == payload["expected_source_cluster_uid"]
                 and annotations.get(STABLE_ID_ANNOTATION) == stable_identity
             ):
-                target_bmhs = _bmh_inventory(target, namespace)
-                post_move = _observe_post_move(target, namespace)
+                target_bmhs = _bmh_inventory(target, namespace, lease_lost_event=lease_lost_event)
+                post_move = _observe_post_move(
+                    target,
+                    namespace,
+                    lease_lost_event=lease_lost_event,
+                )
                 expected_set = {
                     (item["namespace"], item["name"], item["hardware_identity"])
                     for item in payload["expected_source_bmh_identities"]
@@ -740,9 +808,9 @@ def execute_capi_pivot(
             raise CapiPivotError("CAPI_PIVOT_SOURCE_UID_ANNOTATION_CONFLICT")
         if existing_stable_identity not in (None, stable_identity):
             raise CapiPivotError("CAPI_PIVOT_STABLE_IDENTITY_ANNOTATION_CONFLICT")
-        source_bmhs = _bmh_inventory(source, namespace)
+        source_bmhs = _bmh_inventory(source, namespace, lease_lost_event=lease_lost_event)
         expected_bmh_set = {
-            (item.get("namespace"), item.get("name"), item.get("hardware_identity"))
+            (item.get("namespace"), item.get("name"), item["hardware_identity"])
             for item in payload["expected_source_bmh_identities"]
             if isinstance(item, dict)
         }
@@ -755,6 +823,7 @@ def execute_capi_pivot(
         source_cluster_list = _kubectl(
             source,
             ["get", "clusters.cluster.x-k8s.io", "--namespace", namespace, "-o", "json"],
+            lease_lost_event=lease_lost_event,
         )
         if len(source_cluster_list.get("items", [])) != 1:
             raise CapiPivotError("CAPI_PIVOT_NAMESPACE_MUST_CONTAIN_EXACTLY_ONE_CLUSTER")
@@ -823,8 +892,8 @@ def execute_capi_pivot(
             raise CapiPivotError(
                 "CAPI_PIVOT_MOVE_FAILED:" + str(moved.get("error") or moved["returncode"])
             )
-        target_after = _cluster(target, namespace, cluster_name)
-        source_after = _cluster(source, namespace, cluster_name)
+        target_after = _cluster(target, namespace, cluster_name, lease_lost_event)
+        source_after = _cluster(source, namespace, cluster_name, lease_lost_event)
         if target_after is None or source_after is not None:
             raise CapiPivotError("CAPI_PIVOT_POSTFLIGHT_SOURCE_TARGET_STATE_INVALID")
         target_annotations = target_after.get("metadata", {}).get("annotations", {})
@@ -836,6 +905,7 @@ def execute_capi_pivot(
             target,
             preflight["target_ready_master_names"],
             payload.get("target_controller_deployments"),
+            lease_lost_event=lease_lost_event,
         )
         target_bmhs = _wait_for_target_bmh_inventory(
             target,
@@ -843,7 +913,7 @@ def execute_capi_pivot(
             source_bmhs,
             lease_lost_event,
         )
-        post_move = _observe_post_move(target, namespace)
+        post_move = _observe_post_move(target, namespace, lease_lost_event=lease_lost_event)
         source_set = {
             (item["namespace"], item["name"], item["hardware_identity"])
             for item in source_bmhs

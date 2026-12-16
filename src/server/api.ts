@@ -330,9 +330,9 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
   res.json({
     openapi: '3.1.0',
     info: {
-      title: 'AI Agent Studio Control Plane API',
+      title: 'Nova Atlas Control Plane API',
       version: '2.0.0',
-      description: 'Enterprise AI Agent & Workflow Studio zero-trust execution and orchestration API.',
+      description: 'Nova Atlas Enterprise AI Agent & Workflow zero-trust execution and orchestration API.',
     },
     paths: {
       '/api/v1/health': { get: { summary: 'System health check' } },
@@ -646,9 +646,9 @@ apiRouter.get('/system/backend-alternatives', (_req: Request, res: Response) => 
           'Zero garbage collection pause spikes in high-throughput clusters',
         ],
         docker_image: 'golang:1.22-alpine -> scratch',
-        run_command: 'cd backend-go && go run main.go',
+        run_command: 'cd backend-go && go run ./cmd/server',
         test_command: 'cd backend-go && go test -v ./...',
-        source_file: 'backend-go/main.go',
+        source_file: 'backend-go/cmd/server/main.go',
         docker_file: 'backend-go/Dockerfile',
         default_port: 8080,
       },
@@ -738,7 +738,7 @@ apiRouter.get('/system/backend-code', (req: Request, res: Response) => {
       filePath = path.resolve(process.cwd(), 'backend-go/Dockerfile');
       fileName = 'Dockerfile';
     } else if (lang === 'go-root') {
-      filePath = path.resolve(process.cwd(), 'backend-go/main.go');
+      filePath = path.resolve(process.cwd(), 'backend-go/cmd/server/main.go');
       fileName = 'main.go';
     } else if (lang === 'python') {
       filePath = path.resolve(process.cwd(), 'backend-python/main.py');

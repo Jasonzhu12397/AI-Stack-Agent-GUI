@@ -93,8 +93,8 @@ def _network_findings(path: Path, tree: ast.AST) -> list[Finding]:
         dotted = _dotted(node.func)
         is_network = False
         if "." in dotted:
-            prefix = dotted.rsplit(".", 1)[0]
-            if modules.get(prefix, prefix) in NETWORK_MODULES:
+            prefix, method = dotted.rsplit(".", 1)
+            if modules.get(prefix, prefix) in NETWORK_MODULES and method in NETWORK_CALLS:
                 is_network = True
         if dotted in functions:
             target = functions[dotted]

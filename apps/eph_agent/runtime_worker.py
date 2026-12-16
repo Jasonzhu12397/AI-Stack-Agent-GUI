@@ -19,10 +19,13 @@ will never hand it an Ironic, CAPI or network command it cannot execute.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import logging
 import os
+import re
 import signal
+import ssl
 import sys
 import time
 import urllib.error
@@ -132,6 +135,25 @@ def _failed(code: str, detail: str) -> dict[str, Any]:
     }
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    normalized = hostname.strip().strip("[]").lower()
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _redact_secret(text: str, token: str) -> str:
+    redacted = re.sub(r"(?i)bearer\s+\S+", "Bearer <redacted>", text)
+    if token:
+        redacted = redacted.replace(token, "<redacted>")
+    return redacted
+
+
 class RuntimeClient:
     def __init__(
         self,
@@ -142,10 +164,34 @@ class RuntimeClient:
         timeout: float = 30,
         capabilities: list[str] | None = None,
         agent_version: str = "eph-node-files-1.0.0",
+        ca_file: str = "",
+        cert_file: str = "",
+        key_file: str = "",
     ) -> None:
         parsed = urllib.parse.urlparse(base_url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
             raise WorkerError("base URL must be absolute HTTP(S)")
+        if parsed.username is not None or parsed.password is not None:
+            raise WorkerError("base URL must not include embedded credentials")
+        if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname):
+            raise WorkerError(
+                "plaintext HTTP is only allowed for loopback hosts; use HTTPS for remote endpoints"
+            )
+        ssl_context: ssl.SSLContext | None = None
+        if parsed.scheme == "https":
+            resolved_ca = ca_file or ""
+            if resolved_ca and not os.path.isfile(resolved_ca):
+                raise WorkerError(f"CA bundle file does not exist: {resolved_ca}")
+            ssl_context = ssl.create_default_context(cafile=resolved_ca or None)
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            ssl_context.verify_mode = ssl.CERT_REQUIRED
+            ssl_context.check_hostname = True
+            if cert_file or key_file:
+                if not cert_file or not key_file:
+                    raise WorkerError("both tls cert_file and key_file are required together")
+                if not os.path.isfile(cert_file) or not os.path.isfile(key_file):
+                    raise WorkerError("TLS client certificate or key file does not exist")
+                ssl_context.load_cert_chain(certfile=cert_file, keyfile=key_file)
         self.base_url = base_url.rstrip("/")
         self.node_id = node_id
         self.token = token
@@ -153,6 +199,7 @@ class RuntimeClient:
         self.timeout = timeout
         self.capabilities = list(capabilities) if capabilities is not None else CAPABILITIES
         self.agent_version = agent_version
+        self.ssl_context = ssl_context
 
     def post(self, path: str, body: dict[str, Any], lease: str | None = None) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
@@ -165,13 +212,18 @@ class RuntimeClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(
+                request,
+                timeout=self.timeout,
+                context=self.ssl_context,
+            ) as response:
                 document = json.load(response)
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500]
+            detail = _redact_secret(exc.read().decode("utf-8", "replace")[:500], self.token)
             raise WorkerError(f"HTTP {exc.code} {path}: {detail}") from exc
         except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise WorkerError(f"{path}: {exc}") from exc
+            detail = _redact_secret(str(exc), self.token)
+            raise WorkerError(f"{path}: {detail}") from exc
         if not isinstance(document, dict):
             raise WorkerError(f"{path}: response is not an object")
         return document
@@ -250,6 +302,20 @@ def main() -> int:
         default=os.environ.get("NODE_FILES_BUNDLE_ROOT", ""),
         help="Directory of reviewed bundles baked into the node image, keyed by sha256.",
     )
+    parser.add_argument(
+        "--ca-file",
+        default=os.environ.get("AGENT_RUNTIME_CA_FILE") or os.environ.get("AGENT_TLS_CA_FILE", ""),
+    )
+    parser.add_argument(
+        "--tls-cert-file",
+        default=os.environ.get("AGENT_RUNTIME_TLS_CERT_FILE")
+        or os.environ.get("AGENT_TLS_CERT_FILE", ""),
+    )
+    parser.add_argument(
+        "--tls-key-file",
+        default=os.environ.get("AGENT_RUNTIME_TLS_KEY_FILE")
+        or os.environ.get("AGENT_TLS_KEY_FILE", ""),
+    )
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     token = os.environ.get("AGENT_NODE_TOKEN", "")
@@ -261,7 +327,13 @@ def main() -> int:
     if args.poll_seconds <= 0 or args.poll_seconds > 300:
         parser.error("--poll-seconds must be in (0, 300]")
     client = RuntimeClient(
-        args.base_url, args.node_id, token, bundle_root=args.bundle_root
+        args.base_url,
+        args.node_id,
+        token,
+        bundle_root=args.bundle_root,
+        ca_file=args.ca_file,
+        cert_file=args.tls_cert_file,
+        key_file=args.tls_key_file,
     )
     stopped = False
 

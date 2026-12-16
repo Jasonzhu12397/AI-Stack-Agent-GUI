@@ -19,7 +19,7 @@ jobs:
       - name: Build frontend
         run: npm run build
       - name: Package deployable files
-        run: tar czf /tmp/aiagent-v2-deploy.tgz dist src bin/agent-studio-go-server tools packages deploy server.ts package.json tsconfig.json
+        run: tar czf /tmp/aiagent-v2-deploy.tgz dist src bin/agent-studio-go-server apps eph-iso tools packages deploy server.ts package.json tsconfig.json .env.example
       - name: Install SSH key
         run: |
           mkdir -p ~/.ssh

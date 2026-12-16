@@ -16,8 +16,13 @@ from typing import Any
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _TAG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 _DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
-_INTERNAL_REGISTRY = re.compile(r"^(registry\.metal3\.local:5000|127\.0\.0\.1:5000|localhost:5000)/")
-_BLOCKED = re.compile(r"(github\.com|ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|git\s+clone)", re.I)
+_INTERNAL_REGISTRY = re.compile(
+    r"^(registry\.metal3\.local:5000|127\.0\.0\.1:5000|localhost:5000)/"
+)
+_BLOCKED = re.compile(
+    r"(github\.com|ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|git\s+clone)",
+    re.I,
+)
 
 
 class PodOciImageBuildError(ValueError):
@@ -103,14 +108,26 @@ def _containerfile(request: dict[str, Any], registry: str) -> str:
 
 
 def _run(command: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
 
 
 def execute_custom_pod_oci_build(payload: dict[str, Any]) -> dict[str, Any]:
     request = validate_request(payload)
     _require_tool("buildah")
     _require_tool("skopeo")
-    registry = str(payload.get("registry") or os.environ.get("EPH_LOCAL_REGISTRY") or "registry.metal3.local:5000").strip().rstrip("/")
+    raw_registry = (
+        payload.get("registry")
+        or os.environ.get("EPH_LOCAL_REGISTRY")
+        or "registry.metal3.local:5000"
+    )
+    registry = str(raw_registry).strip().rstrip("/")
     if not _INTERNAL_REGISTRY.match(registry + "/"):
         raise PodOciImageBuildError("POD_OCI_BUILD_REGISTRY_NOT_INTERNAL")
     source_uri = f"{registry}/telco-cnf/{request['name']}:{request['version']}"
@@ -143,7 +160,8 @@ def execute_custom_pod_oci_build(payload: dict[str, Any]) -> dict[str, Any]:
         exported = _run(
             [
                 "buildah", "push", "--digestfile", str(digest_file),
-                "--format", "oci", source_uri, f"oci-archive:{archive}:{request['name']}:{request['version']}",
+                "--format", "oci", source_uri,
+                f"oci-archive:{archive}:{request['name']}:{request['version']}",
             ],
             cwd=work,
         )
@@ -169,5 +187,13 @@ def execute_custom_pod_oci_build(payload: dict[str, Any]) -> dict[str, Any]:
         "airgap": True,
     }
     manifest_path = output_dir / f"{request['name']}.manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return {"available": True, "image": manifest, "manifest_path": str(manifest_path), "side_effects": True}
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "available": True,
+        "image": manifest,
+        "manifest_path": str(manifest_path),
+        "side_effects": True,
+    }

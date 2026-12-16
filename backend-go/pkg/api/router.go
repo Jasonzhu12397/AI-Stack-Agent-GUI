@@ -437,9 +437,9 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"openapi": "3.1.0",
 			"info": map[string]interface{}{
-				"title":       "AI Agent Studio Go Native Control Plane API",
+				"title":       "Nova Atlas Go Native Control Plane API",
 				"version":     "2.1.0-go",
-				"description": "Enterprise AI Agent & Metal3 Fleet Zero-Trust Golang 1.22+ Native Control Plane.",
+				"description": "Enterprise Nova Atlas Agent & Metal3 Fleet Zero-Trust Golang 1.22+ Native Control Plane.",
 			},
 			"paths": map[string]interface{}{
 				"/api/v1/health":                              map[string]interface{}{"get": map[string]string{"summary": "System health check"}},
@@ -511,8 +511,8 @@ func (s *Server) registerRoutes() {
 			relPath = "backend-go/Dockerfile"
 			fileName = "Dockerfile (Scratch Minimal Static Binary)"
 		case "go-root":
-			relPath = "backend-go/main.go"
-			fileName = "main.go (Stand-alone Single Binary)"
+			relPath = "backend-go/cmd/server/main.go"
+			fileName = "main.go (Go Server Entrypoint)"
 		case "python":
 			relPath = "backend-python/main.py"
 			fileName = "main.py"
@@ -3060,7 +3060,7 @@ func (s *Server) registerRoutes() {
 			writeError(w, http.StatusBadRequest, "Invalid deployment request: "+err.Error())
 			return
 		}
-		progress, err := s.Metal3.StartOmniDeployAuto(&req)
+		progress, err := s.Metal3.StartOmniDeployV2(&req)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

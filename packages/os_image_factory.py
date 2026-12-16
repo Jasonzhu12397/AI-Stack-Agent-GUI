@@ -478,7 +478,12 @@ def asset_sources(url: str) -> list[str]:
     return ordered
 
 
-def _download_verified(url: str, destination: Path, sha256: str, downloader: Callable[[str, Path], None]) -> None:
+def _download_verified(
+    url: str,
+    destination: Path,
+    sha256: str,
+    downloader: Callable[[str, Path], None],
+) -> None:
     errors: list[str] = []
     for source in asset_sources(url):
         try:

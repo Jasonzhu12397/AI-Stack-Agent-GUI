@@ -10,6 +10,7 @@ deleted. No command assumes a previous revision it never wrote.
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import tempfile
 import time
@@ -21,7 +22,6 @@ import yaml
 
 from packages.agent_contracts.network_upgrade import (
     REVISIONS_ACTION,
-    UPGRADE_ACTION,
     NetworkUpgradeError,
     rollback_plan,
     upgrade_plan,
@@ -67,7 +67,16 @@ def _run(
         raise NetworkUpgradeExecutionError(
             "NETWORK_UPGRADE_COMMAND_LEASE_LOST", "The command lease was lost."
         )
-    result = runner(arguments, timeout=timeout, max_output_bytes=4 * 1024 * 1024)
+    kwargs: dict[str, Any] = {"timeout": timeout, "max_output_bytes": 4 * 1024 * 1024}
+    try:
+        params = inspect.signature(runner).parameters
+        if "lease_lost_event" in params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        ):
+            kwargs["lease_lost_event"] = lease_lost_event
+    except (TypeError, ValueError):
+        pass
+    result = runner(arguments, **kwargs)
     if not isinstance(result, dict):
         raise NetworkUpgradeExecutionError(
             "NETWORK_UPGRADE_KUBECTL_FAILED", "The Kubernetes runner returned no result."

@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import selectors
 import signal
 import subprocess
 import tempfile
@@ -97,28 +98,149 @@ MEMORY_ACTIONS = frozenset(
     }
 )
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_bounded(
+    command: list[str],
+    *,
+    timeout: int = 60,
+    max_output_bytes: int = 2 * 1024 * 1024,
+    kubeconfig: str | None = None,
+    lease_lost_event: Any = None,
+    stdin: str | None = None,
+) -> dict[str, Any]:
+    allowed_environment = (
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "XDG_CACHE_HOME",
+    )
+    environment = {key: os.environ[key] for key in allowed_environment if key in os.environ}
+    environment["KUBECONFIG"] = kubeconfig or os.environ.get("EPH_KUBECONFIG", "")
+    environment["CLUSTERCTL_DISABLE_VERSIONCHECK"] = "true"
+    if lease_lost_event is not None and lease_lost_event.is_set():
+        return {"available": False, "error": "COMMAND_LEASE_LOST"}
+    if max_output_bytes <= 0:
+        return {"available": False, "error": "KUBECTL_OUTPUT_LIMIT_EXCEEDED"}
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE if stdin is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+            env=environment,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return {"available": False, "error": type(exc).__name__}
+    if stdin is not None and process.stdin is not None:
+        try:
+            process.stdin.write(stdin.encode("utf-8"))
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+    selector = selectors.DefaultSelector()
+    buffers: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+    total = 0
+    deadline = time.monotonic() + timeout
+    try:
+        for name, stream in (("stdout", process.stdout), ("stderr", process.stderr)):
+            if stream is None:
+                continue
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+        while selector.get_map():
+            if lease_lost_event is not None and lease_lost_event.is_set():
+                _terminate_process_group(process)
+                return {"available": False, "error": "COMMAND_LEASE_LOST"}
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _terminate_process_group(process)
+                return {"available": False, "error": "TimeoutExpired"}
+            for key, _ in selector.select(timeout=min(0.25, remaining)):
+                name = key.data
+                chunk = os.read(key.fileobj.fileno(), 8192)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+                if total + len(chunk) > max_output_bytes:
+                    _terminate_process_group(process)
+                    return {
+                        "available": False,
+                        "error": "KUBECTL_OUTPUT_LIMIT_EXCEEDED",
+                        "output_bytes": total + len(chunk),
+                    }
+                buffers[name].extend(chunk)
+                total += len(chunk)
+        try:
+            returncode = process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            _terminate_process_group(process)
+            return {"available": False, "error": "TimeoutExpired"}
+    except (OSError, ValueError) as exc:
+        _terminate_process_group(process)
+        return {"available": False, "error": type(exc).__name__}
+    finally:
+        selector.close()
+        for stream in (process.stdout, process.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+    return {
+        "completed": True,
+        "returncode": returncode,
+        "stdout": buffers["stdout"].decode("utf-8", "replace"),
+        "stderr": buffers["stderr"].decode("utf-8", "replace"),
+    }
+
+
 def _run_read_only(
     command: list[str],
     timeout: int = 20,
     stdin: str | None = None,
+    max_output_bytes: int = 512 * 1024,
 ) -> dict[str, Any]:
-    try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            input=stdin,
-            env={**os.environ, "KUBECONFIG": os.environ.get("EPH_KUBECONFIG", "")},
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"available": False, "error": type(exc).__name__}
+    result = _run_bounded(
+        command,
+        timeout=timeout,
+        max_output_bytes=max_output_bytes,
+        stdin=stdin,
+    )
+    if not result.get("completed"):
+        return {"available": False, "error": result.get("error", "SUBPROCESS_FAILED")}
     return {
-        "available": completed.returncode == 0,
-        "returncode": completed.returncode,
-        "stdout": completed.stdout[-4000:],
-        "stderr": completed.stderr[-2000:],
+        "available": result["returncode"] == 0,
+        "returncode": result["returncode"],
+        "stdout": result["stdout"][-4000:],
+        "stderr": result["stderr"][-2000:],
     }
 
 
@@ -129,27 +251,26 @@ def _run_kubectl(
     kubeconfig: str | None = None,
     lease_lost_event: Any = None,
 ) -> dict[str, Any]:
-    if lease_lost_event is not None and lease_lost_event.is_set():
-        return {"available": False, "error": "COMMAND_LEASE_LOST"}
-    try:
-        completed = subprocess.run(
-            ["kubectl", *arguments],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env={
-                **os.environ,
-                "KUBECONFIG": kubeconfig or os.environ.get("EPH_KUBECONFIG", ""),
-            },
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"available": False, "error": type(exc).__name__}
+    result = _run_bounded(
+        ["kubectl", *arguments],
+        timeout=timeout,
+        max_output_bytes=max_output_bytes,
+        kubeconfig=kubeconfig,
+        lease_lost_event=lease_lost_event,
+    )
+    if not result.get("completed"):
+        response: dict[str, Any] = {
+            "available": False,
+            "error": result.get("error", "KUBECTL_FAILED"),
+        }
+        if "output_bytes" in result:
+            response["output_bytes"] = result["output_bytes"]
+        return response
     return {
         "available": True,
-        "returncode": completed.returncode,
-        "stdout": completed.stdout[-max_output_bytes:],
-        "stderr": completed.stderr[-4000:],
+        "returncode": result["returncode"],
+        "stdout": result["stdout"],
+        "stderr": result["stderr"][-4000:],
     }
 
 

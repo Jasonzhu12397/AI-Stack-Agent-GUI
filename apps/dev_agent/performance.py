@@ -12,8 +12,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from apps.dev_agent.reviewer import Finding
-
 
 @dataclass(frozen=True)
 class PerformanceFinding:
@@ -46,6 +44,50 @@ def _files(root: Path, files: Iterable[str | Path] | None) -> list[Path]:
     return selected
 
 
+def _loop_target_names(node: ast.AST) -> set[str]:
+    if not isinstance(node, (ast.For, ast.AsyncFor)):
+        return set()
+    names = {child.id for child in ast.walk(node.target) if isinstance(child, ast.Name)}
+    # Also include variables assigned inside the loop body that reference the loop targets
+    changed = True
+    while changed:
+        changed = False
+        for child in ast.walk(node):
+            if isinstance(child, ast.Assign):
+                rhs_names = {n.id for n in ast.walk(child.value) if isinstance(n, ast.Name)}
+                if rhs_names & names:
+                    for target in child.targets:
+                        for n in ast.walk(target):
+                            if isinstance(n, ast.Name) and n.id not in names:
+                                names.add(n.id)
+                                changed = True
+    return names
+
+
+def _is_bounded_integer_expr(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return node.value > 0
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Add, ast.LShift)):
+        return _is_bounded_integer_expr(node.left) and _is_bounded_integer_expr(node.right)
+    return False
+
+
+def _is_benign_loop_read(call: ast.Call, loop_targets: set[str]) -> bool:
+    func = call.func
+    if not isinstance(func, ast.Attribute):
+        return False
+    # Low-level file descriptor streaming reads (e.g. os.read(fd, 8192) inside selectors loop)
+    if func.attr == "read" and isinstance(func.value, ast.Name) and func.value.id == "os":
+        return True
+    # Bounded chunked streaming/hashing read(N)
+    if func.attr == "read" and call.args and _is_bounded_integer_expr(call.args[0]):
+        return True
+    # Single-pass iteration reading distinct paths (e.g. for path in paths: path.read_text())
+    if isinstance(func.value, ast.Name) and func.value.id in loop_targets:
+        return True
+    return False
+
+
 def analyse_performance(
     root: Path,
     files: Iterable[str | Path] | None = None,
@@ -60,11 +102,19 @@ def analyse_performance(
         except (OSError, UnicodeDecodeError, SyntaxError):
             continue
         relative = path.relative_to(root) if path.is_relative_to(root) else path
+        reported_lines: set[tuple[int, str]] = set()
         for node in ast.walk(tree):
             if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                loop_targets = _loop_target_names(node)
                 for child in ast.walk(node):
                     if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
                         if child.func.attr in {"read", "read_text", "read_bytes"}:
+                            if _is_benign_loop_read(child, loop_targets):
+                                continue
+                            key = (child.lineno, "file-read-in-loop")
+                            if key in reported_lines:
+                                continue
+                            reported_lines.add(key)
                             findings.append(
                                 PerformanceFinding(
                                     path=str(relative),
@@ -99,4 +149,4 @@ def analyse_performance(
     return findings
 
 
-__all__ = ["Finding", "PerformanceFinding", "analyse_performance"]
+__all__ = ["PerformanceFinding", "analyse_performance"]

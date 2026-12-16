@@ -48,7 +48,7 @@ jobs:
         run: go build ./cmd/server
 
   agents:
-    name: Agent workspace contracts
+    name: Agent packages and contracts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -57,9 +57,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install test tools
-        run: python -m pip install --disable-pip-version-check pytest ruff
-      - name: Lint agent packages
-        run: ruff check apps/cloud_control_agent apps/dev_agent deploy/agents/build_agents.py
-      - name: Agent workspace tests
-        run: python -m pytest -q tests/python/test_cloud_control_skill_compat.py tests/python/test_dev_agent.py
+      - name: Install agent and test dependencies
+        run: python -m pip install --disable-pip-version-check pytest ruff PyYAML pydantic httpx Jinja2
+      - name: Lint agent and backend Python packages
+        run: >
+          ruff check
+          apps
+          packages
+          tools
+          eph-iso
+          tests/python
+          backend-python
+      - name: Enforce offline Dev Agent static review gate
+        run: python -m apps.dev_agent.cli --root apps --fail-on error
+      - name: Agent Python test suite
+        run: python -m pytest -q tests/python

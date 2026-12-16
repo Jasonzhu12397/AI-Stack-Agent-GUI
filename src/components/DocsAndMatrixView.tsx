@@ -82,7 +82,7 @@ export const DocsAndMatrixView: React.FC = () => {
         ]
       : [
           {
-            module: 'Chat Workspace, Agent Studio, Auto Schedules, File Upload & Disk WAL Persistence',
+            module: 'Chat Workspace, Agent Factory, Auto Schedules, File Upload & Disk WAL Persistence',
             status: 'VERIFIED',
             details: 'Manages Personal Agents (Nova, Atlas, Lyra, Qubit) alongside External/Cloud/EPH/Target/Local runners; autonomous schedules execute on background timer; Control Plane, User Auth sessions, Payment ledger, External AI, Plugins, OAuth, Metal3 fleet, Chat, and Quantum state flush to disk WAL (`.data/*.json`), with local document import into Knowledge Collections.',
             gap: 'Single-node disk WAL can be migrated to distributed PostgreSQL + Redis for multi-replica HA.',
@@ -412,8 +412,8 @@ export const DocsAndMatrixView: React.FC = () => {
               </h3>
               <p className="text-slate-600">
                 {language === 'zh'
-                  ? '为《AI Agent Studio》构建具备高保真图形交互界面与严格服务端零信任治理的运行时。满足“模型输出与外部工具输入均为不可信数据”、“运行锁定不可变版本快照”、“高风险写操作绑定 SHA-256 计划哈希”三大不变量。'
-                  : 'Build a production-grade runtime for AI Agent Studio with high-fidelity visual UI and strict server-side zero-trust governance. Enforces three core invariants: all model outputs and tool responses are untrusted; runs strictly freeze immutable version snapshots; high-risk write operations bind cryptographic SHA-256 plan hashes.'}
+                  ? '为《Nova Atlas》构建具备高保真图形交互界面与严格服务端零信任治理的运行时。满足“模型输出与外部工具输入均为不可信数据”、“运行锁定不可变版本快照”、“高风险写操作绑定 SHA-256 计划哈希”三大不变量。'
+                  : 'Build a production-grade runtime for Nova Atlas with high-fidelity visual UI and strict server-side zero-trust governance. Enforces three core invariants: all model outputs and tool responses are untrusted; runs strictly freeze immutable version snapshots; high-risk write operations bind cryptographic SHA-256 plan hashes.'}
               </p>
             </div>
 

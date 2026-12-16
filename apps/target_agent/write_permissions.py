@@ -79,6 +79,93 @@ NETWORK_APPLY_PERMISSIONS: tuple[Permission, ...] = (
 )
 
 
+#: Resources the network plugin upgrade path writes and snapshots.
+NETWORK_UPGRADE_PERMISSIONS: tuple[Permission, ...] = (
+    Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("create", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("patch", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("get", "clusterroles.rbac.authorization.k8s.io", False),
+    Permission("create", "clusterroles.rbac.authorization.k8s.io", False),
+    Permission("patch", "clusterroles.rbac.authorization.k8s.io", False),
+    Permission("get", "clusterrolebindings.rbac.authorization.k8s.io", False),
+    Permission("create", "clusterrolebindings.rbac.authorization.k8s.io", False),
+    Permission("patch", "clusterrolebindings.rbac.authorization.k8s.io", False),
+    Permission("get", "configmaps"),
+    Permission("list", "configmaps"),
+    Permission("create", "configmaps"),
+    Permission("patch", "configmaps"),
+    Permission("get", "serviceaccounts"),
+    Permission("create", "serviceaccounts"),
+    Permission("patch", "serviceaccounts"),
+    Permission("get", "roles.rbac.authorization.k8s.io"),
+    Permission("create", "roles.rbac.authorization.k8s.io"),
+    Permission("patch", "roles.rbac.authorization.k8s.io"),
+    Permission("get", "rolebindings.rbac.authorization.k8s.io"),
+    Permission("create", "rolebindings.rbac.authorization.k8s.io"),
+    Permission("patch", "rolebindings.rbac.authorization.k8s.io"),
+    Permission("get", "services"),
+    Permission("create", "services"),
+    Permission("patch", "services"),
+    Permission("get", "deployments.apps"),
+    Permission("create", "deployments.apps"),
+    Permission("patch", "deployments.apps"),
+    Permission("get", "daemonsets.apps"),
+    Permission("create", "daemonsets.apps"),
+    Permission("patch", "daemonsets.apps"),
+    Permission("get", "statefulsets.apps"),
+    Permission("create", "statefulsets.apps"),
+    Permission("patch", "statefulsets.apps"),
+    Permission("get", "network-attachment-definitions.k8s.cni.cncf.io"),
+    Permission("create", "network-attachment-definitions.k8s.cni.cncf.io"),
+    Permission("patch", "network-attachment-definitions.k8s.cni.cncf.io"),
+)
+
+#: Rollback replays prior objects and deletes objects introduced by the upgrade.
+NETWORK_ROLLBACK_PERMISSIONS: tuple[Permission, ...] = NETWORK_UPGRADE_PERMISSIONS + (
+    Permission("delete", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("delete", "clusterroles.rbac.authorization.k8s.io", False),
+    Permission("delete", "clusterrolebindings.rbac.authorization.k8s.io", False),
+    Permission("delete", "configmaps"),
+    Permission("delete", "serviceaccounts"),
+    Permission("delete", "roles.rbac.authorization.k8s.io"),
+    Permission("delete", "rolebindings.rbac.authorization.k8s.io"),
+    Permission("delete", "services"),
+    Permission("delete", "deployments.apps"),
+    Permission("delete", "daemonsets.apps"),
+    Permission("delete", "statefulsets.apps"),
+    Permission("delete", "network-attachment-definitions.k8s.cni.cncf.io"),
+)
+
+#: Day-2 CAPI worker scaling patches MachineDeployment replicas only (no deletes).
+CLUSTER_SCALE_PERMISSIONS: tuple[Permission, ...] = (
+    Permission("get", "clusters.cluster.x-k8s.io"),
+    Permission("get", "machinedeployments.cluster.x-k8s.io"),
+    Permission("list", "machinedeployments.cluster.x-k8s.io"),
+    Permission("patch", "machinedeployments.cluster.x-k8s.io"),
+    Permission("get", "baremetalhosts.metal3.io"),
+    Permission("list", "baremetalhosts.metal3.io"),
+)
+
+#: Day-2 worker repair replaces one unhealthy CAPI Machine cleanly without touching BMHs directly.
+CLUSTER_REPAIR_PERMISSIONS: tuple[Permission, ...] = (
+    Permission("get", "clusters.cluster.x-k8s.io"),
+    Permission("get", "machinedeployments.cluster.x-k8s.io"),
+    Permission("list", "machinedeployments.cluster.x-k8s.io"),
+    Permission("get", "machines.cluster.x-k8s.io"),
+    Permission("list", "machines.cluster.x-k8s.io"),
+    Permission("delete", "machines.cluster.x-k8s.io"),
+)
+
+ACTION_PERMISSIONS: dict[str, tuple[Permission, ...]] = {
+    "target.worker.provision": WORKER_PROVISION_PERMISSIONS,
+    "target.network.apply": NETWORK_APPLY_PERMISSIONS,
+    "target.network.upgrade": NETWORK_UPGRADE_PERMISSIONS,
+    "target.network.rollback": NETWORK_ROLLBACK_PERMISSIONS,
+    "cluster.scale": CLUSTER_SCALE_PERMISSIONS,
+    "cluster.worker.repair": CLUSTER_REPAIR_PERMISSIONS,
+}
+
+
 def _namespace(value: Any) -> str:
     if not isinstance(value, str) or not value:
         raise WritePermissionError("TARGET_WRITE_NAMESPACE_REQUIRED")
@@ -118,14 +205,10 @@ def verify_write_permissions(
     """Verify every permission an action needs before it writes its first byte."""
 
     values = os.environ if environ is None else environ
-    if action == "target.worker.provision":
-        required = WORKER_PROVISION_PERMISSIONS
-        target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
-    elif action == "target.network.apply":
-        required = NETWORK_APPLY_PERMISSIONS
-        target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
-    else:
+    required = ACTION_PERMISSIONS.get(action)
+    if required is None:
         raise WritePermissionError("TARGET_WRITE_PERMISSION_ACTION_UNKNOWN")
+    target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
 
     for permission in required:
         scope = target_namespace if permission.namespace_scoped else None

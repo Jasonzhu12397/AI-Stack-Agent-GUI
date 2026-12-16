@@ -5,7 +5,7 @@ export type Language = 'zh' | 'en';
 export const translations = {
   zh: {
     // Header
-    platformTitle: 'AI AGENT STUDIO',
+    platformTitle: 'NOVA ATLAS',
     platformSubtitle: '零信任智能体与工作流控制面',
     statusHealthy: '运行正常',
     policyVersion: '策略 v1.4.0',
@@ -42,7 +42,7 @@ export const translations = {
     // Dashboard
     engineReady: '执行引擎就绪',
     traceContext: 'Trace ID 上下文: 严格 UTC',
-    dashboardTitle: 'AI Agent Studio 控制面',
+    dashboardTitle: 'Nova Atlas 控制面',
     dashboardDesc:
       '面向企业自治智能体与工作流 DAG 的零信任管控中枢。支持 Gemini / OpenAI / 通义千问 / 豆包 / DeepSeek 实时网关与确定性沙箱双模隔离运行，高危变更强制绑定 SHA-256 Plan-Hash 审批。',
     btnSync: '同步状态',
@@ -220,7 +220,7 @@ export const translations = {
 
     // ADR & Matrix
     docsTitle: 'Vibe Coding 规范、验证矩阵与 ADR',
-    docsSubtitle: '严格遵循《AI Agent Studio 开发文档与系统架构设计 V1.0》与《完整 Vibe Coding 执行手册 V2.0》。',
+    docsSubtitle: '严格遵循《Nova Atlas 开发文档与系统架构设计 V1.0》与《完整 Vibe Coding 执行手册 V2.0》。',
     btnTabMatrix: 'DoD 验证矩阵',
     btnTabADR: 'ADR-0001 决策记录',
     btnTabThreat: 'STRIDE 威胁模型',
@@ -394,7 +394,7 @@ export const translations = {
 
     // Domestic Connectors Details
     domesticDefaultTitle: '生产环境告警：智能体审计已就绪',
-    domesticDefaultContent: '**AI Agent Studio 控制面** 检测到集群变更，所有工具调用已根据零信任策略完成不可变日志哈希归档。',
+    domesticDefaultContent: '**Nova Atlas 控制面** 检测到集群变更，所有工具调用已根据零信任策略完成不可变日志哈希归档。',
     feishuDefaultTitle: '飞书智能体审批待办提醒',
     dingtalkDefaultTitle: '钉钉智能体高危操作告警',
     wecomDefaultTitle: '企业微信群机器人告警',
@@ -483,12 +483,12 @@ export const translations = {
     btnDownloadPython: '下载 main.py',
 
     // Footer
-    footerText: 'AI AGENT STUDIO V2.0 • 严格遵循 docs/vibe-coding.md (P0-P8 执行路线) • 零外部副作用模式',
+    footerText: 'NOVA ATLAS V2.0 • 严格遵循 docs/vibe-coding.md (P0-P8 执行路线) • 零外部副作用模式',
   },
 
   en: {
     // Header
-    platformTitle: 'AI AGENT STUDIO',
+    platformTitle: 'NOVA ATLAS',
     platformSubtitle: 'Zero-Trust Agent & Workflow Control Plane',
     statusHealthy: 'HEALTHY',
     policyVersion: 'Policy v1.4.0',
@@ -500,7 +500,7 @@ export const translations = {
 
     // Nav Tabs
     tabOverview: 'Overview',
-    tabAgentStudio: 'Agent Studio',
+    tabAgentStudio: 'Agent Factory',
     tabWorkflowDAG: 'Workflow DAG',
     tabGovernance: 'Governance & Approvals',
     tabOrgMembers: 'Org & Members',
@@ -525,7 +525,7 @@ export const translations = {
     // Dashboard
     engineReady: 'Execution Engine Ready',
     traceContext: 'Trace ID Context: Strict UTC',
-    dashboardTitle: 'AI Agent Studio Control Plane',
+    dashboardTitle: 'Nova Atlas Control Plane',
     dashboardDesc:
       'Zero-trust orchestrator for autonomous agents and workflow DAGs. Supports hybrid live multi-model routing (Gemini / OpenAI / Qwen / DeepSeek / Doubao) with deterministic sandbox fallback and SHA-256 Plan-Hash approvals.',
     btnSync: 'Sync',
@@ -877,7 +877,7 @@ export const translations = {
 
     // Domestic Connectors Details
     domesticDefaultTitle: 'Production Alert: Agent Audit Ready',
-    domesticDefaultContent: '**AI Agent Studio Control Plane** detected cluster mutation. All tool invocations logged with immutable zero-trust SHA-256 hashes.',
+    domesticDefaultContent: '**Nova Atlas Control Plane** detected cluster mutation. All tool invocations logged with immutable zero-trust SHA-256 hashes.',
     feishuDefaultTitle: 'Feishu Agent Approval Backlog Notice',
     dingtalkDefaultTitle: 'DingTalk Agent High-Risk Alert',
     wecomDefaultTitle: 'WeCom Group Bot Alert',
@@ -966,7 +966,7 @@ export const translations = {
     btnDownloadPython: 'Download main.py',
 
     // Footer
-    footerText: 'AI AGENT STUDIO V2.0 • Strictly Aligned with docs/vibe-coding.md (P0-P8 Roadmap) • Zero External Side-Effects Mode',
+    footerText: 'NOVA ATLAS V2.0 • Strictly Aligned with docs/vibe-coding.md (P0-P8 Roadmap) • Zero External Side-Effects Mode',
   },
 };
 

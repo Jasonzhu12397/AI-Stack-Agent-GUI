@@ -196,7 +196,13 @@ def test_bmc_reachability_uses_the_address_scheme_port():
         "items": [
             {
                 "metadata": {"name": "control-1"},
-                "spec": {"bmc": {"address": "redfish-virtualmedia+https://10.0.0.9/redfish/v1/Systems/1"}},
+                "spec": {
+                    "bmc": {
+                        "address": (
+                            "redfish-virtualmedia+https://10.0.0.9/redfish/v1/Systems/1"
+                        )
+                    }
+                },
             },
             {
                 "metadata": {"name": "control-2"},

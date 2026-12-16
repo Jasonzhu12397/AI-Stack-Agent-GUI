@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "nova-atlas",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,12 +8,12 @@
     "dev:backend": "PORT=9090 ./bin/agent-studio-go-server",
     "start": "tsx server.ts",
     "start:backend": "PORT=9090 ./bin/agent-studio-go-server",
-    "build": "vite build && (which go >/dev/null 2>&1 && cd backend-go && go build -ldflags=\"-w -s\" -o ../bin/agent-studio-go-server ./cmd/server || true)",
+    "build": "vite build && if command -v go >/dev/null 2>&1; then (cd backend-go && go build -ldflags=\"-w -s\" -o ../bin/agent-studio-go-server ./cmd/server); fi",
     "build:go": "cd backend-go && go build -ldflags=\"-w -s\" -o ../bin/agent-studio-go-server ./cmd/server",
     "test:go": "cd backend-go && go test -v ./...",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "(which go >/dev/null 2>&1 && cd backend-go && go test -v ./... || true) && OS_IMAGE_BUILD_MODE=simulation tsx --test src/domain/*.test.ts src/server/*.test.ts src/context/*.test.ts",
+    "test": "if command -v go >/dev/null 2>&1; then (cd backend-go && go test -v ./...); fi && OS_IMAGE_BUILD_MODE=simulation tsx --test src/domain/*.test.ts src/server/*.test.ts src/context/*.test.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

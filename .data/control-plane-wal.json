@@ -1,5 +1,5 @@
 {
-  "saved_at": "2026-12-14T02:14:05.995Z",
+  "saved_at": "2026-12-16T06:04:31.449Z",
   "tenants": [
     {
       "id": "tenant_acme_corp",
@@ -130,6 +130,22 @@
       ],
       "status": "REVOKED",
       "created_at": "2026-12-01T14:14:33.843Z"
+    },
+    {
+      "id": "usr_demo_admin",
+      "email": "demo@aiagent.local",
+      "name": "demo",
+      "tenant_id": "tenant_acme_corp",
+      "project_ids": [
+        "proj_infra_ops",
+        "proj_ai_analytics"
+      ],
+      "role": "PLATFORM_ADMIN",
+      "grants": [
+        "*"
+      ],
+      "status": "ACTIVE",
+      "created_at": "2026-12-16T05:38:48.828Z"
     }
   ],
   "roleBindings": [
@@ -795,6 +811,82 @@
   ],
   "audits": [
     {
+      "trace_id": "tr_plugin_cfg_1797401071449",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "CONNECTOR_CONFIG_UPDATE",
+      "target_resource": "Plugin/feishu_lark_integration",
+      "summary": "Updated connector configuration for 'Feishu / Lark Integration'",
+      "payload_redacted": {
+        "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/demo-hook-9876-uuid"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797401071449_2gw4h",
+      "timestamp": "2026-12-16T06:04:31.449Z"
+    },
+    {
+      "trace_id": "tr_auth_login_1797399528877",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_demo_admin",
+      "actor_name": "demo",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "POLICY_EVALUATION",
+      "target_resource": "UserAccount/usr_demo_admin",
+      "summary": "User 'demo' logged in with password",
+      "payload_redacted": {
+        "actor_id": "usr_demo_admin"
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797399528877_ixf20",
+      "timestamp": "2026-12-16T05:38:48.877Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797399389070",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=0.735 Å): E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "bond_length_angstrom": 0.735,
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797399389070_1spf2",
+      "timestamp": "2026-12-16T05:36:29.070Z"
+    },
+    {
+      "trace_id": "tr_qvqe_1797399387274",
+      "tenant_id": "tenant_acme_corp",
+      "project_id": "proj_infra_ops",
+      "actor_id": "usr_platform_admin",
+      "actor_name": "Elena Rostova (Platform Admin)",
+      "actor_role": "PLATFORM_ADMIN",
+      "event_type": "TOOL_INVOKED",
+      "target_resource": "QuantumVQE/H2-STO3G",
+      "summary": "Executed VQE H₂ ground-state sweep (R=0.735 Å): E_min=-1.136504 Ha at θ*=2.8798 rad",
+      "payload_redacted": {
+        "molecule": "H₂ (STO-3G, R = 0.735 Å)",
+        "bond_length_angstrom": 0.735,
+        "optimal_theta": 2.8798,
+        "ground_energy_hartree": -1.136504,
+        "chemical_accuracy_delta_ha": 0.000776
+      },
+      "status": "SUCCESS",
+      "id": "audit_1797399387274_2gb8i",
+      "timestamp": "2026-12-16T05:36:27.274Z"
+    },
+    {
       "trace_id": "tr_m3_bundle_1797214445995",
       "tenant_id": "tenant_acme_corp",
       "project_id": "proj_infra_ops",
@@ -1454,11 +1546,71 @@
       "is_active": true
     },
     {
-      "id": "maps_geocode",
+      "id": "meituan_search_services",
       "is_active": true
     },
     {
-      "id": "maps_places_search",
+      "id": "meituan_purchase_voucher",
+      "is_active": true
+    },
+    {
+      "id": "taobao_search_items",
+      "is_active": true
+    },
+    {
+      "id": "taobao_create_order",
+      "is_active": true
+    },
+    {
+      "id": "jd_search_items",
+      "is_active": true
+    },
+    {
+      "id": "jd_create_order",
+      "is_active": true
+    },
+    {
+      "id": "pdd_search_goods",
+      "is_active": true
+    },
+    {
+      "id": "pdd_create_order",
+      "is_active": true
+    },
+    {
+      "id": "douyin_search_products",
+      "is_active": true
+    },
+    {
+      "id": "douyin_create_order",
+      "is_active": true
+    },
+    {
+      "id": "personal_wechat_read_messages",
+      "is_active": true
+    },
+    {
+      "id": "personal_wechat_send_message",
+      "is_active": true
+    },
+    {
+      "id": "rail12306_search_tickets",
+      "is_active": true
+    },
+    {
+      "id": "rail12306_book_ticket",
+      "is_active": true
+    },
+    {
+      "id": "city_transit_plan",
+      "is_active": true
+    },
+    {
+      "id": "city_transit_line_search",
+      "is_active": true
+    },
+    {
+      "id": "amap_geocode",
       "is_active": true
     },
     {
@@ -1479,10 +1631,6 @@
     },
     {
       "id": "wecom_bot_notify",
-      "is_active": true
-    },
-    {
-      "id": "amap_geocode",
       "is_active": true
     },
     {

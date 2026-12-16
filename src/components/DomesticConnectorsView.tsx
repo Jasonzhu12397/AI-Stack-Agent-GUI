@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Send,
   BellRing,
@@ -6,52 +6,90 @@ import {
   Shield,
   Key,
   CheckCircle2,
-  AlertTriangle,
   Terminal,
   Compass,
   Play,
-  RotateCcw,
-  Sparkles,
   Lock,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { apiFetch } from '../utils/apiClient';
 
+type PlatformKey = 'feishu' | 'dingtalk' | 'wecom' | 'amap';
+
+const PLUGIN_ID_BY_PLATFORM: Record<PlatformKey, string> = {
+  feishu: 'feishu_lark_integration',
+  dingtalk: 'dingtalk_integration',
+  wecom: 'wecom_integration',
+  amap: 'amap_integration',
+};
+
 export const DomesticConnectorsView: React.FC = () => {
   const { t, language } = useLanguage();
-  const [selectedPlatform, setSelectedPlatform] = useState<'feishu' | 'dingtalk' | 'wecom' | 'amap'>('feishu');
+  const isZh = language === 'zh';
+  const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>('feishu');
 
-  // Config states
-  const [feishuWebhook, setFeishuWebhook] = useState(
-    'https://open.feishu.cn/open-apis/bot/v2/hook/demo-feishu-8899-uuid'
-  );
-  const [feishuSecret, setFeishuSecret] = useState('kSec_feishu_sha256_sig_9901');
-  const [dingtalkWebhook, setDingtalkWebhook] = useState(
-    'https://oapi.dingtalk.com/robot/send?access_token=demo_token_7766'
-  );
-  const [dingtalkSecret, setDingtalkSecret] = useState('SEC_dingtalk_sha256_mock_sig');
-  const [wecomWebhook, setWecomWebhook] = useState(
-    'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=demo_key_5544'
-  );
-  const [amapKey, setAmapKey] = useState('amap_web_api_key_mock_9921');
+  // Persisted webhook endpoints & Vault reference indicators (hydrated from /api/v1/plugins)
+  const [feishuWebhook, setFeishuWebhook] = useState('');
+  const [feishuSecret, setFeishuSecret] = useState('');
+  const [dingtalkWebhook, setDingtalkWebhook] = useState('');
+  const [dingtalkSecret, setDingtalkSecret] = useState('');
+  const [wecomWebhook, setWecomWebhook] = useState('');
+  const [amapKey, setAmapKey] = useState('');
+  const [vaultRefs, setVaultRefs] = useState<Record<PlatformKey, string>>({
+    feishu: '',
+    dingtalk: '',
+    wecom: '',
+    amap: '',
+  });
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
 
   // Dispatch test form states
   const [msgType, setMsgType] = useState<string>('card');
   const [msgTitle, setMsgTitle] = useState<string>(t.domesticDefaultTitle);
   const [msgContent, setMsgContent] = useState<string>(t.domesticDefaultContent);
   const [isAtAll, setIsAtAll] = useState<boolean>(false);
-  const [atUsers, setAtUsers] = useState<string>('13800000000, 13900000000');
+  const [atUsers] = useState<string>('13800000000, 13900000000');
 
   const [isSending, setIsSending] = useState<boolean>(false);
   const [dispatchResult, setDispatchResult] = useState<any>(null);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Sync default texts when language switches if user hasn't typed custom text
+  const hydratePlugins = useCallback(async () => {
+    try {
+      const payload = await apiFetch('/plugins');
+      const items = Array.isArray(payload?.data) ? payload.data : [];
+      const byId = new Map<string, any>(items.map((item: any) => [item.id, item]));
+
+      const feishu = byId.get(PLUGIN_ID_BY_PLATFORM.feishu);
+      const dingtalk = byId.get(PLUGIN_ID_BY_PLATFORM.dingtalk);
+      const wecom = byId.get(PLUGIN_ID_BY_PLATFORM.wecom);
+      const amap = byId.get(PLUGIN_ID_BY_PLATFORM.amap);
+
+      if (feishu?.config?.webhook_url) setFeishuWebhook(String(feishu.config.webhook_url));
+      if (dingtalk?.config?.webhook_url) setDingtalkWebhook(String(dingtalk.config.webhook_url));
+      if (wecom?.config?.webhook_url) setWecomWebhook(String(wecom.config.webhook_url));
+
+      setVaultRefs({
+        feishu: feishu?.config?.webhook_secret ? String(feishu.config.webhook_secret) : '',
+        dingtalk: dingtalk?.config?.webhook_secret ? String(dingtalk.config.webhook_secret) : '',
+        wecom: wecom?.is_configured ? 'webhook-key-configured' : '',
+        amap: amap?.config?.api_key_ref ? String(amap.config.api_key_ref) : '',
+      });
+    } catch {
+      // Keep current form inputs if initial plugin fetch fails transiently
+    }
+  }, []);
+
+  useEffect(() => {
+    void hydratePlugins();
+  }, [hydratePlugins]);
+
+  // Sync default texts when language switches
   useEffect(() => {
     setMsgTitle(t.domesticDefaultTitle);
     setMsgContent(t.domesticDefaultContent);
-  }, [language]);
+  }, [language, t.domesticDefaultTitle, t.domesticDefaultContent]);
 
   const handleSendTest = async () => {
     setIsSending(true);
@@ -94,37 +132,63 @@ export const DomesticConnectorsView: React.FC = () => {
   };
 
   const handleSaveConfig = async () => {
-    const pluginId =
-      selectedPlatform === 'feishu'
-        ? 'feishu_lark_integration'
-        : selectedPlatform === 'dingtalk'
-        ? 'dingtalk_integration'
-        : selectedPlatform === 'wecom'
-        ? 'wecom_integration'
-        : 'amap_integration';
-
+    const pluginId = PLUGIN_ID_BY_PLATFORM[selectedPlatform];
     setSaveError(null);
+
+    if (selectedPlatform !== 'amap') {
+      const webhook =
+        selectedPlatform === 'feishu'
+          ? feishuWebhook.trim()
+          : selectedPlatform === 'dingtalk'
+          ? dingtalkWebhook.trim()
+          : wecomWebhook.trim();
+      if (!webhook.startsWith('https://')) {
+        setSaveError(isZh ? 'Webhook URL 必须使用 https:// 安全协议' : 'Webhook URL must use https://');
+        return;
+      }
+    }
+
+    setIsSavingConfig(true);
     try {
-      let configPayload: any = {};
+      const configPayload: Record<string, any> = {};
       if (selectedPlatform === 'feishu') {
-        configPayload = { webhook_url: feishuWebhook, webhook_secret: feishuSecret };
+        configPayload.webhook_url = feishuWebhook.trim();
+        if (feishuSecret.trim()) configPayload.webhook_secret = feishuSecret.trim();
       } else if (selectedPlatform === 'dingtalk') {
-        configPayload = { webhook_url: dingtalkWebhook, webhook_secret: dingtalkSecret };
+        configPayload.webhook_url = dingtalkWebhook.trim();
+        if (dingtalkSecret.trim()) configPayload.webhook_secret = dingtalkSecret.trim();
       } else if (selectedPlatform === 'wecom') {
-        configPayload = { webhook_url: wecomWebhook };
-      } else {
-        configPayload = { api_key_ref: amapKey };
+        configPayload.webhook_url = wecomWebhook.trim();
+      } else if (amapKey.trim()) {
+        configPayload.api_key_ref = amapKey.trim();
       }
 
       await apiFetch(`/plugins/${pluginId}/configure`, {
         method: 'POST',
         body: { config: configPayload },
       });
+
+      setFeishuSecret('');
+      setDingtalkSecret('');
+      setAmapKey('');
+      await hydratePlugins();
       setSavedSuccess(selectedPlatform);
       setTimeout(() => setSavedSuccess(null), 3000);
     } catch (err: any) {
-      setSaveError(err?.message || (language === 'zh' ? '保存连接器配置失败' : 'Failed to save connector configuration'));
+      setSaveError(err?.message || (isZh ? '保存连接器配置失败' : 'Failed to save connector configuration'));
+    } finally {
+      setIsSavingConfig(false);
     }
+  };
+
+  const secretPlaceholder = (platform: PlatformKey) => {
+    const ref = vaultRefs[platform];
+    if (ref) {
+      return isZh
+        ? `已加密托管 (${ref})，留空保持不变`
+        : `Encrypted (${ref}) · leave blank to keep`;
+    }
+    return isZh ? '请输入新密钥并存入 Vault' : 'Enter new secret to store in Vault';
   };
 
   return (
@@ -156,7 +220,6 @@ export const DomesticConnectorsView: React.FC = () => {
 
       {/* Platform Selector Tabs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {/* Feishu */}
         <button
           onClick={() => {
             setSelectedPlatform('feishu');
@@ -177,7 +240,6 @@ export const DomesticConnectorsView: React.FC = () => {
           </div>
         </button>
 
-        {/* DingTalk */}
         <button
           onClick={() => {
             setSelectedPlatform('dingtalk');
@@ -198,7 +260,6 @@ export const DomesticConnectorsView: React.FC = () => {
           </div>
         </button>
 
-        {/* WeCom */}
         <button
           onClick={() => {
             setSelectedPlatform('wecom');
@@ -219,7 +280,6 @@ export const DomesticConnectorsView: React.FC = () => {
           </div>
         </button>
 
-        {/* Amap */}
         <button
           onClick={() => setSelectedPlatform('amap')}
           className={`p-4 rounded-xl border text-left transition flex items-center gap-3 cursor-pointer shadow-sm ${
@@ -240,13 +300,12 @@ export const DomesticConnectorsView: React.FC = () => {
 
       {/* Main Workspace: Config Form + Dispatch Sandbox */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Connector Credentials & Settings */}
         <div className="lg:col-span-5 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
               <Key className="w-4 h-4 text-[#3B5F82]" />
               <h2 className="text-sm font-semibold text-slate-900">
-                {language === 'zh' ? '连接器授权凭据配置' : 'Connector Credentials'}
+                {isZh ? '连接器授权凭据配置' : 'Connector Credentials'}
               </h2>
             </div>
             <span className="text-[10px] font-mono text-[#00875A] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
@@ -264,6 +323,7 @@ export const DomesticConnectorsView: React.FC = () => {
                   type="text"
                   value={feishuWebhook}
                   onChange={(e) => setFeishuWebhook(e.target.value)}
+                  placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
@@ -276,6 +336,7 @@ export const DomesticConnectorsView: React.FC = () => {
                   type="password"
                   value={feishuSecret}
                   onChange={(e) => setFeishuSecret(e.target.value)}
+                  placeholder={secretPlaceholder('feishu')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
                 <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
@@ -295,18 +356,20 @@ export const DomesticConnectorsView: React.FC = () => {
                   type="text"
                   value={dingtalkWebhook}
                   onChange={(e) => setDingtalkWebhook(e.target.value)}
+                  placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {t.domesticSecret} (SEC... {language === 'zh' ? '加签密钥' : 'Signing Secret'})
+                  {t.domesticSecret} (SEC... {isZh ? '加签密钥' : 'Signing Secret'})
                 </label>
                 <input
                   type="password"
                   value={dingtalkSecret}
                   onChange={(e) => setDingtalkSecret(e.target.value)}
+                  placeholder={secretPlaceholder('dingtalk')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
                 <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
@@ -320,12 +383,13 @@ export const DomesticConnectorsView: React.FC = () => {
             <div className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {t.domesticWebhookUrl} ({language === 'zh' ? '带 key 参数' : 'with key parameter'})
+                  {t.domesticWebhookUrl} ({isZh ? '带 key 参数' : 'with key parameter'})
                 </label>
                 <input
                   type="text"
                   value={wecomWebhook}
                   onChange={(e) => setWecomWebhook(e.target.value)}
+                  placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
                 <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
@@ -345,6 +409,7 @@ export const DomesticConnectorsView: React.FC = () => {
                   type="password"
                   value={amapKey}
                   onChange={(e) => setAmapKey(e.target.value)}
+                  placeholder={secretPlaceholder('amap')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
                 <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
@@ -357,10 +422,11 @@ export const DomesticConnectorsView: React.FC = () => {
           <div className="pt-2">
             <button
               onClick={handleSaveConfig}
-              className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+              disabled={isSavingConfig}
+              className="w-full py-2 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-xs font-medium border border-slate-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5 text-[#3B5F82]" />
-              <span>{t.saveConnectorConfig}</span>
+              <span>{isSavingConfig ? (isZh ? '保存中...' : 'Saving...') : t.saveConnectorConfig}</span>
             </button>
             {savedSuccess && (
               <div className="mt-2 text-center text-xs text-[#00875A] flex items-center justify-center gap-1 font-medium">
@@ -371,7 +437,6 @@ export const DomesticConnectorsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Column: Dispatch Test Bench & Live Log */}
         <div className="lg:col-span-7 p-5 rounded-xl bg-white border border-slate-200 space-y-4 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
@@ -447,7 +512,6 @@ export const DomesticConnectorsView: React.FC = () => {
             <span>{isSending ? t.sending : t.btnSendDispatch}</span>
           </button>
 
-          {/* Results preview */}
           {dispatchResult && (
             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-2 font-mono">
               <div className="flex items-center justify-between border-b border-slate-200 pb-1.5 text-slate-600 font-sans">

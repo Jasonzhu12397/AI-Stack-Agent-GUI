@@ -22,22 +22,28 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: metal3-eph-cleanup-sa
+  namespace: metal3-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: capm3-target-agent-sa
   namespace: capi-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: metal3-offline-operator-role
+  name: metal3-eph-agent-role
 rules:
   - apiGroups: ["metal3.io"]
     resources: ["baremetalhosts", "baremetalhosts/status", "bmceventsubscriptions", "hostfirmwaresettings", "preprovisioningimages"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: ["cluster.x-k8s.io", "infrastructure.cluster.x-k8s.io"]
     resources: ["clusters", "machines", "machinesets", "machinedeployments", "metal3clusters", "metal3machines", "metal3machinetemplates", "metal3datas"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: [""]
-    resources: ["nodes", "pods", "secrets", "configmaps", "events", "services"]
+    resources: ["nodes", "pods", "configmaps", "events", "services"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -47,11 +53,123 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: metal3-offline-operator-role
+  name: metal3-eph-agent-role
 subjects:
   - kind: ServiceAccount
     name: metal3-eph-agent-sa
     namespace: metal3-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metal3-eph-secrets-role
+  namespace: metal3-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metal3-eph-secrets-binding
+  namespace: metal3-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metal3-eph-secrets-role
+subjects:
+  - kind: ServiceAccount
+    name: metal3-eph-agent-sa
+    namespace: metal3-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metal3-eph-cleanup-role
+  namespace: metal3-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "configmaps", "secrets", "serviceaccounts"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metal3-eph-cleanup-binding
+  namespace: metal3-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metal3-eph-cleanup-role
+subjects:
+  - kind: ServiceAccount
+    name: metal3-eph-cleanup-sa
+    namespace: metal3-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: capm3-target-agent-role
+rules:
+  - apiGroups: ["metal3.io"]
+    resources: ["baremetalhosts", "baremetalhosts/status", "bmceventsubscriptions", "hostfirmwaresettings", "preprovisioningimages"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["cluster.x-k8s.io", "infrastructure.cluster.x-k8s.io", "bootstrap.cluster.x-k8s.io", "controlplane.cluster.x-k8s.io", "ipam.metal3.io"]
+    resources: ["clusters", "machines", "machinesets", "machinedeployments", "metal3clusters", "metal3machines", "metal3machinetemplates", "metal3datatemplates", "metal3datas", "kubeadmconfigs", "kubeadmconfigtemplates", "kubeadmcontrolplanes", "ippools"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "configmaps", "events", "services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: capm3-target-agent-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: capm3-target-agent-role
+subjects:
+  - kind: ServiceAccount
+    name: capm3-target-agent-sa
+    namespace: capi-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: capm3-target-secrets-role
+  namespace: capi-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["cluster.x-k8s.io"]
+    resources: ["machines"]
+    verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: capm3-target-secrets-binding
+  namespace: capi-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: capm3-target-secrets-role
+subjects:
   - kind: ServiceAccount
     name: capm3-target-agent-sa
     namespace: capi-system

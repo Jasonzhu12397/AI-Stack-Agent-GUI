@@ -195,4 +195,15 @@ test('UserAuthService: normalizes phone & email, hashes passwords with scrypt, s
   // Revoking account immediately invalidates Bearer session
   auth.revokeAccount(otpLogin.user.id);
   assert.equal(auth.verifyBearerToken(otpLogin.token), null);
+
+  // Built-in demo/demo1234 admin login works out of the box
+  const demoLogin = auth.loginWithPassword({ identifier: 'demo', password: 'demo1234' });
+  assert.equal(demoLogin.ok, true);
+  if (!demoLogin.ok) throw new Error('expected demoLogin ok');
+  assert.equal(demoLogin.user.name, 'demo');
+  assert.equal(demoLogin.user.role, 'PLATFORM_ADMIN');
+  assert.equal(auth.verifyBearerToken(demoLogin.token)?.principal.actor_id, 'usr_demo_admin');
+
+  const demoWrongPw = auth.loginWithPassword({ identifier: 'demo', password: 'wrong' });
+  assert.equal(demoWrongPw.ok, false);
 });

@@ -102,7 +102,7 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
   // Order creation form
   const [providerId, setProviderId] = useState<PaymentProviderId>('alipay');
   const [subject, setSubject] = useState(
-    isZh ? 'AI Agent Studio 算力配额续费' : 'AI Agent Studio Compute Quota Renewal',
+    isZh ? 'Nova Atlas 算力配额续费' : 'Nova Atlas Compute Quota Renewal',
   );
   const [totalAmount, setTotalAmount] = useState('128.50');
   const [currency, setCurrency] = useState<'CNY' | 'USD' | 'EUR' | 'HKD'>('CNY');
@@ -137,8 +137,8 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ currentP
 
   useEffect(() => {
     setSubject((prev) => {
-      const zhDef = 'AI Agent Studio 算力配额续费';
-      const enDef = 'AI Agent Studio Compute Quota Renewal';
+      const zhDef = 'Nova Atlas 算力配额续费';
+      const enDef = 'Nova Atlas Compute Quota Renewal';
       if (isZh && prev === enDef) return zhDef;
       if (!isZh && prev === zhDef) return enDef;
       return prev;

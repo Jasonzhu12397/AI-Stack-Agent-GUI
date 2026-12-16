@@ -31,11 +31,13 @@ def _stop(_signum: int, _frame: object) -> None:
 def _report(root: Path) -> dict[str, object]:
     review = review_paths(root)
     performance = analyse_performance(root)
+    blocked = review.highest_severity == "error"
     return {
         "root": str(root),
         "review": [finding.__dict__ for finding in review.findings],
         "performance": [finding.as_dict() for finding in performance],
         "highest_severity": review.highest_severity,
+        "blocked": blocked,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 

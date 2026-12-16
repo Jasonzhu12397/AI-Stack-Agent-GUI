@@ -17,30 +17,30 @@ let goProcess: any = null;
 function ensureGoBackend() {
   const goBinPath = path.resolve(__dirname, 'bin/agent-studio-go-server');
   if (!fs.existsSync(goBinPath)) {
-    console.log('[AI Agent Studio] Go binary not found at', goBinPath);
+    console.log('[Nova Atlas] Go binary not found at', goBinPath);
     return;
   }
 
   try {
     fs.chmodSync(goBinPath, 0o755);
   } catch (err: any) {
-    console.warn('[AI Agent Studio] Could not chmod Go binary:', err.message);
+    console.warn('[Nova Atlas] Could not chmod Go binary:', err.message);
   }
 
   const ping = http.get(`http://127.0.0.1:${GO_PORT}/api/v1/health`, (res) => {
-    console.log(`[AI Agent Studio] Native Go Backend active and responding on port ${GO_PORT}`);
+    console.log(`[Nova Atlas] Native Go Backend active and responding on port ${GO_PORT}`);
   });
   ping.on('error', () => {
-    console.log(`[AI Agent Studio] Starting Native Go Backend process on port ${GO_PORT}...`);
+    console.log(`[Nova Atlas] Starting Native Go Backend process on port ${GO_PORT}...`);
     goProcess = spawn(goBinPath, [], {
       env: { ...process.env, PORT: String(GO_PORT) },
       stdio: 'inherit',
     });
     goProcess.on('error', (err: any) => {
-      console.error('[AI Agent Studio] Failed to start Go binary:', err.message);
+      console.error('[Nova Atlas] Failed to start Go binary:', err.message);
     });
     goProcess.on('exit', (code: any) => {
-      console.log(`[AI Agent Studio] Go backend process exited with code ${code}`);
+      console.log(`[Nova Atlas] Go backend process exited with code ${code}`);
       goProcess = null;
       setTimeout(ensureGoBackend, 2000);
     });
@@ -177,7 +177,7 @@ async function startServer() {
       });
 
       proxyReq.on('error', (err) => {
-        console.warn(`[AI Agent Studio Proxy] Communicating with Go port ${GO_PORT}: ${err.message}. Routing to control plane.`);
+        console.warn(`[Nova Atlas Proxy] Communicating with Go port ${GO_PORT}: ${err.message}. Routing to control plane.`);
         fallbackToApiRouter();
       });
 
@@ -225,12 +225,12 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[AI Agent Studio Control Plane] running at http://0.0.0.0:${PORT}`);
-    console.log(`[AI Agent Studio Control Plane] Health check: http://0.0.0.0:${PORT}/api/v1/health`);
+    console.log(`[Nova Atlas Control Plane] running at http://0.0.0.0:${PORT}`);
+    console.log(`[Nova Atlas Control Plane] Health check: http://0.0.0.0:${PORT}/api/v1/health`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('[AI Agent Studio] Failed to start server:', err);
+  console.error('[Nova Atlas] Failed to start server:', err);
   process.exit(1);
 });

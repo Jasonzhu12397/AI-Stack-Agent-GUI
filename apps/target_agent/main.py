@@ -2345,7 +2345,7 @@ def execute(
                 verify_write_permissions(
                     "cluster.scale",
                     runner=_kubectl,
-                    namespace=payload.get("target_namespace"),
+                    namespace=payload.get("target_namespace") or "default",
                     lease_lost_event=lease_lost_event,
                 )
             result = execute_cluster_scale(
@@ -2370,7 +2370,7 @@ def execute(
         except (HandoffError, WritePermissionError, TypeError, AttributeError) as exc:
             return {
                 "status": "blocked",
-                "error_code": str(exc) or "CLUSTER_SCALE_FAILED",
+                "error_code": getattr(exc, "code", str(exc) or "CLUSTER_SCALE_FAILED"),
                 "output": {},
                 "side_effects": getattr(exc, "side_effects", False),
             }

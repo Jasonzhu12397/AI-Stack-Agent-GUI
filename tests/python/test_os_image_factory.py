@@ -106,7 +106,9 @@ def test_images_manifest_keeps_every_os_binary_locked() -> None:
         assert binaries[name]["url"].startswith("https://")
 
 
-def test_asset_sources_prefer_internal_mirror_then_external(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_asset_sources_prefer_internal_mirror_then_external(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("OFFLINE_ASSET_INTERNAL_BASE", "https://mirror.local/offline")
     monkeypatch.setenv(
         "OFFLINE_ASSET_MIRROR_MAP",

@@ -1,5 +1,5 @@
 # =========================================================================
-# AI Agent Studio - 100% Pure Golang Production Containerfile
+# Nova Atlas - 100% Pure Golang Production Containerfile
 # Base: Golang 1.22 Alpine -> Alpine 3.19 (Static Binary < 20MB)
 # =========================================================================
 

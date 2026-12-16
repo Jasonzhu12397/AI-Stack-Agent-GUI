@@ -9,13 +9,13 @@ cluster, deployment and target-agent.
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from collections.abc import Callable
 from typing import Any
 
 from packages.agent_contracts.cluster_scale import (
-    ACTION,
     ClusterScaleError,
     simulation_plan,
     validate_request,
@@ -46,7 +46,16 @@ def _run(
         raise ClusterScaleExecutionError(
             "CLUSTER_SCALE_COMMAND_LEASE_LOST", "The command lease was lost."
         )
-    result = runner(arguments, timeout=timeout, max_output_bytes=4 * 1024 * 1024)
+    kwargs: dict[str, Any] = {"timeout": timeout, "max_output_bytes": 4 * 1024 * 1024}
+    try:
+        params = inspect.signature(runner).parameters
+        if "lease_lost_event" in params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        ):
+            kwargs["lease_lost_event"] = lease_lost_event
+    except (TypeError, ValueError):
+        pass
+    result = runner(arguments, **kwargs)
     if result.get("available") is True:
         return result
     error = result.get("error")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -84,17 +85,46 @@ def _namespace_args(resource: str, namespace: str) -> list[str]:
     return ["--namespace", namespace]
 
 
+def _invoke_runner(
+    runner: Callable[..., dict[str, Any]],
+    arguments: list[str],
+    *,
+    kubeconfig: str,
+    timeout: int,
+    lease_lost_event: Any = None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "timeout": timeout,
+        "max_output_bytes": MAX_INVENTORY_BYTES,
+        "kubeconfig": kubeconfig,
+    }
+    try:
+        parameters = inspect.signature(runner).parameters
+        if "lease_lost_event" in parameters or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in parameters.values()
+        ):
+            kwargs["lease_lost_event"] = lease_lost_event
+    except (TypeError, ValueError):
+        pass
+    return runner(arguments, **kwargs)
+
+
 def _run(
     runner: Callable[..., dict[str, Any]],
     arguments: list[str],
     kubeconfig: str,
     timeout: int = 60,
+    lease_lost_event: Any = None,
 ) -> dict[str, Any]:
-    result = runner(
+    if lease_lost_event is not None and lease_lost_event.is_set():
+        raise EphCleanupError("EPH_CLEANUP_COMMAND_LEASE_LOST")
+    result = _invoke_runner(
+        runner,
         arguments,
-        timeout=timeout,
-        max_output_bytes=MAX_INVENTORY_BYTES,
         kubeconfig=kubeconfig,
+        timeout=timeout,
+        lease_lost_event=lease_lost_event,
     )
     if not isinstance(result, dict) or result.get("available") is not True:
         raise EphCleanupError("EPH_CLEANUP_SOURCE_API_OPERATION_FAILED")
@@ -152,6 +182,7 @@ def execute_eph_cleanup(
                     "json",
                 ],
                 source_kubeconfig,
+                lease_lost_event=lease_lost_event,
             )
             try:
                 document = json.loads(result.get("stdout", ""))
@@ -230,7 +261,8 @@ def execute_eph_cleanup(
                 "--ignore-not-found=true",
                 f"--preconditions=uid={item['uid']}",
             ]
-            current_result = runner(
+            current_result = _invoke_runner(
+                runner,
                 [
                     "get",
                     item["resource"],
@@ -240,8 +272,8 @@ def execute_eph_cleanup(
                     "json",
                 ],
                 timeout=30,
-                max_output_bytes=MAX_INVENTORY_BYTES,
                 kubeconfig=source_kubeconfig,
+                lease_lost_event=lease_lost_event,
             )
             if current_result.get("available") is True:
                 try:
@@ -269,8 +301,15 @@ def execute_eph_cleanup(
             ):
                 raise EphCleanupError("EPH_CLEANUP_RESOURCE_PREDELETE_OBSERVATION_FAILED")
             side_effects = True
-            _run(runner, arguments, source_kubeconfig, timeout=150)
-            verify = runner(
+            _run(
+                runner,
+                arguments,
+                source_kubeconfig,
+                timeout=150,
+                lease_lost_event=lease_lost_event,
+            )
+            verify = _invoke_runner(
+                runner,
                 [
                     "get",
                     item["resource"],
@@ -280,8 +319,8 @@ def execute_eph_cleanup(
                     "json",
                 ],
                 timeout=30,
-                max_output_bytes=MAX_INVENTORY_BYTES,
                 kubeconfig=source_kubeconfig,
+                lease_lost_event=lease_lost_event,
             )
             if verify.get("available") is True:
                 try:
@@ -324,6 +363,7 @@ def execute_eph_cleanup(
                         "json",
                     ],
                     source_kubeconfig,
+                    lease_lost_event=lease_lost_event,
                 )
                 try:
                     document = json.loads(result.get("stdout", ""))

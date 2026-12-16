@@ -190,7 +190,8 @@ def render_capi_metal3_manifests(cluster_spec: Any) -> list[dict[str, Any]]:
         ipaddress.ip_address(endpoint)
     except ValueError:
         if not re.fullmatch(
-            r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*",
+            r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)"
+            r"(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*",
             endpoint,
         ):
             raise Metal3SkillError("CAPI_CONTROL_PLANE_ENDPOINT_INVALID") from None

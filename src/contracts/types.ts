@@ -1,5 +1,5 @@
 /**
- * Core Architecture & Domain Contracts for AI Agent Studio
+ * Core Architecture & Domain Contracts for Nova Atlas
  * Aligned with docs/architecture-baseline.md & docs/vibe-coding.md
  */
 

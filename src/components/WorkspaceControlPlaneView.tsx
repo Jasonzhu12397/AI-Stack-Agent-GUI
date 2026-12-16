@@ -105,7 +105,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
 
   const subtabs = [
     { id: 'dashboard', label: isZh ? '工作台总览' : 'Overview' },
-    { id: 'agents', label: isZh ? '智能体编排' : 'Agent Studio' },
+    { id: 'agents', label: isZh ? '智能体编排' : 'Agent Factory' },
     { id: 'workflows', label: isZh ? '工作流 DAG' : 'Workflow DAG' },
     { id: 'metal3', label: isZh ? 'Metal3 裸金属与 EPH' : 'Metal3 BareMetal & EPH' },
     { id: 'metal3-images', label: isZh ? '镜像中心 (K8s·Pod·VM)' : 'Image Center (K8s·Pod·VM)' },

@@ -551,21 +551,36 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthSucce
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-700 font-medium mb-1">{isZh ? '手机号码或电子邮箱' : 'Phone or Email'}</label>
+                  <label htmlFor="auth-identifier" className="block text-xs text-slate-700 font-medium mb-1">
+                    {loginMethod === 'password'
+                      ? (isZh ? '账号 / 手机号码 / 电子邮箱' : 'Username, Phone, or Email')
+                      : (isZh ? '手机号码或电子邮箱' : 'Phone or Email')}
+                  </label>
                   <input
+                    id="auth-identifier"
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="13800138000 / +86... / name@example.com"
+                    placeholder={
+                      loginMethod === 'password'
+                        ? 'demo / 13800138000 / name@example.com'
+                        : '13800138000 / +86... / name@example.com'
+                    }
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                   />
+                  {loginMethod === 'password' && (
+                    <p className="mt-1 text-[11px] text-slate-500 font-mono">
+                      {isZh ? '默认管理员账号：demo / 密码：demo1234' : 'Default demo account: demo / demo1234'}
+                    </p>
+                  )}
                 </div>
 
                 {loginMethod === 'password' ? (
                   <div>
-                    <label className="block text-xs text-slate-700 font-medium mb-1">{isZh ? '登录密码' : 'Password'}</label>
+                    <label htmlFor="auth-password" className="block text-xs text-slate-700 font-medium mb-1">{isZh ? '登录密码' : 'Password'}</label>
                     <input
+                      id="auth-password"
                       type="password"
                       required
                       value={password}

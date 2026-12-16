@@ -1,7 +1,7 @@
 version: '3.8'
 
 services:
-  # 1. AI Agent Studio Control Plane Backend
+  # 1. Nova Atlas Control Plane Backend
   agent-studio-backend:
     build:
       context: .

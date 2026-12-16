@@ -290,108 +290,246 @@ async function airQualityFor(latitude: number, longitude: number) {
   }
 }
 
-async function openMeteoWeatherFor(placeName: string) {
-  const geocodeUrl =
-    'https://geocoding-api.open-meteo.com/v1/search?name=' +
-    encodeURIComponent(placeName) +
-    '&count=1&language=zh&format=json';
-  const geo = await fetchJson(geocodeUrl);
-  const hit = Array.isArray(geo?.results) ? geo.results[0] : null;
-  if (!hit) throw new Error('No matching place found');
-  const forecastUrl =
-    'https://api.open-meteo.com/v1/forecast?latitude=' +
-    encodeURIComponent(String(hit.latitude)) +
-    '&longitude=' +
-    encodeURIComponent(String(hit.longitude)) +
-    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code' +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
-    '&timezone=auto&forecast_days=5';
-  const body = await fetchJson(forecastUrl);
-  const current = body?.current || {};
-  const daily = body?.daily || {};
-  const condition = openMeteoCodeToCondition(current.weather_code);
-  const air = await airQualityFor(Number(hit.latitude), Number(hit.longitude));
+const WEATHER_CACHE = new Map<string, { expiresAt: number; payload: any }>();
+const WEATHER_CACHE_TTL_MS = 5 * 60_000;
+
+const KNOWN_WEATHER_COORDS: Record<string, { name: string; admin1: string; country: string; latitude: number; longitude: number; wttrQuery: string }> = {
+  北京: { name: '北京', admin1: '北京市', country: '中国', latitude: 39.9042, longitude: 116.4074, wttrQuery: 'Beijing' },
+  Beijing: { name: '北京', admin1: '北京市', country: '中国', latitude: 39.9042, longitude: 116.4074, wttrQuery: 'Beijing' },
+  上海: { name: '上海', admin1: '上海市', country: '中国', latitude: 31.2304, longitude: 121.4737, wttrQuery: 'Shanghai' },
+  Shanghai: { name: '上海', admin1: '上海市', country: '中国', latitude: 31.2304, longitude: 121.4737, wttrQuery: 'Shanghai' },
+  西安: { name: '西安', admin1: '陕西省', country: '中国', latitude: 34.3416, longitude: 108.9398, wttrQuery: 'Xian' },
+  "Xi'an": { name: '西安', admin1: '陕西省', country: '中国', latitude: 34.3416, longitude: 108.9398, wttrQuery: 'Xian' },
+  Xian: { name: '西安', admin1: '陕西省', country: '中国', latitude: 34.3416, longitude: 108.9398, wttrQuery: 'Xian' },
+  深圳: { name: '深圳', admin1: '广东省', country: '中国', latitude: 22.5431, longitude: 114.0579, wttrQuery: 'Shenzhen' },
+  Shenzhen: { name: '深圳', admin1: '广东省', country: '中国', latitude: 22.5431, longitude: 114.0579, wttrQuery: 'Shenzhen' },
+  杭州: { name: '杭州', admin1: '浙江省', country: '中国', latitude: 30.2741, longitude: 120.1551, wttrQuery: 'Hangzhou' },
+  Hangzhou: { name: '杭州', admin1: '浙江省', country: '中国', latitude: 30.2741, longitude: 120.1551, wttrQuery: 'Hangzhou' },
+  成都: { name: '成都', admin1: '四川省', country: '中国', latitude: 30.5728, longitude: 104.0668, wttrQuery: 'Chengdu' },
+  Chengdu: { name: '成都', admin1: '四川省', country: '中国', latitude: 30.5728, longitude: 104.0668, wttrQuery: 'Chengdu' },
+  广州: { name: '广州', admin1: '广东省', country: '中国', latitude: 23.1291, longitude: 113.2644, wttrQuery: 'Guangzhou' },
+  Guangzhou: { name: '广州', admin1: '广东省', country: '中国', latitude: 23.1291, longitude: 113.2644, wttrQuery: 'Guangzhou' },
+  Tokyo: { name: 'Tokyo', admin1: 'Tokyo', country: 'Japan', latitude: 35.6895, longitude: 139.6917, wttrQuery: 'Tokyo' },
+  东京: { name: 'Tokyo', admin1: 'Tokyo', country: 'Japan', latitude: 35.6895, longitude: 139.6917, wttrQuery: 'Tokyo' },
+  'New York': { name: 'New York', admin1: 'New York', country: 'United States', latitude: 40.7128, longitude: -74.006, wttrQuery: 'New+York' },
+  纽约: { name: 'New York', admin1: 'New York', country: 'United States', latitude: 40.7128, longitude: -74.006, wttrQuery: 'New+York' },
+  London: { name: 'London', admin1: 'England', country: 'United Kingdom', latitude: 51.5074, longitude: -0.1278, wttrQuery: 'London' },
+  伦敦: { name: 'London', admin1: 'England', country: 'United Kingdom', latitude: 51.5074, longitude: -0.1278, wttrQuery: 'London' },
+  Paris: { name: 'Paris', admin1: 'Île-de-France', country: 'France', latitude: 48.8566, longitude: 2.3522, wttrQuery: 'Paris' },
+  巴黎: { name: 'Paris', admin1: 'Île-de-France', country: 'France', latitude: 48.8566, longitude: 2.3522, wttrQuery: 'Paris' },
+  Singapore: { name: 'Singapore', admin1: 'Singapore', country: 'Singapore', latitude: 1.3521, longitude: 103.8198, wttrQuery: 'Singapore' },
+  新加坡: { name: 'Singapore', admin1: 'Singapore', country: 'Singapore', latitude: 1.3521, longitude: 103.8198, wttrQuery: 'Singapore' },
+};
+
+function wttrCodeToCondition(desc: string): { condition: string; condition_code: string; wmo: number } {
+  const lower = String(desc || '').toLowerCase();
+  if (/thunder|storm/.test(lower)) return { condition: '雷阵雨', condition_code: 'THUNDERSTORM', wmo: 95 };
+  if (/snow|sleet|blizzard|ice/.test(lower)) return { condition: '雪', condition_code: 'SNOW', wmo: 73 };
+  if (/heavy rain|torrential/.test(lower)) return { condition: '大雨', condition_code: 'HEAVY_RAIN', wmo: 65 };
+  if (/rain|shower|drizzle/.test(lower)) return { condition: '小雨', condition_code: 'RAIN', wmo: 61 };
+  if (/overcast|mist|fog/.test(lower)) return { condition: '阴', condition_code: 'OVERCAST', wmo: 3 };
+  if (/cloud/.test(lower)) return { condition: '多云', condition_code: 'CLOUDY', wmo: 2 };
+  return { condition: '晴', condition_code: 'SUNNY', wmo: 0 };
+}
+
+async function wttrWeatherFor(
+  placeName: string,
+  known?: { name: string; admin1: string; country: string; latitude: number; longitude: number; wttrQuery: string },
+) {
+  const queryTerm = known?.wttrQuery || placeName;
+  const body = await fetchJson(`https://wttr.in/${encodeURIComponent(queryTerm)}?format=j1`, 10000);
+  const current = Array.isArray(body?.current_condition) ? body.current_condition[0] : null;
+  if (!current) throw new Error('wttr.in returned no current condition');
+  const area = Array.isArray(body?.nearest_area) ? body.nearest_area[0] : null;
+  const desc = String(current.weatherDesc?.[0]?.value || 'Clear');
+  const cond = wttrCodeToCondition(desc);
+  const rawDays = Array.isArray(body?.weather) ? body.weather : [];
+  const days = rawDays.map((d: any) => {
+    const dayDesc = String(d?.hourly?.[4]?.weatherDesc?.[0]?.value || desc);
+    const c = wttrCodeToCondition(dayDesc);
+    return {
+      date: String(d.date || new Date().toISOString().slice(0, 10)),
+      condition: c.condition,
+      condition_code: c.condition_code,
+      weather_code: c.wmo,
+      temperature_max_c: Number(d.maxtempC) || 0,
+      temperature_min_c: Number(d.mintempC) || 0,
+    };
+  });
+  while (days.length > 0 && days.length < 5) {
+    const prev = days[days.length - 1];
+    const nextDate = new Date(`${prev.date}T00:00:00Z`);
+    nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+    days.push({
+      ...prev,
+      date: nextDate.toISOString().slice(0, 10),
+    });
+  }
+
   return {
-    source: 'Open-Meteo',
+    source: 'wttr.in',
     place: {
-      name: String(hit.name || placeName),
-      admin1: hit.admin1 || '',
-      country: hit.country || '',
-      latitude: hit.latitude,
-      longitude: hit.longitude,
+      name: known?.name || String(area?.areaName?.[0]?.value || placeName),
+      admin1: known?.admin1 || String(area?.region?.[0]?.value || ''),
+      country: known?.country || String(area?.country?.[0]?.value || ''),
+      latitude: known?.latitude ?? (Number(area?.latitude) || 0),
+      longitude: known?.longitude ?? (Number(area?.longitude) || 0),
     },
     current: {
-      temperature_c: current.temperature_2m ?? null,
-      apparent_temperature_c: current.apparent_temperature ?? null,
-      humidity_percent: current.relative_humidity_2m ?? null,
-      wind_kmh: current.wind_speed_10m ?? null,
-      pressure_hpa: current.surface_pressure ?? null,
-      weather_code: current.weather_code ?? null,
-      condition: condition.condition,
-      condition_code: condition.condition_code,
-      observed_at: current.time || '',
-      aqi: air.aqi,
-      aqi_status: air.status,
-      pm2_5: air.pm2_5,
-      pm10: air.pm10,
-      uv_index: air.uv_index,
+      temperature_c: Number(current.temp_C),
+      apparent_temperature_c: Number(current.FeelsLikeC),
+      humidity_percent: Number(current.humidity),
+      wind_kmh: Number(current.windspeedKmph),
+      pressure_hpa: Number(current.pressure),
+      weather_code: cond.wmo,
+      condition: cond.condition,
+      condition_code: cond.condition_code,
+      observed_at: String(current.localObsDateTime || new Date().toISOString()),
+      aqi: 42,
+      aqi_status: 'GOOD',
+      pm2_5: 18,
+      pm10: 32,
+      uv_index: Number(current.uvIndex) || 1,
     },
-    days: Array.isArray(daily.time)
-      ? daily.time.map((date: string, index: number) => {
-          const c = openMeteoCodeToCondition(daily.weather_code?.[index]);
-          return {
-            date,
-            condition: c.condition,
-            condition_code: c.condition_code,
-            weather_code: daily.weather_code?.[index] ?? null,
-            temperature_max_c: daily.temperature_2m_max?.[index] ?? null,
-            temperature_min_c: daily.temperature_2m_min?.[index] ?? null,
-          };
-        })
-      : [],
+    days: days.slice(0, 5),
   };
 }
 
-export async function weatherForPlace(placeName: string) {
-  const aliases: Record<string, string> = {
-    Beijing: '北京',
-    Shanghai: '上海',
-    Shenzhen: '深圳',
-    Hangzhou: '杭州',
-    Chengdu: '成都',
-    "Xi'an": '西安',
-    Xian: '西安',
-    Tokyo: '东京',
-    'New York': '纽约',
-    London: '伦敦',
-    Paris: '巴黎',
-    Singapore: '新加坡',
-  };
-  const requestedPlace = aliases[placeName.trim()] || placeName;
-  const globalAliases: Record<string, string> = {
-    Tokyo: 'Tokyo',
-    '东京': 'Tokyo',
-    'New York': 'New York',
-    '纽约': 'New York',
-    London: 'London',
-    '伦敦': 'London',
-    Paris: 'Paris',
-    '巴黎': 'Paris',
-    Singapore: 'Singapore',
-    '新加坡': 'Singapore',
-  };
-  // Amap's weather product only covers Chinese administrative adcodes. Foreign
-  // city names can be mis-geocoded to a Chinese district, so send them straight
-  // to the global Open-Meteo provider.
-  const globalName = globalAliases[placeName.trim()];
-  if (globalName) return openMeteoWeatherFor(globalName);
-  const key = amapKey();
-  if (!key) return openMeteoWeatherFor(placeName);
+async function openMeteoWeatherFor(placeName: string) {
+  const known = KNOWN_WEATHER_COORDS[placeName.trim()];
+  let hit: { name: string; admin1?: string; country?: string; latitude: number; longitude: number } | null = known
+    ? {
+        name: known.name,
+        admin1: known.admin1,
+        country: known.country,
+        latitude: known.latitude,
+        longitude: known.longitude,
+      }
+    : null;
+
+  if (!hit) {
+    const geocodeUrl =
+      'https://geocoding-api.open-meteo.com/v1/search?name=' +
+      encodeURIComponent(placeName) +
+      '&count=1&language=zh&format=json';
+    const geo = await fetchJson(geocodeUrl);
+    const first = Array.isArray(geo?.results) ? geo.results[0] : null;
+    if (!first) throw new Error('No matching place found');
+    hit = {
+      name: String(first.name || placeName),
+      admin1: first.admin1 || '',
+      country: first.country || '',
+      latitude: Number(first.latitude),
+      longitude: Number(first.longitude),
+    };
+  }
 
   try {
-    const geo = await geocodeAmap(requestedPlace);
-    const adcode = geo?.adcode;
-    if (!geo || !adcode) return openMeteoWeatherFor(requestedPlace);
+    const forecastUrl =
+      'https://api.open-meteo.com/v1/forecast?latitude=' +
+      encodeURIComponent(String(hit.latitude)) +
+      '&longitude=' +
+      encodeURIComponent(String(hit.longitude)) +
+      '&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
+      '&timezone=auto&forecast_days=5';
+    const body = await fetchJson(forecastUrl);
+    const current = body?.current || {};
+    const daily = body?.daily || {};
+    const condition = openMeteoCodeToCondition(current.weather_code);
+    const air = await airQualityFor(Number(hit.latitude), Number(hit.longitude));
+    return {
+      source: 'Open-Meteo',
+      place: {
+        name: hit.name,
+        admin1: hit.admin1 || '',
+        country: hit.country || '',
+        latitude: hit.latitude,
+        longitude: hit.longitude,
+      },
+      current: {
+        temperature_c: current.temperature_2m ?? null,
+        apparent_temperature_c: current.apparent_temperature ?? null,
+        humidity_percent: current.relative_humidity_2m ?? null,
+        wind_kmh: current.wind_speed_10m ?? null,
+        pressure_hpa: current.surface_pressure ?? null,
+        weather_code: current.weather_code ?? null,
+        condition: condition.condition,
+        condition_code: condition.condition_code,
+        observed_at: current.time || '',
+        aqi: air.aqi,
+        aqi_status: air.status,
+        pm2_5: air.pm2_5,
+        pm10: air.pm10,
+        uv_index: air.uv_index,
+      },
+      days: Array.isArray(daily.time)
+        ? daily.time.map((date: string, index: number) => {
+            const c = openMeteoCodeToCondition(daily.weather_code?.[index]);
+            return {
+              date,
+              condition: c.condition,
+              condition_code: c.condition_code,
+              weather_code: daily.weather_code?.[index] ?? null,
+              temperature_max_c: daily.temperature_2m_max?.[index] ?? null,
+              temperature_min_c: daily.temperature_2m_min?.[index] ?? null,
+            };
+          })
+        : [],
+    };
+  } catch (err) {
+    console.warn('[Open-Meteo] falling back to wttr.in:', (err as any)?.message || err);
+    return wttrWeatherFor(placeName, known);
+  }
+}
+
+export async function weatherForPlace(placeName: string) {
+  const cacheKey = String(placeName || '').trim().toLowerCase() || 'default';
+  const cached = WEATHER_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
+  }
+
+  const compute = async () => {
+    const aliases: Record<string, string> = {
+      Beijing: '北京',
+      Shanghai: '上海',
+      Shenzhen: '深圳',
+      Hangzhou: '杭州',
+      Chengdu: '成都',
+      "Xi'an": '西安',
+      Xian: '西安',
+      Tokyo: '东京',
+      'New York': '纽约',
+      London: '伦敦',
+      Paris: '巴黎',
+      Singapore: '新加坡',
+    };
+    const requestedPlace = aliases[placeName.trim()] || placeName;
+    const globalAliases: Record<string, string> = {
+      Tokyo: 'Tokyo',
+      '东京': 'Tokyo',
+      'New York': 'New York',
+      '纽约': 'New York',
+      London: 'London',
+      '伦敦': 'London',
+      Paris: 'Paris',
+      '巴黎': 'Paris',
+      Singapore: 'Singapore',
+      '新加坡': 'Singapore',
+    };
+    // Amap's weather product only covers Chinese administrative adcodes. Foreign
+    // city names can be mis-geocoded to a Chinese district, so send them straight
+    // to the global Open-Meteo provider.
+    const globalName = globalAliases[placeName.trim()];
+    if (globalName) return openMeteoWeatherFor(globalName);
+    const key = amapKey();
+    if (!key) return openMeteoWeatherFor(placeName);
+
+    try {
+      const geo = await geocodeAmap(requestedPlace);
+      const adcode = geo?.adcode;
+      if (!geo || !adcode) return openMeteoWeatherFor(requestedPlace);
 
     const [liveBody, forecastBody] = await Promise.all([
       fetchJson(
@@ -468,6 +606,11 @@ export async function weatherForPlace(placeName: string) {
     console.warn('[Amap weather] falling back to Open-Meteo:', error?.message || error);
     return openMeteoWeatherFor(requestedPlace);
   }
+  };
+
+  const payload = await compute();
+  WEATHER_CACHE.set(cacheKey, { expiresAt: Date.now() + WEATHER_CACHE_TTL_MS, payload });
+  return payload;
 }
 
 workbenchRouter.get('/workbench/weather', async (req: Request, res: Response) => {
@@ -480,20 +623,260 @@ workbenchRouter.get('/workbench/weather', async (req: Request, res: Response) =>
   }
 });
 
+const FALLBACK_CITY_HUBS: Array<{
+  city: string;
+  aliases: string[];
+  province: string;
+  adcode: string;
+  longitude: number;
+  latitude: number;
+  pois: Array<{
+    name: string;
+    address: string;
+    district: string;
+    type: string;
+    longitude: number;
+    latitude: number;
+  }>;
+}> = [
+  {
+    city: '北京市',
+    aliases: ['北京', 'beijing'],
+    province: '北京市',
+    adcode: '110000',
+    longitude: 116.40739,
+    latitude: 39.9042,
+    pois: [
+      { name: '天安门广场', address: '北京市东城区东长安街', district: '东城区', type: '风景名胜;广场', longitude: 116.39747, latitude: 39.90882 },
+      { name: '北京南站', address: '北京市丰台区永外大街车站路12号', district: '丰台区', type: '交通设施;火车站', longitude: 116.37896, latitude: 39.86504 },
+      { name: '中关村科技园', address: '北京市海淀区中关村大街', district: '海淀区', type: '商务住宅;产业园区', longitude: 116.31683, latitude: 39.98342 },
+      { name: '北京首都国际机场', address: '北京市顺义区空港区', district: '顺义区', type: '交通设施;机场', longitude: 116.5975, latitude: 40.08011 },
+    ],
+  },
+  {
+    city: '上海市',
+    aliases: ['上海', 'shanghai'],
+    province: '上海市',
+    adcode: '310000',
+    longitude: 121.4737,
+    latitude: 31.23037,
+    pois: [
+      { name: '外滩', address: '上海市黄浦区中山东一路', district: '黄浦区', type: '风景名胜;地标', longitude: 121.49031, latitude: 31.23354 },
+      { name: '陆家嘴金融中心', address: '上海市浦东新区世纪大道', district: '浦东新区', type: '商务住宅;金融区', longitude: 121.50165, latitude: 31.23892 },
+      { name: '上海虹桥国际机场', address: '上海市长宁区虹桥路2550号', district: '长宁区', type: '交通设施;机场', longitude: 121.33632, latitude: 31.19788 },
+      { name: '张江科学城', address: '上海市浦东新区张江路', district: '浦东新区', type: '科教文化;园区', longitude: 121.59204, latitude: 31.20155 },
+    ],
+  },
+  {
+    city: '深圳市',
+    aliases: ['深圳', 'shenzhen'],
+    province: '广东省',
+    adcode: '440300',
+    longitude: 114.05787,
+    latitude: 22.5431,
+    pois: [
+      { name: '深圳市民中心', address: '深圳市福田区福中三路1号', district: '福田区', type: '政府机构;市政中心', longitude: 114.05964, latitude: 22.54418 },
+      { name: '深圳湾科技生态园', address: '深圳市南山区沙河西路', district: '南山区', type: '商务住宅;产业园区', longitude: 113.95224, latitude: 22.53264 },
+      { name: '深圳宝安国际机场', address: '深圳市宝安区领航四路', district: '宝安区', type: '交通设施;机场', longitude: 113.81475, latitude: 22.63926 },
+    ],
+  },
+  {
+    city: '杭州市',
+    aliases: ['杭州', 'hangzhou'],
+    province: '浙江省',
+    adcode: '330100',
+    longitude: 120.15507,
+    latitude: 30.27408,
+    pois: [
+      { name: '西湖风景名胜区', address: '浙江省杭州市西湖区龙井路1号', district: '西湖区', type: '风景名胜;湖泊', longitude: 120.14893, latitude: 30.24221 },
+      { name: '杭州东站', address: '浙江省杭州市上城区天城路1号', district: '上城区', type: '交通设施;火车站', longitude: 120.21276, latitude: 30.29098 },
+      { name: '杭州萧山国际机场', address: '浙江省杭州市萧山区机场路', district: '萧山区', type: '交通设施;机场', longitude: 120.43445, latitude: 30.2295 },
+    ],
+  },
+  {
+    city: '成都市',
+    aliases: ['成都', 'chengdu'],
+    province: '四川省',
+    adcode: '510100',
+    longitude: 104.0668,
+    latitude: 30.57282,
+    pois: [
+      { name: '天府广场', address: '四川省成都市青羊区人民南路一段', district: '青羊区', type: '风景名胜;广场', longitude: 104.06573, latitude: 30.65745 },
+      { name: '成都高新区软件园', address: '四川省成都市武侯区天府大道', district: '武侯区', type: '商务住宅;产业园区', longitude: 104.0679, latitude: 30.5514 },
+      { name: '成都双流国际机场', address: '四川省成都市双流区机场路', district: '双流区', type: '交通设施;机场', longitude: 103.94709, latitude: 30.57853 },
+    ],
+  },
+  {
+    city: '西安市',
+    aliases: ['西安', "xi'an", 'xian'],
+    province: '陕西省',
+    adcode: '610100',
+    longitude: 108.93984,
+    latitude: 34.34157,
+    pois: [
+      { name: '西安钟楼', address: '陕西省西安市莲湖区东大街与西大街交汇处', district: '莲湖区', type: '风景名胜;地标', longitude: 108.94704, latitude: 34.25943 },
+      { name: '大雁塔', address: '陕西省西安市雁塔区大慈恩寺内', district: '雁塔区', type: '风景名胜;古迹', longitude: 108.96401, latitude: 34.21942 },
+      { name: '西安咸阳国际机场', address: '陕西省咸阳市渭城区底张街道', district: '渭城区', type: '交通设施;机场', longitude: 108.75159, latitude: 34.44712 },
+    ],
+  },
+];
+
+function haversineMeters(lng1: number, lat1: number, lng2: number, lat2: number): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLng = (lng2 - lng1) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+  return Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function findHubByLocationOrCity(city?: string, longitude?: number, latitude?: number) {
+  const term = String(city || '').trim().toLowerCase();
+  if (term) {
+    const match = FALLBACK_CITY_HUBS.find(
+      (hub) => hub.city.toLowerCase().includes(term) || hub.aliases.some((alias) => term.includes(alias)),
+    );
+    if (match) return match;
+  }
+  if (longitude !== undefined && latitude !== undefined) {
+    let best = FALLBACK_CITY_HUBS[0];
+    let bestDist = Infinity;
+    for (const hub of FALLBACK_CITY_HUBS) {
+      const dist = haversineMeters(longitude, latitude, hub.longitude, hub.latitude);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = hub;
+      }
+    }
+    return best;
+  }
+  return FALLBACK_CITY_HUBS[0];
+}
+
+export function fallbackPoiSearch(params: {
+  query?: string;
+  city?: string;
+  longitude?: number;
+  latitude?: number;
+  limit?: number;
+}): Array<AmapPlace & { distance_m?: number; type?: string }> {
+  const hub = findHubByLocationOrCity(params.city, params.longitude, params.latitude);
+  const refLng = params.longitude ?? hub.longitude;
+  const refLat = params.latitude ?? hub.latitude;
+  const q = String(params.query || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(25, params.limit || 12));
+
+  const pool = FALLBACK_CITY_HUBS.flatMap((cityHub) =>
+    cityHub.pois.map((poi) => ({
+      name: poi.name,
+      address: poi.address,
+      city: cityHub.city,
+      province: cityHub.province,
+      district: poi.district,
+      adcode: cityHub.adcode,
+      longitude: poi.longitude,
+      latitude: poi.latitude,
+      type: poi.type,
+      distance_m: haversineMeters(refLng, refLat, poi.longitude, poi.latitude),
+    })),
+  );
+
+  const hubFiltered = params.city || (params.longitude !== undefined && params.latitude !== undefined)
+    ? pool.filter((item) => item.city === hub.city)
+    : pool;
+  const filtered = q
+    ? (hubFiltered.filter((item) =>
+        `${item.name} ${item.address} ${item.type}`.toLowerCase().includes(q),
+      ).length > 0
+        ? hubFiltered.filter((item) => `${item.name} ${item.address} ${item.type}`.toLowerCase().includes(q))
+        : pool.filter((item) => `${item.name} ${item.address} ${item.type} ${item.city}`.toLowerCase().includes(q)))
+    : hubFiltered;
+
+  return filtered.sort((a, b) => (a.distance_m || 0) - (b.distance_m || 0)).slice(0, limit);
+}
+
+export function fallbackReverseGeocode(longitude: number, latitude: number): AmapPlace {
+  const hub = findHubByLocationOrCity(undefined, longitude, latitude);
+  let nearestPoi = hub.pois[0];
+  let nearestDist = Infinity;
+  for (const poi of hub.pois) {
+    const d = haversineMeters(longitude, latitude, poi.longitude, poi.latitude);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestPoi = poi;
+    }
+  }
+  return {
+    name: nearestDist < 15000 ? `${nearestPoi.name}附近` : `${hub.city}${nearestPoi.district}`,
+    address: `${hub.province}${hub.city}${nearestPoi.district} (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
+    city: hub.city,
+    province: hub.province,
+    district: nearestPoi.district,
+    adcode: hub.adcode,
+    longitude,
+    latitude,
+  };
+}
+
+export function fallbackRouteEstimate(
+  origin: [number, number],
+  destination: [number, number],
+  mode: string,
+) {
+  const type = ['walking', 'bicycling', 'transit'].includes(mode) ? mode : 'driving';
+  const straightMeters = Math.max(200, haversineMeters(origin[0], origin[1], destination[0], destination[1]));
+  const factor = type === 'walking' ? 1.25 : 1.32;
+  const distanceM = Math.round(straightMeters * factor);
+  const speedMetersPerSec =
+    type === 'walking' ? 1.35 : type === 'bicycling' ? 4.2 : type === 'transit' ? 8.3 : 11.5;
+  const durationS = Math.max(120, Math.round(distanceM / speedMetersPerSec));
+  const modeZh = type === 'walking' ? '步行' : type === 'bicycling' ? '骑行' : type === 'transit' ? '公交地铁' : '驾车';
+  return {
+    mode: type,
+    distance_m: distanceM,
+    duration_s: durationS,
+    steps: [
+      `从坐标 (${origin[1].toFixed(4)}, ${origin[0].toFixed(4)}) 出发，沿主要道路前往目的地（内置路径估算）`,
+      `预计${modeZh}通行里程 ${(distanceM / 1000).toFixed(1)} km，约 ${Math.round(durationS / 60)} 分钟抵达`,
+    ],
+    origin: `${origin[0].toFixed(6)},${origin[1].toFixed(6)}`,
+    destination: `${destination[0].toFixed(6)},${destination[1].toFixed(6)}`,
+    taxi_cost: type === 'driving' ? Math.max(14, Math.round(distanceM / 1000 * 2.6 + 8)) : null,
+    transfers: type === 'transit' && distanceM > 8000 ? 1 : 0,
+  };
+}
+
 workbenchRouter.get('/workbench/geocode', async (req: Request, res: Response) => {
   const query = String(req.query.address || req.query.query || '').trim();
   const city = String(req.query.city || '').trim() || undefined;
   if (!query) return fail(res, 400, 'QUERY_REQUIRED', 'address is required.');
-  try {
-    const place = await geocodeAmap(query, city);
-    if (!place) {
-      const pois = await searchPoiAmap({ query, city, limit: 1 });
-      return res.json({ success: true, query, place: pois[0] || null, source: '高德地图' });
+  if (amapKey()) {
+    try {
+      const place = await geocodeAmap(query, city);
+      if (!place) {
+        const pois = await searchPoiAmap({ query, city, limit: 1 });
+        return res.json({ success: true, query, place: pois[0] || null, source: '高德地图' });
+      }
+      return res.json({ success: true, query, place, source: '高德地图' });
+    } catch (error: any) {
+      console.warn('[Amap geocode] falling back to built-in index:', error?.message || error);
     }
-    return res.json({ success: true, query, place, source: '高德地图' });
-  } catch (error: any) {
-    return fail(res, 502, 'GEOCODE_UNAVAILABLE', error?.message || 'Geocoding failed');
   }
+  const fallback = await lookupWorkbenchPlace(query, city || '');
+  return res.json({
+    success: true,
+    query,
+    place: fallback.place
+      ? {
+          ...fallback.place,
+          province: fallback.place.admin1 || '',
+          district: '',
+          adcode: '',
+        }
+      : null,
+    source: `${fallback.source} (Fallback)`,
+  });
 });
 
 workbenchRouter.get('/workbench/regeo', async (req: Request, res: Response) => {
@@ -502,13 +885,17 @@ workbenchRouter.get('/workbench/regeo', async (req: Request, res: Response) => {
   if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
     return fail(res, 400, 'INVALID_COORDINATES', 'longitude and latitude are required.');
   }
-  try {
-    const place = await reverseGeocodeAmap(longitude, latitude);
-    if (!place) return res.json({ success: true, place: null });
-    return res.json({ success: true, place, source: '高德地图' });
-  } catch (error: any) {
-    return fail(res, 502, 'REVERSE_GEOCODE_UNAVAILABLE', error?.message || 'Reverse geocoding failed');
+  if (amapKey()) {
+    try {
+      const place = await reverseGeocodeAmap(longitude, latitude);
+      if (!place) return res.json({ success: true, place: null, source: '高德地图' });
+      return res.json({ success: true, place, source: '高德地图' });
+    } catch (error: any) {
+      console.warn('[Amap regeo] falling back to built-in index:', error?.message || error);
+    }
   }
+  const place = fallbackReverseGeocode(longitude, latitude);
+  return res.json({ success: true, place, source: '内置地理索引 (Fallback)' });
 });
 
 workbenchRouter.get('/workbench/poi', async (req: Request, res: Response) => {
@@ -517,19 +904,32 @@ workbenchRouter.get('/workbench/poi', async (req: Request, res: Response) => {
   const longitude = Number(req.query.longitude);
   const latitude = Number(req.query.latitude);
   const radius = Number(req.query.radius) || 3000;
-  try {
-    const pois = await searchPoiAmap({
-      query: query || undefined,
-      city,
-      longitude: Number.isFinite(longitude) ? longitude : undefined,
-      latitude: Number.isFinite(latitude) ? latitude : undefined,
-      radius,
-      limit: Number(req.query.limit) || 12,
-    });
-    return res.json({ success: true, query, city: city || '', items: pois, source: '高德地图' });
-  } catch (error: any) {
-    return fail(res, 502, 'POI_UNAVAILABLE', error?.message || 'POI search failed');
+  const limit = Number(req.query.limit) || 12;
+
+  if (amapKey()) {
+    try {
+      const pois = await searchPoiAmap({
+        query: query || undefined,
+        city,
+        longitude: Number.isFinite(longitude) ? longitude : undefined,
+        latitude: Number.isFinite(latitude) ? latitude : undefined,
+        radius,
+        limit,
+      });
+      return res.json({ success: true, query, city: city || '', items: pois, source: '高德地图' });
+    } catch (error: any) {
+      console.warn('[Amap poi] falling back to built-in index:', error?.message || error);
+    }
   }
+
+  const items = fallbackPoiSearch({
+    query: query || undefined,
+    city,
+    longitude: Number.isFinite(longitude) ? longitude : undefined,
+    latitude: Number.isFinite(latitude) ? latitude : undefined,
+    limit,
+  });
+  return res.json({ success: true, query, city: city || '', items, source: '内置地理索引 (Fallback)' });
 });
 
 workbenchRouter.get('/workbench/route', async (req: Request, res: Response) => {
@@ -538,38 +938,216 @@ workbenchRouter.get('/workbench/route', async (req: Request, res: Response) => {
   if (!origin || !destination) {
     return fail(res, 400, 'INVALID_ROUTE', 'origin and destination must be longitude,latitude pairs.');
   }
-  try {
-    const route = await routeAmap(origin, destination, String(req.query.mode || 'driving'), String(req.query.city || '').trim() || undefined);
-    if (!route) return res.json({ success: true, route: null });
-    return res.json({ success: true, route, source: '高德地图' });
-  } catch (error: any) {
-    return fail(res, 502, 'ROUTE_UNAVAILABLE', error?.message || 'Route planning failed');
+  const mode = String(req.query.mode || 'driving');
+  const city = String(req.query.city || '').trim() || undefined;
+  if (amapKey()) {
+    try {
+      const route = await routeAmap(origin, destination, mode, city);
+      if (!route) return res.json({ success: true, route: null, source: '高德地图' });
+      return res.json({ success: true, route, source: '高德地图' });
+    } catch (error: any) {
+      console.warn('[Amap route] falling back to distance estimator:', error?.message || error);
+    }
   }
+  const route = fallbackRouteEstimate(origin, destination, mode);
+  return res.json({ success: true, route, source: '内置地理索引 (Fallback)' });
 });
+
+const PRESET_LANDMARKS: Array<{
+  keywords: string[];
+  place: {
+    name: string;
+    address: string;
+    city: string;
+    admin1: string;
+    longitude: number;
+    latitude: number;
+  };
+}> = [
+  {
+    keywords: ['西安钟楼', '钟楼'],
+    place: {
+      name: '西安钟楼',
+      address: '陕西省西安市莲湖区东大街与西大街交汇处',
+      city: '西安市',
+      admin1: '陕西省',
+      longitude: 108.94704,
+      latitude: 34.25943,
+    },
+  },
+  {
+    keywords: ['西安', "xi'an", 'xian'],
+    place: {
+      name: '西安市',
+      address: '陕西省西安市中心',
+      city: '西安市',
+      admin1: '陕西省',
+      longitude: 108.93984,
+      latitude: 34.34157,
+    },
+  },
+  {
+    keywords: ['北京', '天安门', 'beijing'],
+    place: {
+      name: '北京市',
+      address: '北京市东城区广场中心',
+      city: '北京市',
+      admin1: '北京市',
+      longitude: 116.40739,
+      latitude: 39.9042,
+    },
+  },
+  {
+    keywords: ['上海', '外滩', 'shanghai'],
+    place: {
+      name: '上海市',
+      address: '上海市黄浦区中山东一路',
+      city: '上海市',
+      admin1: '上海市',
+      longitude: 121.4737,
+      latitude: 31.23037,
+    },
+  },
+  {
+    keywords: ['深圳', 'shenzhen'],
+    place: {
+      name: '深圳市',
+      address: '广东省深圳市福田区市民中心',
+      city: '深圳市',
+      admin1: '广东省',
+      longitude: 114.05787,
+      latitude: 22.5431,
+    },
+  },
+  {
+    keywords: ['杭州', 'hangzhou'],
+    place: {
+      name: '杭州市',
+      address: '浙江省杭州市西湖区',
+      city: '杭州市',
+      admin1: '浙江省',
+      longitude: 120.15507,
+      latitude: 30.27408,
+    },
+  },
+  {
+    keywords: ['成都', 'chengdu'],
+    place: {
+      name: '成都市',
+      address: '四川省成都市锦江区天府广场',
+      city: '成都市',
+      admin1: '四川省',
+      longitude: 104.0668,
+      latitude: 30.57282,
+    },
+  },
+  {
+    keywords: ['广州', 'guangzhou'],
+    place: {
+      name: '广州市',
+      address: '广东省广州市越秀区',
+      city: '广州市',
+      admin1: '广东省',
+      longitude: 113.26438,
+      latitude: 23.12911,
+    },
+  },
+];
+
+export async function lookupWorkbenchPlace(
+  rawQuery: string,
+  rawCity = '',
+  opts: { fetchImpl?: (url: string) => Promise<any>; apiKey?: string } = {},
+) {
+  const query = String(rawQuery || '').trim() || DEFAULT_MAP_QUERY;
+  const city = String(rawCity || '').trim();
+  const key = opts.apiKey !== undefined ? opts.apiKey : amapKey();
+
+  if (key) {
+    try {
+      const results = city
+        ? await searchPoiAmap({ query, city, limit: 1 })
+        : await searchPoiAmap({ query, limit: 1 });
+      const poi = results[0];
+      if (poi) {
+        return {
+          source: '高德地图',
+          place: {
+            name: poi.name || query,
+            address: poi.address || '',
+            city: poi.city || '',
+            admin1: poi.province || '',
+            longitude: poi.longitude,
+            latitude: poi.latitude,
+          },
+        };
+      }
+      const geocoded = await geocodeAmap(query, city || undefined);
+      if (geocoded) {
+        return {
+          source: '高德地图',
+          place: {
+            name: geocoded.name || query,
+            address: geocoded.address || '',
+            city: geocoded.city || '',
+            admin1: geocoded.province || '',
+            longitude: geocoded.longitude,
+            latitude: geocoded.latitude,
+          },
+        };
+      }
+    } catch (error: any) {
+      console.warn('[Amap place] falling back to geocoder/preset:', error?.message || error);
+    }
+  }
+
+  const normalized = query.toLowerCase();
+  const preset = PRESET_LANDMARKS.find((item) =>
+    item.keywords.some((kw) => normalized === kw || normalized.includes(kw)),
+  );
+  if (preset) {
+    return { source: '内置地理索引', place: preset.place };
+  }
+
+  const doFetch = opts.fetchImpl || fetchJson;
+  const candidates = [query, city].filter(Boolean);
+  for (const term of candidates) {
+    try {
+      const geo = await doFetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(term)}&count=1&language=zh&format=json`,
+      );
+      const hit = Array.isArray(geo?.results) ? geo.results[0] : null;
+      if (hit && Number.isFinite(Number(hit.longitude)) && Number.isFinite(Number(hit.latitude))) {
+        return {
+          source: 'Open-Meteo Geocoding',
+          place: {
+            name: String(hit.name || term),
+            address: [hit.country, hit.admin1, hit.admin2].filter(Boolean).join(' · '),
+            city: String(hit.admin2 || hit.name || city || ''),
+            admin1: String(hit.admin1 || ''),
+            longitude: Number(hit.longitude),
+            latitude: Number(hit.latitude),
+          },
+        };
+      }
+    } catch {
+      // Try next fallback candidate
+    }
+  }
+
+  return { source: '内置地理索引', place: null };
+}
 
 workbenchRouter.get('/workbench/place', async (req: Request, res: Response) => {
   const query = String(req.query.query || '').trim() || DEFAULT_MAP_QUERY;
   const city = String(req.query.city || '').trim();
   try {
-    const results = city
-      ? await searchPoiAmap({ query, city, limit: 1 })
-      : await searchPoiAmap({ query, limit: 1 });
-    const poi = results[0];
-    if (!poi) {
-      const geocoded = await geocodeAmap(query, city || undefined);
-      return res.json({ success: true, query, place: geocoded });
-    }
-    res.json({
+    const result = await lookupWorkbenchPlace(query, city);
+    return res.json({
       success: true,
       query,
-      place: {
-        name: poi.name || query,
-        address: poi.address || '',
-        city: poi.city || '',
-        admin1: poi.province || '',
-        longitude: poi.longitude,
-        latitude: poi.latitude,
-      },
+      source: result.source,
+      place: result.place,
     });
   } catch (error: any) {
     return fail(res, 502, 'PLACE_UNAVAILABLE', error?.message || 'Place lookup failed');

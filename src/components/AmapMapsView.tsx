@@ -108,6 +108,7 @@ export const AmapMapsView: React.FC = () => {
   const [distanceCalc, setDistanceCalc] = useState<RouteInfo | null>(null);
   const [routeMode, setRouteMode] = useState<RouteMode>('driving');
   const [weather, setWeather] = useState<any>(null);
+  const [dataSource, setDataSource] = useState<string>('高德地图');
   const [mapReady, setMapReady] = useState<boolean>(false);
   const lastGeoRequest = useRef<number>(0);
 
@@ -170,6 +171,7 @@ export const AmapMapsView: React.FC = () => {
         `/workbench/poi?longitude=${lng}&latitude=${lat}&radius=5000&limit=12&city=${encodeURIComponent(cityName)}`,
         { timeoutMs: 35_000 },
       );
+      if (json?.source) setDataSource(String(json.source));
       const items: AmapPlace[] = Array.isArray(json?.items) ? json.items : [];
       setPoiResults(items);
       placePoiMarkers(items);
@@ -378,10 +380,12 @@ export const AmapMapsView: React.FC = () => {
           <div className="flex items-center gap-2 mb-1.5">
             <span className="text-xs font-mono text-emerald-100 bg-white/10 border border-white/25 px-2.5 py-0.5 rounded flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-emerald-300" />
-              {zh ? '高德地图 Web 服务已连接' : 'Amap Web Service Connected'}
+              {dataSource.includes('Fallback')
+                ? (zh ? '内置地理索引（未配置 AMAP_API_KEY）' : 'Built-in Geo Index (Fallback)')
+                : (zh ? '高德地图 Web 服务已连接' : 'Amap Web Service Connected')}
             </span>
             <span className="text-xs text-white/40">|</span>
-            <span className="text-xs text-slate-100/90 font-mono">AMAP REST API · Live Data</span>
+            <span className="text-xs text-slate-100/90 font-mono">{dataSource}</span>
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">
             {zh ? '高德地图空间地理服务' : 'Amap Geospatial Service'}

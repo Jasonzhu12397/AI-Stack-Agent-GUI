@@ -1236,8 +1236,8 @@ function AppContent() {
     return (
       <div className="h-screen w-full bg-[#F8FAFC] text-slate-600 flex items-center justify-center text-sm font-mono">
         {language === 'zh'
-          ? '正在初始化 Personal Agent Studio…'
-          : 'Initializing Personal Agent Studio…'}
+          ? '正在初始化 Nova Atlas…'
+          : 'Initializing Nova Atlas…'}
       </div>
     );
   }

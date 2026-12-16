@@ -116,6 +116,20 @@ def main() -> int:
         default=os.environ.get("NODE_FILES_BUNDLE_ROOT", ""),
         help="Directory of reviewed bundles baked into the node image, keyed by sha256.",
     )
+    parser.add_argument(
+        "--ca-file",
+        default=os.environ.get("AGENT_RUNTIME_CA_FILE") or os.environ.get("AGENT_TLS_CA_FILE", ""),
+    )
+    parser.add_argument(
+        "--tls-cert-file",
+        default=os.environ.get("AGENT_RUNTIME_TLS_CERT_FILE")
+        or os.environ.get("AGENT_TLS_CERT_FILE", ""),
+    )
+    parser.add_argument(
+        "--tls-key-file",
+        default=os.environ.get("AGENT_RUNTIME_TLS_KEY_FILE")
+        or os.environ.get("AGENT_TLS_KEY_FILE", ""),
+    )
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     token = os.environ.get("AGENT_NODE_TOKEN", "")
@@ -133,6 +147,9 @@ def main() -> int:
         bundle_root=args.bundle_root,
         capabilities=CAPABILITIES,
         agent_version="target-node-files-1.0.0",
+        ca_file=args.ca_file,
+        cert_file=args.tls_cert_file,
+        key_file=args.tls_key_file,
     )
     stopped = False
 

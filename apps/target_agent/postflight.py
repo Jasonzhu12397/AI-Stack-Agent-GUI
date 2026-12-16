@@ -522,7 +522,8 @@ def verify_target_postflight(
         nad = observed_nads.get((required_namespace, required_name))
         if nad is None:
             raise PostflightError(
-                f"POSTFLIGHT_REQUIRED_NETWORK_ATTACHMENT_MISSING:{required_namespace}/{required_name}"
+                "POSTFLIGHT_REQUIRED_NETWORK_ATTACHMENT_MISSING:"
+                f"{required_namespace}/{required_name}"
             )
         config = nad.get("spec", {}).get("config")
         if not isinstance(config, str):
@@ -536,13 +537,15 @@ def verify_target_postflight(
         plugin_types = _plugin_types(config_document)
         if expected_type not in plugin_types:
             raise PostflightError(
-                f"POSTFLIGHT_NETWORK_ATTACHMENT_CNI_TYPE_MISMATCH:{required_namespace}/{required_name}"
+                "POSTFLIGHT_NETWORK_ATTACHMENT_CNI_TYPE_MISMATCH:"
+                f"{required_namespace}/{required_name}"
             )
         if expected_type == "sriov":
             resource_names = _sriov_resource_names(config_document)
             if expected_resource not in resource_names:
                 raise PostflightError(
-                    f"POSTFLIGHT_NETWORK_ATTACHMENT_RESOURCE_MISMATCH:{required_namespace}/{required_name}"
+                    "POSTFLIGHT_NETWORK_ATTACHMENT_RESOURCE_MISMATCH:"
+                    f"{required_namespace}/{required_name}"
                 )
             sriov_nads.append(nad)
             sriov_resource_names.add(expected_resource)

@@ -1,5 +1,5 @@
 # =========================================================================
-# Multi-Stage Production Containerfile for AI Agent Studio Backend
+# Multi-Stage Production Containerfile for Nova Atlas Control Plane Backend
 # Base: Node.js 22 LTS Alpine
 # =========================================================================
 
@@ -29,9 +29,14 @@ ENV PORT=3000
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-# Copy compiled frontend dist and backend server files from builder
+# Copy compiled frontend dist, backend server files, agents, and deploy manifests
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/src ./src
+COPY --from=builder /app/apps ./apps
+COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/tools ./tools
+COPY --from=builder /app/eph-iso ./eph-iso
+COPY --from=builder /app/deploy ./deploy
 COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 

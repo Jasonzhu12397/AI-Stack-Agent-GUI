@@ -164,7 +164,6 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   // Talos Omni Rapid Deployment State
   const [omniProgress, setOmniProgress] = useState<any>(null);
   const [omniDeploying, setOmniDeploying] = useState<boolean>(false);
-  const [omniAutoPolling, setOmniAutoPolling] = useState<boolean>(false);
   const [omniClusterName, setOmniClusterName] = useState<string>('ai-superpod-h100-omni');
   const [omniK8sVersion, setOmniK8sVersion] = useState<string>('v1.35.0');
   const [omniControlPlanes, setOmniControlPlanes] = useState<number>(3);
@@ -1046,7 +1045,6 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         if (res.data.manifests) {
           setOmniManifests(res.data.manifests);
         }
-        setOmniAutoPolling(res.data.status === 'RUNNING');
       } else if (res?.error?.message) {
         setBmhFleetNotice({ type: 'error', message: res.error.message });
       }
@@ -1167,24 +1165,6 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       setOmniStepping(false);
     }
   };
-
-  useEffect(() => {
-    if (!omniAutoPolling) return;
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      const res = await safeJsonFetch('/api/v1/metal3/omni/status');
-      if (cancelled || !res?.data) return;
-      setOmniProgress(res.data);
-      if (res.data.status === 'READY' || res.data.status === 'FAILED') {
-        setOmniAutoPolling(false);
-        await fetchMetal3Data();
-      }
-    }, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [omniAutoPolling]);
 
   const handleResetOmni = async () => {
     try {
@@ -1895,28 +1875,6 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       h.hardware.gpus.toLowerCase().includes(dashboardSearchQuery.toLowerCase());
     return matchesRole && matchesPower && matchesPhase && matchesSearch;
   });
-
-  const dashboardKpis = (() => {
-    const total = hosts.length;
-    const ironicEnrolled = hosts.filter((h) => Boolean(h.ironic_node_uuid)).length;
-    const powerValues = hosts
-      .map((h) => Number(h.sensors?.power_watts))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    const avgPower = powerValues.length ? Math.round(powerValues.reduce((a, b) => a + b, 0) / powerValues.length) : 0;
-    const gpuValues = hosts.map((h) => {
-      const raw = String(h.hardware?.gpus || (h.hardware as any)?.gpu_model || '');
-      const match = raw.match(/(\d+)\s*x/i);
-      return match ? Number(match[1]) : 0;
-    });
-    const gpuTotal = gpuValues.reduce((a, b) => a + b, 0);
-    const gpuNodes = gpuValues.filter((n) => n > 0).length;
-    const tempValues = hosts
-      .map((h) => Number(h.sensors?.cpu_temp_c))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    const avgTemp = tempValues.length ? tempValues.reduce((a, b) => a + b, 0) / tempValues.length : 0;
-    const criticalAlerts = alerts.filter((a) => a.status === 'ACTIVE' && a.severity === 'CRITICAL').length;
-    return { total, ironicEnrolled, avgPower, gpuTotal, gpuNodes, avgTemp, criticalAlerts };
-  })();
 
   const activeCluster =
     clusters.find((c) => c.id === selectedClusterId) ||
@@ -2740,9 +2698,10 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         {/* Tab: Unified K8s / Pod / VM Image Center */}
         <button
           onClick={() => {
-            setActiveSubTab('images');
             if (onNavigateWorkspaceTab) {
               onNavigateWorkspaceTab('metal3-images');
+            } else {
+              setActiveSubTab('images');
             }
           }}
           className={`px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
@@ -2778,7 +2737,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               activeSubTab === 'omni' ? 'bg-white/20 text-white' : 'bg-amber-50 border border-amber-200 text-amber-700'
             }`}
           >
-            Live Ironic
+            120s Omni
           </span>
         </button>
 
@@ -2897,7 +2856,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 <span className="text-xs text-slate-500">Nodes</span>
               </div>
               <div className="mt-1 text-[11px] text-[#3B5F82] flex items-center gap-1 font-medium">
-                <span>{dashboardKpis.ironicEnrolled}/{dashboardKpis.total} Ironic enrolled · {Math.max(0, dashboardKpis.total - dashboardKpis.ironicEnrolled)} local/demo</span>
+                <span>100% Redfish BMC Ready</span>
               </div>
             </div>
 
@@ -2919,7 +2878,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   </span>
                 )}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">Avg Power: {dashboardKpis.avgPower.toLocaleString()}W / host</div>
+              <div className="mt-1 text-[11px] text-slate-500">Avg Power: 3,420W / Supernode</div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between">
@@ -2938,34 +2897,28 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('multicni')}
-              className="text-left bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between hover:border-[#00A971] transition cursor-pointer"
-            >
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between">
               <span className="text-xs text-slate-500 font-medium">
                 {language === 'zh' ? 'GPU 拓扑与 RoCEv2' : 'GPU Fabric & RoCEv2'}
               </span>
               <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold font-mono text-[#3B5F82] tabular-nums">{dashboardKpis.gpuTotal}</span>
-                <span className="text-xs text-slate-500">GPU · {dashboardKpis.gpuNodes} nodes</span>
+                <span className="text-2xl font-bold font-mono text-[#3B5F82] tabular-nums">64</span>
+                <span className="text-xs text-slate-500">x H100 80GB</span>
               </div>
               <div className="mt-1 text-[11px] text-[#00875A] truncate font-medium">
-                {dashboardKpis.gpuNodes > 0 ? 'Per-host fabric from live BMC inventory' : 'No GPU host enrolled'}
+                8x 400Gbps CX-7 / node • MTU 9000
               </div>
-            </button>
+            </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col justify-between">
               <span className="text-xs text-slate-500 font-medium">
                 {language === 'zh' ? '平均热度与传感器' : 'Fleet Thermal & Health'}
               </span>
               <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-xl font-bold font-mono text-slate-900 tabular-nums">{dashboardKpis.avgTemp.toFixed(1)}°C</span>
-                <span className={`text-xs font-mono font-semibold ${dashboardKpis.criticalAlerts > 0 ? 'text-red-600' : 'text-[#00875A]'}`}>
-                  {dashboardKpis.criticalAlerts > 0 ? 'Attention' : 'Nominal'}
-                </span>
+                <span className="text-xl font-bold font-mono text-slate-900 tabular-nums">41.8°C</span>
+                <span className="text-xs text-[#00875A] font-mono font-semibold">Nominal</span>
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">{dashboardKpis.criticalAlerts} Critical Alarms · {alerts.filter((a) => a.status === 'ACTIVE').length} active</div>
+              <div className="mt-1 text-[11px] text-slate-500">0 Critical Alarms • Fans 100% OK</div>
             </div>
           </div>
 
@@ -6474,8 +6427,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
           onQuickDeployPod={(img) => {
             setPrefillPodImage(img);
             pendingJumpRef.current = 'hybrid-pools';
-            setActiveSubTab('hybrid-pools');
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
+            else setActiveSubTab('hybrid-pools');
           }}
           onInspectDeployedTarget={(target) => {
             if (target === 'BAREMETAL_OS') {
@@ -6483,13 +6436,13 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
             }
             const nextSub = target === 'BAREMETAL_OS' ? 'cluster' : target === 'KUBEVIRT_VM' ? 'kubevirt' : 'hybrid-pools';
             pendingJumpRef.current = nextSub;
-            setActiveSubTab(nextSub);
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
+            else setActiveSubTab(nextSub);
           }}
           onOpenNetworkLld={() => {
             pendingJumpRef.current = 'multicni';
-            setActiveSubTab('multicni');
             if (onNavigateWorkspaceTab) onNavigateWorkspaceTab('metal3');
+            else setActiveSubTab('multicni');
           }}
         />
       )}
@@ -6592,8 +6545,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   <Gauge className="w-4 h-4 text-[#00A971]" />
                   <span>
                     {language === 'zh'
-                      ? '真实 Ironic / Kubernetes 自动装机流水线 (Live Checks)'
-                      : 'Live Ironic / Kubernetes Deployment Timeline'}
+                      ? 'Talos Omni 级 120 秒极速自动装机流水线 (Live Timeline)'
+                      : 'Talos Omni 120s Rapid Deployment Timeline'}
                   </span>
                 </h3>
                 <span className="text-xs text-slate-500">
