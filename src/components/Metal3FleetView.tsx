@@ -977,11 +977,17 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       if (res?.data) {
         setDualAgent(res.data);
       }
-    } catch (err) {
+      const deployment = res?.deployment;
+      setAlertFeedback({
+        message: deployment
+          ? `已创建真实 Agent 部署 ${deployment.id}，当前阶段 ${deployment.phase}，等待注册 Agent 领取命令。`
+          : '未返回部署记录，请检查 Agent Control 状态。',
+        type: deployment ? 'success' : 'error',
+      });
+    } catch (err: any) {
+      setAlertFeedback({ message: err?.message || '创建 Agent 部署失败', type: 'error' });
       console.error('Trigger dual-agent run failed:', err);
     } finally {
-      setTriggeringDualRun(false);
-    }
   };
 
   const handleSyncHeartbeats = async () => {
