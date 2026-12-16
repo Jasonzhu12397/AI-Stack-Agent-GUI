@@ -201,3 +201,30 @@ func TestRedfishPxeBootAndTelemetry(t *testing.T) {
 		t.Fatalf("expected a live PXE boot message")
 	}
 }
+
+
+func TestBMCTLSVerificationEnabledByDefault(t *testing.T) {
+	t.Setenv("METAL3_BMC_USERNAME", "admin")
+	t.Setenv("METAL3_BMC_PASSWORD", "secret")
+	t.Setenv("METAL3_BMC_TLS_INSECURE", "")
+	t.Setenv("METAL3_BMC_CA_FILE", "")
+	credentials, err := bmcCredentialsFromEnv()
+	if err != nil {
+		t.Fatalf("load BMC credentials: %v", err)
+	}
+	if credentials.InsecureTLS {
+		t.Fatal("BMC TLS verification must be enabled by default")
+	}
+}
+
+func TestNormalizeRedfishAddressRejectsCredentialAndNonLoopbackHTTPURLs(t *testing.T) {
+	for _, target := range []string{
+		"https://admin:secret@192.168.1.10/redfish/v1",
+		"http://192.168.1.10/redfish/v1",
+		"https://192.168.1.10/redfish/v1?token=secret",
+	} {
+		if _, _, err := normalizeRedfishAddress(target); err == nil {
+			t.Fatalf("expected unsafe Redfish address %q to be rejected", target)
+		}
+	}
+}
