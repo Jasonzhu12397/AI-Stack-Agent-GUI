@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { Principal, UserMember, UserRole } from '../contracts/types';
 import { DEFAULT_ROLE_GRANTS } from './identity';
-import { validateExternalHttpsUrl } from './pluginOAuth';
+import { safeExternalFetch, validateExternalHttpsUrl } from './pluginOAuth';
 
 export interface RegisteredUserAccount {
   id: string;
@@ -406,7 +406,7 @@ export class UserAuthService {
     if (webhookRaw) {
       const valid = validateExternalHttpsUrl(webhookRaw);
       if (valid.valid) {
-        const doFetch = opts.fetchImpl || fetch;
+        const doFetch = (url: string | URL | Request, init?: RequestInit) => safeExternalFetch(url, init, opts.fetchImpl);
         try {
           const resp = await doFetch(webhookRaw, {
             method: 'POST',
