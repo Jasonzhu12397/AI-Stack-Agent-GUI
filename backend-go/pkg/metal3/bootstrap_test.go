@@ -86,7 +86,7 @@ func TestBootstrapJoinCommandPropagatesToWorkers(t *testing.T) {
 		t.Fatalf("create worker plan: %v", err)
 	}
 	engine := &Engine{bootstrap: store}
-	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc"); !ok {
+	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc", "", "", "", ""); !ok {
 		t.Fatalf("control plane status was rejected")
 	}
 	updated, ok := store.get(worker.Token)

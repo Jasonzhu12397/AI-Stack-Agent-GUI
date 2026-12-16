@@ -278,7 +278,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 	e.updateClusterStage(clusterID, "cp-provision", "COMPLETED", fmt.Sprintf("%d control-plane nodes are active in Ironic", len(cpHosts)), 42, "")
 
 	// Stage 4: wait for kubeadm bootstrap evidence.
-	if err := e.waitForClusterBootstrap(req, cpHosts, version); err != nil {
+	if err := e.waitForClusterBootstrap(clusterID, req, cpHosts, version); err != nil {
 		e.failClusterDeploy(clusterID, "cluster-bootstrap", err.Error())
 		return
 	}
@@ -415,7 +415,7 @@ func clusterWaitTimeout(envKey string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func (e *Engine) waitForClusterBootstrap(req models.ClusterDeployRequest, cpHosts []string, version string) error {
+func (e *Engine) waitForClusterBootstrap(clusterID string, req models.ClusterDeployRequest, cpHosts []string, version string) error {
 	timeout := clusterWaitTimeout("METAL3_CLUSTER_BOOTSTRAP_TIMEOUT_SEC", 30*time.Minute)
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -425,7 +425,7 @@ func (e *Engine) waitForClusterBootstrap(req models.ClusterDeployRequest, cpHost
 			K8sVersion:        version,
 			ControlPlaneNodes: req.ControlPlaneNodes,
 		}
-		if _, err := e.verifyTargetKubernetesAPI(omniReq, cpHosts); err == nil {
+		if _, err := e.verifyBootstrappedCluster(clusterID, omniReq, cpHosts); err == nil {
 			return nil
 		} else {
 			lastErr = err

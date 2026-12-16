@@ -43,12 +43,25 @@ type BootstrapPlan struct {
 }
 
 type bootstrapStore struct {
-	mu    sync.RWMutex
-	plans map[string]*BootstrapPlan
+	mu          sync.RWMutex
+	plans       map[string]*BootstrapPlan
+	credentials map[string]*BootstrapCredentials
+}
+
+// BootstrapCredentials are published by the control-plane host after
+// kubeadm init. They let the control plane verify the new cluster over its
+// self-signed CA instead of requiring out-of-band CA configuration.
+type BootstrapCredentials struct {
+	ClusterID     string    `json:"cluster_id"`
+	APIEndpoint   string    `json:"api_endpoint"`
+	CAPEM         string    `json:"ca_pem"`
+	ClientCertPEM string    `json:"client_cert_pem"`
+	ClientKeyPEM  string    `json:"client_key_pem"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func newBootstrapStore() *bootstrapStore {
-	return &bootstrapStore{plans: make(map[string]*BootstrapPlan)}
+	return &bootstrapStore{plans: make(map[string]*BootstrapPlan), credentials: make(map[string]*BootstrapCredentials)}
 }
 
 func bootstrapToken() (string, error) {
@@ -167,10 +180,16 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("      set -euo pipefail\n")
 	builder.WriteString("      status=\"${1:-}\"\n")
 	builder.WriteString("      join=\"${2:-}\"\n")
-	builder.WriteString("      python3 - \"$status\" \"$join\" <<'PY' | curl -sS -X POST -H 'Content-Type: application/json' --data-binary @- " + reportURL + " || true\n")
-	builder.WriteString("      import json,sys\n")
+	builder.WriteString("      pki=\"${3:-}\"\n")
+	builder.WriteString("      python3 - \"$status\" \"$join\" \"$pki\" <<'PY' | curl -sS -X POST -H 'Content-Type: application/json' --data-binary @- " + reportURL + " || true\n")
+	builder.WriteString("      import base64,json,os,sys\n")
 	builder.WriteString("      payload={\"status\":sys.argv[1]}\n")
 	builder.WriteString("      if len(sys.argv)>2 and sys.argv[2]: payload[\"join_command\"]=sys.argv[2]\n")
+	builder.WriteString("      pki=sys.argv[3] if len(sys.argv)>3 else ''\n")
+	builder.WriteString("      if pki and os.path.isdir(pki):\n")
+	builder.WriteString("          for key,name in (('ca_pem','ca.crt'),('client_cert_pem','admin.crt'),('client_key_pem','admin.key')):\n")
+	builder.WriteString("              path=os.path.join(pki,name)\n")
+	builder.WriteString("              if os.path.exists(path): payload[key]=base64.b64encode(open(path,'rb').read()).decode()\n")
 	builder.WriteString("      print(json.dumps(payload))\n")
 	builder.WriteString("      PY\n")
 	if p.Role == "control-plane" {
@@ -203,7 +222,7 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 		if cniManifest != "" && strings.Contains(strings.ToLower(p.CNI), "calico") {
 			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; kubectl apply -f " + cniManifest + "\" ]\n")
 		}
-		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\"\" ]\n")
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki\" ]\n")
 	} else {
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; if [ -z \\\"$JOIN\\\" ]; then echo 'no join command published by control plane' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN; fi\" ]\n")
 		builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report joined\" ]\n")
@@ -264,7 +283,7 @@ func bootstrapCallbackBase() string {
 }
 
 // ReportBootstrapStatus is called by booted hosts through the token endpoint.
-func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand string) (*BootstrapPlan, bool) {
+func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPEM, clientCertPEM, clientKeyPEM, apiEndpoint string) (*BootstrapPlan, bool) {
 	if e.bootstrap == nil {
 		return nil, false
 	}
@@ -278,6 +297,18 @@ func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand strin
 	}
 	if existing.Role == "control-plane" && strings.TrimSpace(joinCommand) != "" {
 		e.bootstrap.setJoinCommand(existing.ClusterID, joinCommand)
+	}
+	if existing.Role == "control-plane" && caPEM != "" && clientCertPEM != "" && clientKeyPEM != "" {
+		e.bootstrap.mu.Lock()
+		e.bootstrap.credentials[existing.ClusterID] = &BootstrapCredentials{
+			ClusterID:     existing.ClusterID,
+			APIEndpoint:   apiEndpoint,
+			CAPEM:         caPEM,
+			ClientCertPEM: clientCertPEM,
+			ClientKeyPEM:  clientKeyPEM,
+			UpdatedAt:     time.Now(),
+		}
+		e.bootstrap.mu.Unlock()
 	}
 	return plan, true
 }
@@ -322,4 +353,19 @@ func (e *Engine) BootstrapSummaries(clusterID string) []BootstrapSummary {
 		})
 	}
 	return result
+}
+
+// ClusterCredentials returns the kubeadm-issued credentials for one cluster.
+func (e *Engine) ClusterCredentials(clusterID string) (*BootstrapCredentials, bool) {
+	if e.bootstrap == nil {
+		return nil, false
+	}
+	e.bootstrap.mu.RLock()
+	defer e.bootstrap.mu.RUnlock()
+	creds, ok := e.bootstrap.credentials[clusterID]
+	if !ok {
+		return nil, false
+	}
+	copyValue := *creds
+	return &copyValue, true
 }

@@ -3,6 +3,7 @@ package metal3
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,7 +90,9 @@ func (k *targetKubeAPI) get(path string) (int, map[string]interface{}, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+k.token)
+	if strings.TrimSpace(k.token) != "" {
+		req.Header.Set("Authorization", "Bearer "+k.token)
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := k.http.Do(req)
 	if err != nil {
@@ -119,6 +122,10 @@ func (e *Engine) verifyTargetKubernetesAPI(req models.OmniDeployRequest, cpHosts
 	if err != nil {
 		return "", err
 	}
+	return verifyKubernetesWithClient(client, req)
+}
+
+func verifyKubernetesWithClient(client *targetKubeAPI, req models.OmniDeployRequest) (string, error) {
 	_, version, err := client.get("/version")
 	if err != nil {
 		return "", err
@@ -298,4 +305,92 @@ func (e *Engine) verifyTargetNodesReady(req models.OmniDeployRequest, cpHosts []
 		}
 	}
 	return ready, total, nil
+}
+
+// credentialKubeAPI builds a client authenticated with the client certificate
+// that kubeadm generated on the bootstrap control plane. This removes the
+// previous hidden prerequisite of a pre-provisioned OMNI_KUBE_TOKEN/CA.
+func (e *Engine) credentialKubeAPI(clusterID string, cpHosts []string) (*targetKubeAPI, error) {
+	creds, ok := e.ClusterCredentials(clusterID)
+	if !ok {
+		return nil, fmt.Errorf("cluster %s has not published kubeadm credentials yet", clusterID)
+	}
+	base := strings.TrimRight(strings.TrimSpace(creds.APIEndpoint), "/")
+	if base == "" {
+		e.mu.RLock()
+		for _, name := range cpHosts {
+			if host, ok := e.hosts[name]; ok {
+				if ip := strings.TrimSpace(host.IPAddresses["target_ip"]); ip != "" {
+					base = "https://" + ip + ":6443"
+					break
+				}
+			}
+		}
+		e.mu.RUnlock()
+	}
+	if base == "" {
+		return nil, fmt.Errorf("bootstrap credentials contain no API endpoint and no control-plane host has target_ip")
+	}
+	parsed, err := url.Parse(base)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return nil, fmt.Errorf("bootstrap API endpoint %q is not an absolute HTTPS URL", base)
+	}
+	caPEM, err := base64Decode(creds.CAPEM)
+	if err != nil {
+		return nil, fmt.Errorf("decode bootstrap CA: %w", err)
+	}
+	certPEM, err := base64Decode(creds.ClientCertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("decode bootstrap client certificate: %w", err)
+	}
+	keyPEM, err := base64Decode(creds.ClientKeyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("decode bootstrap client key: %w", err)
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("load bootstrap client certificate: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("bootstrap CA contains no valid certificates")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		RootCAs:      pool,
+		Certificates: []tls.Certificate{pair},
+	}}
+	client := &http.Client{Timeout: 20 * time.Second, Transport: transport}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 || req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return fmt.Errorf("Kubernetes API redirect outside the original HTTPS origin is blocked")
+		}
+		if len(via) >= 3 {
+			return fmt.Errorf("too many Kubernetes API redirects")
+		}
+		return nil
+	}
+	return &targetKubeAPI{base: base, http: client}, nil
+}
+
+func base64Decode(value string) ([]byte, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil, fmt.Errorf("empty base64 value")
+	}
+	return base64.StdEncoding.DecodeString(trimmed)
+}
+
+// verifyBootstrappedCluster verifies the cluster using credentials issued by
+// this bootstrap run, falling back to the operator-provided API only when the
+// control plane has not reported yet.
+func (e *Engine) verifyBootstrappedCluster(clusterID string, req models.OmniDeployRequest, cpHosts []string) (string, error) {
+	if _, ok := e.ClusterCredentials(clusterID); ok {
+		client, err := e.credentialKubeAPI(clusterID, cpHosts)
+		if err != nil {
+			return "", err
+		}
+		return verifyKubernetesWithClient(client, req)
+	}
+	return e.verifyTargetKubernetesAPI(req, cpHosts)
 }
