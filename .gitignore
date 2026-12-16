@@ -16,3 +16,4 @@ __pycache__/
 .playwright-cli/
 deploy/metal3-offline/k8s-bins/registry
 deploy/metal3-offline/k8s-bins/regctl
+deploy/metal3-offline/images/*.tar
