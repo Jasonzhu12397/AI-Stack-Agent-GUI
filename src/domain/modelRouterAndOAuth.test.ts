@@ -1023,7 +1023,7 @@ test('PluginOAuthManager: Douyin uses client_key and its dedicated refresh endpo
     DOUYIN_CLIENT_KEY: 'douyin_client_key_test',
     DOUYIN_CLIENT_SECRET: 'douyin_client_secret_test',
   };
-  const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'douyin_open_platform', 'https://oauth.example.test', env);
+  const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'douyin_consumer', 'https://oauth.example.test', env);
   assert.equal(init.ok, true);
   if (!init.ok) throw new Error('expected Douyin authorization URL');
   assert.equal(new URL(init.url).searchParams.get('client_key'), 'douyin_client_key_test');
@@ -1071,6 +1071,6 @@ test('PluginOAuthManager: Douyin uses client_key and its dedicated refresh endpo
       }),
     } as unknown as Response;
   }) as typeof fetch;
-  const refreshed = await mgr.refreshToken(DEV_PRINCIPAL, 'douyin_open_platform', { env, fetchImpl: refreshFetch });
+  const refreshed = await mgr.refreshToken(DEV_PRINCIPAL, 'douyin_consumer', { env, fetchImpl: refreshFetch });
   assert.equal(refreshed.ok, true);
 });
