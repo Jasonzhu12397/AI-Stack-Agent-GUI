@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/netip"
+	"os"
 	"net/http"
 	"strconv"
 	"strings"
@@ -233,21 +235,64 @@ func (rl *RateLimiter) isExemptPath(path string) bool {
 	return false
 }
 
-func resolveClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
-			return strings.TrimSpace(parts[0])
+func parseRemoteIP(remoteAddr string) netip.Addr {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err != nil {
+		host = strings.Trim(strings.TrimSpace(remoteAddr), "[]")
+	}
+	ip, parseErr := netip.ParseAddr(host)
+	if parseErr != nil {
+		return netip.Addr{}
+	}
+	return ip.Unmap()
+}
+
+func trustedProxy(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	for _, raw := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if exact, err := netip.ParseAddr(value); err == nil && ip == exact.Unmap() {
+			return true
+		}
+		if subnet, err := netip.ParsePrefix(value); err == nil && subnet.Contains(ip) {
+			return true
 		}
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
+	return false
+}
+
+func resolveClientIP(r *http.Request) string {
+	if r == nil {
+		return "127.0.0.1"
 	}
-	if strings.TrimSpace(r.RemoteAddr) != "" {
-		return strings.TrimSpace(r.RemoteAddr)
+	remote := parseRemoteIP(r.RemoteAddr)
+	if !remote.IsValid() {
+		return "127.0.0.1"
 	}
-	return "127.0.0.1"
+	// Forwarded client addresses are trusted only when the immediate peer is
+	// explicitly configured as a reverse proxy. Walk the chain right-to-left
+	// so an untrusted client cannot prepend a spoofed address.
+	if trustedProxy(remote) {
+		current := remote
+		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if !trustedProxy(current) {
+				break
+			}
+			candidate, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+			if err != nil {
+				break
+			}
+			current = candidate.Unmap()
+		}
+		return current.String()
+	}
+	return remote.String()
 }
 
 // resolveRateLimitPrincipal identifies the caller strictly using X-Actor-ID -> Store.CurrentActor -> Client IP.
