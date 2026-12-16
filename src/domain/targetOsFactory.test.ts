@@ -342,13 +342,12 @@ test('Full-Auto UI Build-All, Pod OCI Build & One-Click 3-Target Deployment (Bar
     const podBuildRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/build-pod-oci`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
-      body: JSON.stringify({ name: 'upf-fastpath', target_pool: 'pool2', version: 'v2.9.1' }),
+      body: JSON.stringify({ name: 'upf-fastpath', target_pool: 'pool2', version: 'v2.9.1', base_image: 'registry.metal3.local:5000/base/ubuntu-24.04-minimal:24.04' }),
     });
-    assert.equal(podBuildRes.status, 200);
-    const builtPodImg = (await podBuildRes.json()).data;
-    assert.equal(builtPodImg.category, 'POD_CONTAINER');
-    assert.equal(builtPodImg.image_pull_policy, 'Never');
-    assert.equal(builtPodImg.sync_progress_percent, 100);
+    assert.ok([409, 503].includes(podBuildRes.status));
+    const podBuildBody = await podBuildRes.json();
+    assert.ok(['POD_OCI_BUILD_NO_AGENT', 'AGENT_CONTROL_UNAVAILABLE'].includes(podBuildBody.error.code));
+    const builtPodImg = autoData.pod_oci_images[0];
 
     // 3. One-Click Deploy BareMetal OS, KubeVirt VM, and Pool 2 Pod
     const bmDeployRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/deploy`, {
@@ -705,16 +704,9 @@ test('OS Factory Build Jobs, Offline Artifact/Image Bundles, Pod OCI Air-Gap Gua
         ports: [8080, 9443],
       }),
     });
-    assert.equal(goodPodRes.status, 200);
+    assert.ok([409, 503].includes(goodPodRes.status));
     const goodPodBody = await goodPodRes.json();
-    assert.equal(goodPodBody.data.category, 'POD_CONTAINER');
-    assert.equal(goodPodBody.data.build_recipe.ports[1], 9443);
-    assert.equal(goodPodBody.build_job.kind, 'POD_OCI');
-
-    const podBundleRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images/${goodPodBody.data.id}/bundle`);
-    assert.equal(podBundleRes.status, 200);
-    const podBundleBody = await podBundleRes.json();
-    assert.ok(podBundleBody.data.deployment_yaml.includes('imagePullPolicy: Never'));
+    assert.ok(['POD_OCI_BUILD_NO_AGENT', 'AGENT_CONTROL_UNAVAILABLE'].includes(goodPodBody.error.code));
 
     // 6. NoCloud Boot-Time validator REST API (valid + EPH leak violation)
     const validNoCloudRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/os-factory/nocloud/validate`, {

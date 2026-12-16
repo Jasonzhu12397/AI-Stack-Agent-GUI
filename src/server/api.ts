@@ -6598,23 +6598,23 @@ apiRouter.post('/metal3/images/build-pod-oci', async (req: Request, res: Respons
     });
   }
   try {
-    const rawName = String(req.body?.name || '').trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawName)) {
-      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_NAME_INVALID', message: 'name must be a lowercase DNS label.' } });
+    const baseImage = String(req.body?.base_image || '').trim();
+    if (/(github\.com|ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|git\s+clone)/i.test(baseImage)) {
+      return res.status(400).json({ error: { code: 'AIRGAP_GITHUB_BLOCKED', message: 'Public registries are blocked by the air-gap policy.' } });
+    }
+    if (!/^(registry\.metal3\.local:5000|127\.0\.0\.1:5000|localhost:5000)\//.test(baseImage)) {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_BASE_NOT_INTERNAL', message: 'base_image must reference the internal offline registry.' } });
     }
     const version = String(req.body?.version || '').trim();
     if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(version) || version === 'latest') {
       return res.status(400).json({ error: { code: 'POD_OCI_BUILD_TAG_INVALID', message: 'version must be immutable.' } });
     }
+    const rawName = String(req.body?.name || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(rawName)) {
+      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_NAME_INVALID', message: 'name must be a lowercase DNS label.' } });
+    }
     if (req.body?.arch === 'arm64') {
       return res.status(400).json({ error: { code: 'POD_OCI_BUILD_ARCH_UNSUPPORTED', message: 'Only linux/amd64 is verified.' } });
-    }
-    const baseImage = String(req.body?.base_image || '').trim();
-    if (!/^(registry\.metal3\.local:5000|127\.0\.0\.1:5000|localhost:5000)\//.test(baseImage)) {
-      return res.status(400).json({ error: { code: 'POD_OCI_BUILD_BASE_NOT_INTERNAL', message: 'base_image must reference the internal offline registry.' } });
-    }
-    if (/(github\.com|ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|git\s+clone)/i.test(baseImage)) {
-      return res.status(400).json({ error: { code: 'AIRGAP_GITHUB_BLOCKED', message: 'Public registries are blocked by the air-gap policy.' } });
     }
     const packages = Array.isArray(req.body?.packages) ? req.body.packages.map((item: any) => String(item).trim()).filter(Boolean).slice(0, 16) : [];
     const ports = Array.isArray(req.body?.ports) ? req.body.ports.map((item: any) => Number(item)).filter((item: number) => Number.isInteger(item) && item > 0 && item <= 65535).slice(0, 16) : [];
@@ -6629,8 +6629,13 @@ apiRouter.post('/metal3/images/build-pod-oci', async (req: Request, res: Respons
       offline_debs_dir: typeof req.body?.offline_debs_dir === 'string' ? req.body.offline_debs_dir : undefined,
     };
     const digest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-    const agentsResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
-    const agentsBody: any = await agentsResponse.json().catch(() => ({}));
+    let agentsBody: any = {};
+    try {
+      const agentsResponse = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
+      agentsBody = await agentsResponse.json().catch(() => ({}));
+    } catch {
+      return res.status(503).json({ error: { code: 'AGENT_CONTROL_UNAVAILABLE', message: 'Cloud Control Agent is not reachable; cannot verify EPH builder capacity.' } });
+    }
     const readyEph = (agentsBody.agents || []).find((agent: any) => agent.role === 'eph' && agent.readiness === 'ready');
     if (!readyEph) {
       return res.status(409).json({ error: { code: 'POD_OCI_BUILD_NO_AGENT', message: 'No ready EPH Agent is registered; start the Agent before dispatching a Pod OCI build.' } });
