@@ -130,9 +130,9 @@ export default function ImageFactoryCiPanel({
               <div key={artifact.name} className="flex flex-wrap items-center gap-2 text-slate-600">
                 <span className="font-mono">{artifact.name}</span>
                 <span>{formatBytes(artifact.size_bytes)}</span>
-                {artifact.url && !artifact.expired && (
-                  <a href={artifact.url} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline">
-                    {zh ? '下载制品' : 'Download artifact'}
+                {!artifact.expired && (
+                  <a href={`${run.html_url}#artifacts`} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline">
+                    {zh ? '在 Actions 页面下载制品' : 'Download from the Actions run page'}
                   </a>
                 )}
               </div>
