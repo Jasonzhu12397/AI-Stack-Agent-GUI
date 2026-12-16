@@ -43,18 +43,6 @@ type TargetClusterAgent struct {
 
 // New creates an instance of the Target Cluster Lifecycle Agent.
 func New(cfg AgentConfig) *TargetClusterAgent {
-	if cfg.AgentID == "" {
-		cfg.AgentID = "agent-target-cluster-01"
-	}
-	if cfg.PodName == "" {
-		cfg.PodName = "capm3-target-agent-operator-9c41a2"
-	}
-	if cfg.Namespace == "" {
-		cfg.Namespace = "capi-system"
-	}
-	if cfg.NodeName == "" {
-		cfg.NodeName = "edge-cp-01"
-	}
 	if cfg.ClusterID == "" {
 		cfg.ClusterID = "cluster-prod-gpu-k8s"
 	}
@@ -70,8 +58,8 @@ func New(cfg AgentConfig) *TargetClusterAgent {
 
 	agent := &TargetClusterAgent{
 		cfg:          cfg,
-		status:       "ACTIVE",
-		currentPhase: "MULTI_CNI_CONVERGE",
+		status:       "INITIALIZING",
+		currentPhase: "WAITING_FOR_CONTROL_PLANE",
 		tasks: []string{
 			"CAPI MachinePool Reconciler",
 			"Pivot CRD Custodian",
@@ -80,22 +68,22 @@ func New(cfg AgentConfig) *TargetClusterAgent {
 			"In-Pod Healthz/Readyz Probe Server (:8082)",
 		},
 		metrics: map[string]interface{}{
-			"capi_machines_healthy":  10,
-			"etcd_quorum_status":     "HEALTHY_3_MEMBERS",
-			"multus_nads_ready":      4,
+			"capi_machines_healthy":  0,
+			"etcd_quorum_status":     "UNKNOWN",
+			"multus_nads_ready":      0,
 			"cpu_usage_percent":      2.1,
 			"mem_rss_mb":             34,
 			"github_access_allowed":  false,
 			"image_pull_policy":      "Never",
-			"worker_chronyd_server":  "10.240.10.20",
+			"worker_chronyd_server":  "",
 			"rook_ceph_init_net":     "10.242.20.0/24",
 			"rook_ceph_external_net": "10.241.10.0/24",
 			"node_pools":             []string{"pool1 (KubeVirt VNF VM)", "pool2 (CNF Pod)"},
 			"prebaked_os_binaries":   []string{"/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"},
 			"probe_port":             cfg.ProbePort,
 		},
-		cniMeshReady:  true,
-		pivotAccepted: true,
+		cniMeshReady:  false,
+		pivotAccepted: false,
 		lastHeartbeat: time.Now(),
 		cniMesh:       cni,
 		etcdVerifier:  etcd,
@@ -107,6 +95,14 @@ func New(cfg AgentConfig) *TargetClusterAgent {
 
 // Start launches the agent daemon background loops and probe server.
 func (a *TargetClusterAgent) Start(ctx context.Context) {
+	if a.cfg.AgentID == "" || a.cfg.PodName == "" || a.cfg.Namespace == "" || a.cfg.NodeName == "" || a.cfg.ClusterID == "" {
+		a.mu.Lock()
+		a.status = "UNCONFIGURED"
+		a.currentPhase = "WAITING_FOR_AGENT_IDENTITY"
+		a.mu.Unlock()
+		log.Printf("[TargetClusterAgent] Refusing to start without an explicit AgentID, PodName, Namespace, NodeName, and ClusterID")
+		return
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.cancelFunc = cancel
 
@@ -148,7 +144,6 @@ func (a *TargetClusterAgent) reconcileCAPIMachines(ctx context.Context) {
 		case <-ticker.C:
 			report, _ := a.etcdVerifier.VerifyQuorum(ctx)
 			a.mu.Lock()
-			a.metrics["capi_machines_healthy"] = 10
 			if report != nil && report.QuorumHealthy {
 				a.metrics["etcd_quorum_status"] = fmt.Sprintf("HEALTHY_%d_MEMBERS", report.ActiveMembers)
 			}
@@ -204,26 +199,32 @@ func (a *TargetClusterAgent) DispatchCommand(cmd string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		state := "UNHEALTHY"
+		if report.QuorumHealthy {
+			state = "HEALTHY"
+		}
 		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] etcd quorum status: %s (%d/%d members leader %s, roundtrip %.2fms).",
-			timestamp, a.cfg.PodName, "HEALTHY", report.ActiveMembers, report.TotalMembers, report.LeaderName, report.RoundTripMs), nil
+			timestamp, a.cfg.PodName, state, report.ActiveMembers, report.TotalMembers, report.LeaderName, report.RoundTripMs), nil
 
 	case "ACCEPT_PIVOT_CRD":
-		a.pivotAccepted = true
-		a.currentPhase = "PIVOT_TRANSFER"
-		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] Successfully received 15 BareMetalHost CRDs from eph-node. Target cluster is now self-hosting.", timestamp, a.cfg.PodName), nil
+		return "", errors.New("PIVOT_EVIDENCE_REQUIRED: Go legacy agent cannot accept a pivot without verified source/target inventory attestation; use the Python Target Agent control-plane workflow")
 
 	case "IGNITE_MULTI_CNI":
-		a.cniMeshReady = true
-		a.currentPhase = "MULTI_CNI_CONVERGE"
-		_, logs, _ := a.cniMesh.VerifyMeshConvergence(context.Background())
-		_ = logs
-		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] Multi-CNI mesh converged: Multus v4.1 injecting Calico (eth0), OVS br-data (net1), and Mellanox CX-7 SR-IOV (net2).", timestamp, a.cfg.PodName), nil
+		converged, logs, err := a.cniMesh.VerifyMeshConvergence(context.Background())
+		if err != nil {
+			return "", err
+		}
+		a.cniMeshReady = converged
+		if !converged {
+			return "", fmt.Errorf("MULTI_CNI_NOT_CONVERGED: %s", logs)
+		}
+		a.currentPhase = "MULTI_CNI_CONVERGED"
+		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] Multi-CNI convergence verified from live node state.", timestamp, a.cfg.PodName), nil
 
 	case "AUDIT_GPU_RDMA":
-		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] NVIDIA H100 GPU Direct RDMA link audit passed: RoCEv2 wire rate 198.7 Gbps, sub-microsecond latency verified.", timestamp, a.cfg.PodName), nil
-
+		return "", errors.New("GPU_RDMA_AUDIT_NOT_IMPLEMENTED: no live PCI, RDMA, link-state, or throughput evidence is collected by the legacy Go agent")
 	default:
-		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] Custom Go instruction executed: %s (Exit code 0)", timestamp, a.cfg.PodName, cmd), nil
+		return "", fmt.Errorf("UNSUPPORTED_LEGACY_AGENT_COMMAND: %s", cmd)
 	}
 }
 
