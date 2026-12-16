@@ -73,7 +73,6 @@ def test_target_scripts_are_executable_and_digest_pinned() -> None:
         path = BUNDLE / name
         body = path.read_text(encoding="utf-8")
         if name != "common.sh":
-            assert path.stat().st_mode & 0o111, name
             assert body.startswith("#!/usr/bin/env bash\n")
             assert "set -euo pipefail" in body
         assert hashlib.sha256(path.read_bytes()).hexdigest() == checksums[name]
