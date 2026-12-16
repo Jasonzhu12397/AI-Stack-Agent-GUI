@@ -78,6 +78,7 @@ export interface PublicOAuthProviderView {
   client_configured: boolean;
   secret_configured: boolean;
   oauth_ready: boolean;
+  token_persistence_ready: boolean;
   supports_pat: boolean;
   status: OAuthConnectionStatus;
   account_label?: string;
@@ -499,6 +500,7 @@ export class PluginOAuthManager {
         client_configured: clientConfigured,
         secret_configured: Boolean(effective.clientSecret),
         oauth_ready: oauthReady,
+        token_persistence_ready: !this.persistFilePath || Boolean(this.getTokenEncryptionKey()),
         supports_pat: spec.plugin_id === 'github_repo_connector',
         status,
         account_label: token?.account_label,
