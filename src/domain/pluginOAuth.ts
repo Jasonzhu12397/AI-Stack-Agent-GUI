@@ -1140,7 +1140,27 @@ export class PluginOAuthManager {
 
     const doFetch = opts.fetchImpl || fetch;
     let resp: Response;
-    if (effective.spec.provider === 'DINGTALK') {
+    if (effective.spec.provider === 'FEISHU') {
+      const appTokenResp = await doFetch('https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ app_id: effective.clientId, app_secret: effective.clientSecret }),
+      });
+      const appTokenJson: any = await appTokenResp.json().catch(() => ({}));
+      const appAccessToken = appTokenJson?.app_access_token || appTokenJson?.data?.app_access_token;
+      if (!appTokenResp.ok || !appAccessToken) {
+        return { ok: false, status: 502, code: 'FEISHU_APP_TOKEN_FAILED', message: 'Feishu app access token could not be obtained for refresh.' };
+      }
+      resp = await doFetch('https://open.feishu.cn/open-apis/authen/v1/oidc/refresh_access_token', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${appAccessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: existing.refresh_token }),
+      });
+    } else if (effective.spec.provider === 'DINGTALK') {
       resp = await doFetch(effective.tokenUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
