@@ -54,7 +54,7 @@ def test_semver_helpers_accept_tags_and_compare_patch_versions() -> None:
 
 
 def test_plan_selects_latest_supported_stable_metal3_train() -> None:
-    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(
+    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(  # noqa: E501
         manager,
         "get_support_windows",
         return_value={
@@ -87,7 +87,7 @@ def test_plan_selects_latest_supported_stable_metal3_train() -> None:
 def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
     releases = _mock_releases()
     releases["ipam"] = [_release("ipam", "v1.13.8")]
-    with patch.object(manager, "list_releases", side_effect=lambda name: releases[name]), patch.object(
+    with patch.object(manager, "list_releases", side_effect=lambda name: releases[name]), patch.object(  # noqa: E501
         manager,
         "get_support_windows",
         return_value={
@@ -110,7 +110,7 @@ def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
 
 
 def test_plan_rejects_kubernetes_minor_without_verified_capi_matrix() -> None:
-    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(
+    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(  # noqa: E501
         manager,
         "get_support_windows",
         return_value={
