@@ -54,7 +54,7 @@ func imagePublishBaseURL() string {
 }
 
 func imagePublishPublicPath(name string) string {
-	return imagePublishBaseURL() + "/api/v1/metal3/os-images/" + name
+	return imagePublishBaseURL() + "/api/v1/metal3/os-artifacts/" + name
 }
 
 // StartPublishImageArtifact starts an asynchronous publish job and returns its

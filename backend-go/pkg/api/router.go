@@ -2676,7 +2676,7 @@ func (s *Server) registerRoutes() {
 	// This endpoint is intentionally unauthenticated: the Ironic conductor
 	// downloads image_source without GUI credentials. Only .iso files in the
 	// publish directory are exposed, and names are base-name sanitized.
-	s.Mux.HandleFunc("GET /api/v1/metal3/os-images/{name}", func(w http.ResponseWriter, r *http.Request) {
+	s.Mux.HandleFunc("GET /api/v1/metal3/os-artifacts/{name}", func(w http.ResponseWriter, r *http.Request) {
 		metal3.ServePublishedImage(w, r, r.PathValue("name"))
 	})
 
