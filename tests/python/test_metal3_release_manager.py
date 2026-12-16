@@ -146,3 +146,40 @@ def test_capi_compatibility_parser_reads_upstream_version_matrix() -> None:
     assert matrix["1.37"]["1.14"] == "v1.14.1"
     assert matrix["1.37"]["1.15"] == "v1.15.0"
     assert matrix["1.36"]["1.14"] == "v1.14.0"
+
+
+def test_explicit_capm3_version_selects_matching_provider_train() -> None:
+    releases = _mock_releases()
+    releases["capi"].append(_release("capi", "v1.13.9"))
+    releases["capm3"].append(_release("capm3", "v1.13.7"))
+    releases["ipam"].append(_release("ipam", "v1.13.8"))
+    releases["bmo"].append(_release("bmo", "v0.13.7"))
+    with patch.object(
+        manager,
+        "list_releases",
+        side_effect=lambda name: releases[name],
+    ), patch.object(
+        manager,
+        "get_support_windows",
+        return_value={
+            "capm3": {"1.14", "1.13"},
+            "ipam": {"1.14", "1.13"},
+            "bmo": {"0.14", "0.13"},
+            "ironic": {"39.0", "38.0", "37.0"},
+        },
+    ), patch.object(
+        manager,
+        "get_capi_k8s_matrix",
+        return_value={
+            "1.37": {
+                "1.13": "v1.13.6",
+                "1.14": "v1.14.1",
+            }
+        },
+    ):
+        plan = manager.make_plan(_args(capm3="v1.13.7"))
+
+    assert plan["metal3_capm3_version"] == "v1.13.7"
+    assert plan["ipam_version"] == "v1.13.8"
+    assert plan["cluster_api_version"] == "v1.13.9"
+    assert plan["bmo_version"] == "v0.13.7"
