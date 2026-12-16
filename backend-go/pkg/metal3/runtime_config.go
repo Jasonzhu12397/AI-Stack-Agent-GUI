@@ -204,11 +204,7 @@ func applyRuntimeEnvironment(cfg *runtimeConfigDisk) error {
 	setOrUnset("OMNI_KUBE_API", cfg.TargetKubeAPI)
 	setOrUnset("OMNI_KUBE_TOKEN", kubeToken)
 	setOrUnset("OMNI_KUBE_CA_FILE", cfg.TargetKubeCAFile)
-	if cfg.TargetKubeInsecure {
-		_ = os.Setenv("OMNI_KUBE_INSECURE", "true")
-	} else {
-		_ = os.Unsetenv("OMNI_KUBE_INSECURE")
-	}
+	_ = os.Unsetenv("OMNI_KUBE_INSECURE")
 	return nil
 }
 
@@ -269,6 +265,18 @@ func RuntimeConfigSnapshot() map[string]interface{} {
 	}
 }
 
+func validateTargetKubeAPIEndpoint(raw string) string {
+	validated := validateEndpoint(raw)
+	if validated == "" {
+		return ""
+	}
+	parsed, err := url.Parse(validated)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return ""
+	}
+	return validated
+}
+
 func validateEndpoint(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -303,9 +311,12 @@ func SaveRuntimeConfig(input RuntimeConfigInput) (map[string]interface{}, error)
 	if imageURL != "" && !strings.HasPrefix(imageURL, "http://") && !strings.HasPrefix(imageURL, "https://") && !strings.HasPrefix(imageURL, "registry://") {
 		return nil, fmt.Errorf("default_image_url must be an http(s) or registry URL")
 	}
-	targetKubeAPI := validateEndpoint(input.TargetKubeAPI)
+	targetKubeAPI := validateTargetKubeAPIEndpoint(input.TargetKubeAPI)
 	if strings.TrimSpace(input.TargetKubeAPI) != "" && targetKubeAPI == "" {
-		return nil, fmt.Errorf("target_kube_api must be a valid http(s) URL")
+		return nil, fmt.Errorf("target_kube_api must be an absolute HTTPS URL")
+	}
+	if input.TargetKubeInsecure {
+		return nil, fmt.Errorf("target_kube_insecure is no longer supported; configure target_kube_ca_file instead")
 	}
 	cfg.ExecutionMode = mode
 	cfg.IronicEndpoint = endpoint
@@ -313,7 +324,7 @@ func SaveRuntimeConfig(input RuntimeConfigInput) (map[string]interface{}, error)
 	cfg.DefaultImageURL = imageURL
 	cfg.TargetKubeAPI = targetKubeAPI
 	cfg.TargetKubeCAFile = strings.TrimSpace(input.TargetKubeCAFile)
-	cfg.TargetKubeInsecure = input.TargetKubeInsecure
+	cfg.TargetKubeInsecure = false
 	if input.ClearTargetKubeToken {
 		cfg.TargetKubeTokenEnc = ""
 	} else if input.TargetKubeToken != "" {
@@ -454,10 +465,13 @@ func DiscoverIronicWithCandidates(extra []string) map[string]interface{} {
 // Target Agent without touching Ironic, BMC, or image settings. The token is
 // encrypted at rest with the same key used by SaveRuntimeConfig.
 func SaveTargetKubeAccess(api, token, caPEM string, insecure bool) error {
-	api = validateEndpoint(api)
+	api = validateTargetKubeAPIEndpoint(api)
 	token = strings.TrimSpace(token)
 	if api == "" {
-		return fmt.Errorf("target_kube_api must be a valid http(s) URL")
+		return fmt.Errorf("target_kube_api must be an absolute HTTPS URL")
+	}
+	if insecure {
+		return fmt.Errorf("target Kubernetes insecure TLS is not supported; provide the cluster CA certificate")
 	}
 	if token == "" {
 		return fmt.Errorf("target_kube_token must not be empty")
@@ -474,7 +488,7 @@ func SaveTargetKubeAccess(api, token, caPEM string, insecure bool) error {
 	}
 	cfg.TargetKubeAPI = api
 	cfg.TargetKubeTokenEnc = encrypted
-	cfg.TargetKubeInsecure = insecure
+	cfg.TargetKubeInsecure = false
 	if strings.TrimSpace(caPEM) != "" {
 		caPath := filepath.Join(filepath.Dir(runtimeConfigPath()), "target-kube-ca.crt")
 		if err := os.MkdirAll(filepath.Dir(caPath), 0o700); err != nil {
