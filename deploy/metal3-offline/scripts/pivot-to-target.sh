@@ -33,7 +33,7 @@ command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"
 [[ -s "${TARGET_KUBECONFIG}" ]] || fail "Target kubeconfig is missing; refusing to run a simulated pivot"
 [[ -s "${CLUSTERCTL_CONFIG}" ]] || fail "Offline clusterctl config is missing: ${CLUSTERCTL_CONFIG}"
 
-readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
+RELEASE_JSON="$(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
 import json
 import sys
 
@@ -64,7 +64,8 @@ if not all(isinstance(value, str) and value for value in values):
 for value in values:
     print(value)
 PY
-) || fail "Release lock validation failed"
+)" || fail "Release lock validation failed"
+mapfile -t RELEASE_VALUES <<< "${RELEASE_JSON}"
 
 KUBERNETES_VERSION="${RELEASE_VALUES[0]}"
 CAPI_VERSION="${RELEASE_VALUES[1]}"
