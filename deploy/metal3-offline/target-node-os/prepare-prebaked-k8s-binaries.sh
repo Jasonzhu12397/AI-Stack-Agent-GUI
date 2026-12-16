@@ -8,9 +8,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ACTIVE_RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
-RELEASE_LOCK="${RELEASE_LOCK_FILE:-${ACTIVE_RELEASE_LOCK}}"
+CANDIDATE_RELEASE_LOCK="${BUNDLE_ROOT}/staged-releases/release-lock.candidate.json"
+RELEASE_LOCK="${RELEASE_LOCK_FILE:-${CANDIDATE_RELEASE_LOCK}}"
 if [ ! -s "${RELEASE_LOCK}" ]; then
-  RELEASE_LOCK="${ACTIVE_RELEASE_LOCK}"
+  echo "[ERROR] A staged candidate Release Lock is required: ${RELEASE_LOCK}" >&2
+  exit 1
 fi
 LOCK_VERSIONS="$(python3 - "${RELEASE_LOCK}" <<'PY'
 import json
@@ -43,7 +45,7 @@ if [ -n "${OFFLINE_K8S_BIN_TARBALL:-}" ] && [ -f "${OFFLINE_K8S_BIN_TARBALL}" ];
   tar -xzf "${OFFLINE_K8S_BIN_TARBALL}" -C "${BIN_OUT}"
 else
   echo "[Stage] Inspecting staged offline binaries under ${BIN_OUT}..."
-  for bin in kubeadm kubelet kubectl clusterctl containerd runc crictl cni-plugins-linux-amd64-v1.6.0.tgz; do
+  for bin in kubeadm kubelet kubectl clusterctl containerd containerd-shim-runc-v2 ctr runc crictl; do
     if [ -e "${BIN_OUT}/${bin}" ]; then
       echo "  [OK] Staged artifact present: ${BIN_OUT}/${bin}"
     elif command -v "${bin}" >/dev/null 2>&1; then
