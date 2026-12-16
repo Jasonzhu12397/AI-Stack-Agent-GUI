@@ -44,7 +44,7 @@ SHA_PATH="${OUT_DIR}/${ARTIFACT_BASENAME}.${FORMAT}.sha256"
 
 if [ "${PROFILE}" = "KUBEVIRT_TARGET_K8S_NODE" ]; then
   PREBAKED_BINS='["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl"]'
-  SYSTEMD_UNITS='["containerd.service", "kubelet.service", "qemu-guest-agent.service", "chronyd.service", "cloud-init.service", "target-agent.service"]'
+  SYSTEMD_UNITS='["containerd.service", "kubelet.service", "qemu-guest-agent.service", "chronyd.service", "cloud-init.service"]'
   SBOM_EXTRA=',{"name":"containerd","versionInfo":"1.7.23","licenseConcluded":"Apache-2.0"},{"name":"runc","versionInfo":"1.1.15","licenseConcluded":"Apache-2.0"},{"name":"cni-plugins","versionInfo":"v1.6.0","licenseConcluded":"Apache-2.0"},{"name":"crictl","versionInfo":"v1.31.1","licenseConcluded":"Apache-2.0"},{"name":"kubeadm","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"},{"name":"kubelet","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"},{"name":"kubectl","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"}'
 else
   PREBAKED_BINS='[]'
@@ -68,7 +68,7 @@ cat <<EOF > "${MANIFEST_PATH}"
   "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "virtio_blk", "virtio_net", "8021q"],
   "systemd_units": ${SYSTEMD_UNITS},
   "node_files_sha256": "deploy/metal3-offline/node-files/SHA256SUMS",
-  "build_time_components": ["systemd", "virtio", "qemu-guest-agent", "cloud-init", "chrony", "target-agent", "socat", "conntrack", "iptables", "ethtool"],
+  "build_time_components": ["systemd", "virtio", "qemu-guest-agent", "cloud-init", "chrony", "socat", "conntrack", "iptables", "ethtool"],
   "boot_time_only_contract": ["instance-id", "hostname", "ip-cidr", "dns", "ntp", "cluster-ca", "join-token"],
   "publish_http_uri": "http://10.240.10.20:6180/vm-images/${ARTIFACT_BASENAME}.${FORMAT}",
   "publish_oci_uri": "registry.metal3.local:5000/target-os/${ARTIFACT_BASENAME}:${VERSION}"
