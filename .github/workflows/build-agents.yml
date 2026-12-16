@@ -63,6 +63,13 @@ jobs:
             docker load --input "$archive"
           done
           docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' | grep '^local/'
+      - name: Run Agent healthchecks
+        run: |
+          set -euo pipefail
+          for agent in cloud-control-agent eph-agent target-agent; do
+            docker run --rm "local/ai-agent-${agent}:${IMAGE_TAG}" --healthcheck
+            docker run --rm --entrypoint python "local/ai-agent-${agent}:${IMAGE_TAG}" -c "import apps.${agent//-/_}.main; print('import-ok ${agent}')"
+          done
       - name: Upload image archives
         uses: actions/upload-artifact@v4
         with:
