@@ -222,7 +222,7 @@ test('PluginOAuthManager: validates HTTPS SSRF bounds, PKCE S256, single-use sta
     client_id: 'gh_client_public_123',
     scopes: ['repo', 'read:user'],
     client_secret: 'must_never_be_persisted_or_returned',
-  });
+  } as any);
   assert.equal(adminCfg.ok, true);
   assert.equal(JSON.stringify(adminCfg).includes('must_never_be_persisted_or_returned'), false);
 
@@ -961,7 +961,7 @@ test('PluginOAuthManager: client secrets are not persisted and OAuth tokens are 
     const configured = mgr.registerClientConfig(ADMIN_PRINCIPAL, 'github_repo_connector', {
       client_id: 'public_client_id',
       client_secret: 'plain_client_secret_must_not_persist',
-    });
+    } as any);
     assert.equal(configured.ok, true);
     assert.equal(JSON.stringify(configured).includes('plain_client_secret_must_not_persist'), false);
 
