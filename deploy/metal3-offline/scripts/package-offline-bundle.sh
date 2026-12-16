@@ -8,6 +8,7 @@ BUNDLE_DIR="${BUNDLE_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-bundle}"
 ARCHIVE_PATH="${ARCHIVE_PATH:-${REPO_ROOT}/dist-offline/metal3-offline-bundle.tar.gz}"
 IMAGE_STAGE_DIR="${METAL3_ROOT}/images"
 BIN_STAGE_DIR="${METAL3_ROOT}/k8s-bins"
+CANDIDATE_LOCK="${METAL3_ROOT}/staged-releases/release-lock.candidate.json"
 
 if [[ ! -s "${BUILD_DIR}/offline-images-manifest.json" ]]; then
   echo "[ERROR] Source-built image manifest is missing: ${BUILD_DIR}/offline-images-manifest.json" >&2
@@ -19,7 +20,12 @@ if [[ ! -d "${BUILD_DIR}/images" ]]; then
   exit 1
 fi
 
-python3 - "${METAL3_ROOT}/release-lock.json" "${BIN_STAGE_DIR}" <<'PY'
+if [[ ! -s "${CANDIDATE_LOCK}" ]]; then
+  echo "[ERROR] Staged candidate Release Lock is missing: ${CANDIDATE_LOCK}" >&2
+  echo "Run metal3_release_manager.py plan and stage before packaging." >&2
+  exit 1
+fi
+python3 - "${CANDIDATE_LOCK}" "${BIN_STAGE_DIR}" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -55,7 +61,7 @@ cp -a "${METAL3_ROOT}/target-node-os/." "${BUNDLE_DIR}/target-node-os/"
 if [[ -d "${METAL3_ROOT}/target-os-factory" ]]; then
   cp -a "${METAL3_ROOT}/target-os-factory/." "${BUNDLE_DIR}/target-os-factory/"
 fi
-cp "${METAL3_ROOT}/release-lock.json" "${BUNDLE_DIR}/release-lock.json"
+cp "${CANDIDATE_LOCK}" "${BUNDLE_DIR}/release-lock.json"
 cp "${METAL3_ROOT}/release-catalog.json" "${BUNDLE_DIR}/release-catalog.json"
 cp "${METAL3_ROOT}/README.md" "${BUNDLE_DIR}/README.md"
 cp "${BUILD_DIR}/offline-images-manifest.json" "${BUNDLE_DIR}/source-built-images-manifest.json"
