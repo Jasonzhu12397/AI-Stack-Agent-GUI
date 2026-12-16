@@ -6,7 +6,7 @@ import apps.target_agent.control_stack_install as install
 
 
 def test_vendored_control_stack_includes_kyverno(tmp_path: Path):
-    repository = Path(__file__).resolve().parent.parent
+    repository = Path(__file__).resolve().parents[2]
     directory = repository / "deploy" / "offline" / "addons" / "control-stack"
     documents = install._load_manifests(directory / "kyverno.yaml")
     deployments = {
