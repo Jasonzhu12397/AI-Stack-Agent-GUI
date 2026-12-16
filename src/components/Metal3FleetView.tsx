@@ -988,6 +988,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       setAlertFeedback({ message: err?.message || '创建 Agent 部署失败', type: 'error' });
       console.error('Trigger dual-agent run failed:', err);
     } finally {
+      setTriggeringDualRun(false);
+    }
   };
 
   const handleSyncHeartbeats = async () => {
