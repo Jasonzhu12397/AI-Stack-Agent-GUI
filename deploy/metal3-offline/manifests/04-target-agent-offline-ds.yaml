@@ -1,3 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metal3-agent-control-plane
+  namespace: capi-system
+data:
+  AGENT_CONTROL_URL: "https://REPLACE_WITH_SHARED_CONTROL_PLANE_FQDN"
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -15,7 +23,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: capm3-target-agent
-        app.kubernetes.io/runtime: golang-1.22
+        app.kubernetes.io/runtime: python-3.12
         metal3.io/offline: "true"
     spec:
       hostNetwork: true
@@ -26,17 +34,46 @@ spec:
         - operator: Exists
       containers:
         - name: target-agent
-          image: registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0
+          image: registry.metal3.local:5000/ai-agent-stack/target-ai-agent-python:v2.5.0
           imagePullPolicy: Never
-          command: ["/bin/target-agent"]
-          ports:
-            - name: probe
-              containerPort: 8082
-              protocol: TCP
-            - name: metrics
-              containerPort: 9092
-              protocol: TCP
+          command: ["python", "-m", "apps.target_agent.main"]
+          envFrom:
+            - configMapRef:
+                name: metal3-agent-control-plane
           env:
+            - name: AGENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: target-agent-identity
+                  key: agent_id
+            - name: AGENT_INSTALLATION_ID
+              valueFrom:
+                secretKeyRef:
+                  name: target-agent-identity
+                  key: installation_id
+            - name: AGENT_CLUSTER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: target-agent-identity
+                  key: cluster_id
+            - name: AGENT_INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: AGENT_ROLE
+              value: "target"
+            - name: AGENT_TLS_CA_FILE
+              value: "/etc/agent/tls/ca.crt"
+            - name: AGENT_TLS_CERT_FILE
+              value: "/etc/agent/tls/tls.crt"
+            - name: AGENT_TLS_KEY_FILE
+              value: "/etc/agent/tls/tls.key"
+            - name: CAPI_PIVOT_SOURCE_KUBECONFIG
+              value: "/etc/agent/source/eph-admin.conf"
+            - name: AGENT_LEASE_NAMESPACE
+              value: "capi-system"
+            - name: AGENT_LEASE_NAME
+              value: "target-agent-leader"
             - name: OFFLINE_AIRGAP
               value: "true"
             - name: GITHUB_ACCESS
@@ -59,41 +96,64 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            - name: COORDINATOR_URL
-              value: "http://10.240.10.1:9090"
-            - name: PROBE_PORT
-              value: "8082"
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "apps.target_agent.main", "--healthcheck"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            exec:
+              command: ["python", "-m", "apps.target_agent.main", "--readiness-check"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 10
           resources:
             requests:
-              cpu: 150m
-              memory: 96Mi
+              cpu: 250m
+              memory: 256Mi
             limits:
-              cpu: 1000m
-              memory: 512Mi
+              cpu: "2"
+              memory: 1Gi
           securityContext:
             privileged: true
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             capabilities:
               add: ["NET_ADMIN", "SYS_ADMIN", "IPC_LOCK"]
           volumeMounts:
+            - name: agent-mtls
+              mountPath: /etc/agent/tls
+              readOnly: true
+            - name: source-kubeconfig
+              mountPath: /etc/agent/source
+              readOnly: true
             - name: cni-bin
               mountPath: /opt/cni/bin
+              readOnly: true
             - name: cni-conf
               mountPath: /etc/cni/net.d
-            - name: kubeconfig
-              mountPath: /etc/kubernetes/admin.conf
               readOnly: true
             - name: target-ram-tmp
               mountPath: /tmp
       volumes:
+        - name: agent-mtls
+          secret:
+            secretName: target-agent-mtls
+            defaultMode: 0400
+        - name: source-kubeconfig
+          secret:
+            secretName: target-agent-source-kubeconfig
+            defaultMode: 0400
         - name: cni-bin
           hostPath:
             path: /opt/cni/bin
+            type: Directory
         - name: cni-conf
           hostPath:
             path: /etc/cni/net.d
-        - name: kubeconfig
-          hostPath:
-            path: /etc/kubernetes/admin.conf
+            type: Directory
         - name: target-ram-tmp
           emptyDir:
             medium: Memory
