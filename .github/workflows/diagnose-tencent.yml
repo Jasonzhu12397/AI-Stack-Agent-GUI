@@ -1,0 +1,34 @@
+name: Diagnose Tencent Service
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
+          chmod 600 ~/.ssh/deploy_rsa
+          ssh-keyscan -H "${{ secrets.TENCENT_HOST }}" >> ~/.ssh/known_hosts
+      - name: Collect service state
+        run: |
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} '
+            set +e
+            echo "== systemctl =="
+            systemctl status aiagent-v2.service --no-pager -l | tail -30
+            echo "== journal =="
+            journalctl -u aiagent-v2.service -n 80 --no-pager | tail -80
+            echo "== ports =="
+            ss -ltnp | grep -E "3000|9090" || true
+            echo "== binary =="
+            ls -l /opt/aiagent-v2/bin/agent-studio-go-server
+            file /opt/aiagent-v2/bin/agent-studio-go-server
+            echo "== direct health =="
+            curl -sS -m 5 http://127.0.0.1:9090/api/v1/health | head -c 500 || true
+            echo
+            echo "== disk =="
+            df -h /opt /tmp
+          '
