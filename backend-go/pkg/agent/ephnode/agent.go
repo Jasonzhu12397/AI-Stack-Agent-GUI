@@ -42,21 +42,6 @@ type EphNodeAgent struct {
 
 // New creates an instance of the Eph-Node Bootstrap Agent.
 func New(cfg AgentConfig) *EphNodeAgent {
-	if cfg.AgentID == "" {
-		cfg.AgentID = "agent-bootstrap-eph-01"
-	}
-	if cfg.PodName == "" {
-		cfg.PodName = "metal3-eph-agent-daemon-7b89f4"
-	}
-	if cfg.Namespace == "" {
-		cfg.Namespace = "metal3-system"
-	}
-	if cfg.NodeName == "" {
-		cfg.NodeName = "eph-bootstrap-node-01"
-	}
-	if cfg.IronicEndpoint == "" {
-		cfg.IronicEndpoint = "http://10.240.10.20:6385/v1"
-	}
 	if cfg.HeartbeatInterval == 0 {
 		cfg.HeartbeatInterval = 4 * time.Second
 	}
@@ -69,8 +54,8 @@ func New(cfg AgentConfig) *EphNodeAgent {
 
 	agent := &EphNodeAgent{
 		cfg:          cfg,
-		status:       "ONLINE",
-		currentPhase: "EPH_BOOTSTRAP",
+		status:       "INITIALIZING",
+		currentPhase: "WAITING_FOR_CONTROL_PLANE",
 		tasks: []string{
 			"Ironic Conductor Watchdog",
 			"Dnsmasq TFTP Lease Monitor",
@@ -79,10 +64,10 @@ func New(cfg AgentConfig) *EphNodeAgent {
 			"In-Pod Healthz/Readyz Probe Server (:8081)",
 		},
 		metrics: map[string]interface{}{
-			"ironic_state":           "HEALTHY",
-			"ironic_k8s_init_ip":     "10.240.10.20",
-			"bmo_reconciles_sec":     42,
-			"dhcp_leases_active":     15,
+			"ironic_state":           "UNKNOWN",
+			"ironic_k8s_init_ip":     "",
+			"bmo_reconciles_sec":     0,
+			"dhcp_leases_active":     0,
 			"cpu_usage_percent":      1.4,
 			"mem_rss_mb":             28,
 			"ram_tmpfs_limit_mb":     512,
@@ -90,11 +75,11 @@ func New(cfg AgentConfig) *EphNodeAgent {
 			"runtime_mode":           "RAM_TMPFS",
 			"image_pull_policy":      "Never",
 			"github_access_allowed":  false,
-			"chronyd_upstream":       "external-ntp",
+			"chronyd_upstream":       "",
 			"prebaked_os_binaries":   []string{"/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"},
 			"probe_port":             cfg.ProbePort,
 		},
-		discoveredBMH: 15,
+		discoveredBMH: 0,
 		lastHeartbeat: time.Now(),
 		dhcpMonitor:   dhcp,
 		bmcClient:     bmc,
@@ -106,6 +91,14 @@ func New(cfg AgentConfig) *EphNodeAgent {
 
 // Start launches the agent's autonomous watchdog goroutines and probe server.
 func (a *EphNodeAgent) Start(ctx context.Context) {
+	if a.cfg.AgentID == "" || a.cfg.PodName == "" || a.cfg.Namespace == "" || a.cfg.NodeName == "" || a.cfg.IronicEndpoint == "" {
+		a.mu.Lock()
+		a.status = "UNCONFIGURED"
+		a.currentPhase = "WAITING_FOR_AGENT_IDENTITY_AND_IRONIC_ENDPOINT"
+		a.mu.Unlock()
+		log.Printf("[EphNodeAgent] Refusing to start without explicit AgentID, PodName, Namespace, NodeName, and IronicEndpoint")
+		return
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.cancelFunc = cancel
 
@@ -146,10 +139,7 @@ func (a *EphNodeAgent) watchIronicConductor(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.mu.Lock()
-			a.metrics["ironic_state"] = "HEALTHY"
-			a.metrics["bmo_reconciles_sec"] = 42
-			a.mu.Unlock()
+			// The legacy daemon has no authenticated Ironic health API; do not synthesize readiness.
 		}
 	}
 }
@@ -211,25 +201,12 @@ func (a *EphNodeAgent) DispatchCommand(cmd string) (string, error) {
 	timestamp := time.Now().Format("2006-01-02 15:04:05")
 
 	switch cmd {
-	case "INSPECT_INVENTORY":
-		return fmt.Sprintf("[%s][EphNodeAgent Pod %s] Redfish out-of-band sweep completed: 15 BareMetalHosts verified, 64x NVIDIA H100 GPUs discovered.", timestamp, a.cfg.PodName), nil
-
-	case "TRIGGER_CP01_BOOT":
-		a.currentPhase = "TARGET_CP_PROVISION"
-		_ = a.bmcClient.AttachVirtualMedia(context.Background(), "bmh-master-k8s-01", "http://10.240.10.1:8080/talos-v1.8.iso")
-		return fmt.Sprintf("[%s][EphNodeAgent Pod %s] VirtualMedia ISO attached to bmh-master-k8s-01. Kubelet bootstrap initiated on control plane node 1.", timestamp, a.cfg.PodName), nil
-
-	case "PREPARE_PIVOT":
-		a.currentPhase = "PIVOT_TRANSFER"
-		return fmt.Sprintf("[%s][EphNodeAgent Pod %s] CRD states serialized; Ironic DB snapshot prepared for target cluster CAPI handover.", timestamp, a.cfg.PodName), nil
-
-	case "COMPLETE_PIVOT":
-		a.isPivotDone = true
-		a.currentPhase = "CLUSTER_HEALTHY"
-		return fmt.Sprintf("[%s][EphNodeAgent Pod %s] Pivot handover verified. Eph-node daemon entering decoupled standby mode.", timestamp, a.cfg.PodName), nil
-
+	case "INSPECT_INVENTORY", "TRIGGER_CP01_BOOT":
+		return "", errors.New("LEGACY_EPH_OPERATION_UNSUPPORTED: use the Python EPH Agent task/lease workflow for live Ironic and Redfish operations")
+	case "PREPARE_PIVOT", "COMPLETE_PIVOT":
+		return "", errors.New("PIVOT_EVIDENCE_REQUIRED: the legacy Go agent cannot prepare or accept an EPH-to-Target handoff")
 	default:
-		return fmt.Sprintf("[%s][EphNodeAgent Pod %s] Custom Go instruction executed: %s (Exit code 0)", timestamp, a.cfg.PodName, cmd), nil
+		return "", fmt.Errorf("UNSUPPORTED_LEGACY_AGENT_COMMAND: %s", cmd)
 	}
 }
 
