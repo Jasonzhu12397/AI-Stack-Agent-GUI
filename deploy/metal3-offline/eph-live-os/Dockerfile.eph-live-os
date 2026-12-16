@@ -48,42 +48,14 @@ RUN install -m 0755 /opt/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm && \
     cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
     install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh && \
     install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh && \
-    cat > /etc/systemd/system/containerd.service <<'EOF'
-[Unit]
-Description=containerd container runtime
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=notify
-ExecStart=/usr/local/bin/containerd
-Restart=always
-RestartSec=5
-Delegate=yes
-KillMode=process
-OOMScoreAdjust=-999
-LimitNOFILE=infinity
-LimitNPROC=infinity
-LimitCORE=infinity
-TasksMax=infinity
-
-[Install]
-WantedBy=multi-user.target
-EOF
-RUN cat > /etc/systemd/system/kubelet.service <<'EOF'
-[Unit]
-Description=kubelet
-After=containerd.service
-Requires=containerd.service
-
-[Service]
-ExecStart=/usr/bin/kubelet
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    sed -i 's#root = "/var/lib/containerd"#root = "/run/containerd/root"#; s#state = "/run/containerd"#state = "/run/containerd/state"#' /etc/containerd/config.toml && \
+    cp /opt/metal3-offline/node-files/99-k8s-modules.conf /etc/modules-load.d/99-k8s-modules.conf && \
+    cp /opt/metal3-offline/node-files/99-k8s-sysctl.conf /etc/sysctl.d/99-k8s-sysctl.conf && \
+    cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
+    install -m 0755 /opt/metal3-offline/eph-live-os/eph-live-init.sh /usr/local/sbin/eph-live-init.sh && \
+    install -m 0755 /opt/metal3-offline/eph-live-os/bootstrap-eph-k8s.sh /usr/local/sbin/bootstrap-eph-k8s.sh && \
+    cp /opt/metal3-offline/eph-live-os/systemd/containerd.service /etc/systemd/system/containerd.service && \
+    cp /opt/metal3-offline/eph-live-os/systemd/kubelet.service /etc/systemd/system/kubelet.service && \
 RUN chmod +x /usr/local/sbin/eph-live-init.sh /usr/local/sbin/bootstrap-eph-k8s.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
     systemctl enable containerd kubelet chrony cloud-init-local cloud-init cloud-config cloud-final && \
     test -s /opt/metal3-offline/manifests/eph-cni.yaml && \
