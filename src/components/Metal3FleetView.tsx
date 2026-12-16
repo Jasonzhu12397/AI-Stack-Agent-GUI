@@ -280,6 +280,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [bmhFormRack, setBmhFormRack] = useState<string>('Rack-E01-U12');
   const [bmhFormBmcAddress, setBmhFormBmcAddress] = useState<string>('redfish-virtualmedia+https://192.168.100.65/redfish/v1/Systems/System.Embedded.1');
   const [bmhFormProtocol, setBmhFormProtocol] = useState<BareMetalHost['bmc_protocol']>('Redfish');
+  const [bmhFormBmcUser, setBmhFormBmcUser] = useState<string>('');
+  const [bmhFormBmcPassword, setBmhFormBmcPassword] = useState<string>('');
   const [bmhFormMac, setBmhFormMac] = useState<string>('52:54:00:d4:00:65');
   const [bmhFormRole, setBmhFormRole] = useState<BareMetalHost['assigned_role']>('worker-compute');
   const [bmhFormVendor, setBmhFormVendor] = useState<string>('Dell PowerEdge R760');
@@ -9147,6 +9149,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     name: bmhFormName.trim(),
                     rack_location: bmhFormRack.trim(),
                     bmc_address: bmhFormBmcAddress.trim(),
+                    bmc_username: bmhFormBmcUser.trim(),
+                    bmc_password: bmhFormBmcPassword,
                     bmc_protocol: bmhFormProtocol,
                     boot_mac_address: bmhFormMac.trim(),
                     assigned_role: bmhFormRole,
@@ -9228,6 +9232,30 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   required
                   value={bmhFormBmcAddress}
                   onChange={(e) => setBmhFormBmcAddress(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  {language === 'zh' ? 'BMC 用户名（可选，覆盖全局）' : 'BMC Username (optional per-host override)'}
+                </label>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  value={bmhFormBmcUser}
+                  onChange={(e) => setBmhFormBmcUser(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  {language === 'zh' ? 'BMC 密码（仅写入 Ironic，不落库）' : 'BMC Password (Ironic only, never persisted)'}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={bmhFormBmcPassword}
+                  onChange={(e) => setBmhFormBmcPassword(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                 />
               </div>
