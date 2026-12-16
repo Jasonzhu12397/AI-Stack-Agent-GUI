@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "deploy" / "kms" / "bootstrap.sh"
 COMPOSE = ROOT / "deploy" / "docker-compose.kms.yml"
 
