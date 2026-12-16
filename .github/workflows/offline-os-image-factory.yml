@@ -41,6 +41,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends squashfs-tools xorriso genisoimage qemu-utils cloud-image-utils
 
+      - name: Stage Offline Release Assets From Active Lock (automated, no manual CLI)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 tools/metal3_release_manager.py plan             --kubernetes "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['kubernetes_version'])")"             --capi "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['cluster_api_version'])")"             --capm3 "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['metal3_capm3_version'])")"             --ipam "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['ipam_version'])")"             --bmo "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['bmo_version'])")"             --ironic "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['ironic_version'])")"             --calico "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['calico_version'])")"             --output deploy/metal3-offline/staged-releases/release-lock.candidate.json
+          python3 tools/metal3_release_manager.py stage             --plan deploy/metal3-offline/staged-releases/release-lock.candidate.json             --output deploy/metal3-offline/staged-releases
+          python3 tools/metal3_release_manager.py verify             --manifest deploy/metal3-offline/staged-releases/staged-release-manifest.json
+
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
         run: |
           bash deploy/metal3-offline/scripts/verify-offline-bundle.sh
