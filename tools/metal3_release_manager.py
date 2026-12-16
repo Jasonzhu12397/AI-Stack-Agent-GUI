@@ -403,6 +403,32 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
                 f"https://github.com/kubernetes-sigs/cluster-api/releases/download/"
                 f"{selected['capi']}/clusterctl-linux-amd64"
             )
+        if name == "containerd":
+            binary["transit_source"] = (
+                f"https://github.com/containerd/containerd/releases/download/"
+                f"{binary['version']}/containerd-{binary['version'].removeprefix('v')}-linux-amd64.tar.gz"
+            )
+            binary["archive_name"] = (
+                f"containerd-{binary['version'].removeprefix('v')}-linux-amd64.tar.gz"
+            )
+        elif name == "runc":
+            binary["transit_source"] = (
+                f"https://github.com/opencontainers/runc/releases/download/"
+                f"{binary['version']}/runc.amd64"
+            )
+        elif name == "cni-plugins":
+            binary["transit_source"] = (
+                f"https://github.com/containernetworking/plugins/releases/download/"
+                f"{binary['version']}/cni-plugins-linux-amd64-{binary['version']}.tgz"
+            )
+        elif name == "crictl":
+            binary["transit_source"] = (
+                f"https://github.com/kubernetes-sigs/cri-tools/releases/download/"
+                f"{binary['version']}/crictl-{binary['version']}-linux-amd64.tar.gz"
+            )
+            binary["archive_name"] = (
+                f"crictl-{binary['version']}-linux-amd64.tar.gz"
+            )
         binary["sha256_expected"] = ""
         binary["sha256_mode"] = "upstream-checksum-required"
 
