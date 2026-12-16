@@ -67,6 +67,17 @@ for attempt in $(seq 1 60); do
 done
 crictl --runtime-endpoint "${CRI_SOCKET}" info >/dev/null
 
+shopt -s nullglob
+image_archives=("${BUNDLE_ROOT}"/images/*.tar)
+if [[ "${#image_archives[@]}" -eq 0 ]]; then
+  echo "[ERROR] No offline OCI image archives are staged in ${BUNDLE_ROOT}/images." >&2
+  exit 1
+fi
+for archive in "${image_archives[@]}"; do
+  echo "[EPH bootstrap] Importing pre-baked image archive: ${archive##*/}"
+  ctr -n k8s.io images import "${archive}"
+done
+
 if [[ -s /etc/kubernetes/admin.conf ]]; then
   CURRENT_VERSION="$(kubectl --kubeconfig=/etc/kubernetes/admin.conf version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
   if [[ "${CURRENT_VERSION}" != "${KUBERNETES_VERSION}" ]]; then
