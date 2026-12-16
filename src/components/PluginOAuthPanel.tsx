@@ -69,7 +69,6 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [editingPluginId, setEditingPluginId] = useState<string | null>(null);
   const [clientIdInput, setClientIdInput] = useState('');
-  const [clientSecretInput, setClientSecretInput] = useState('');
   const [scopesInput, setScopesInput] = useState('');
   const [authUrlInput, setAuthUrlInput] = useState('');
   const [tokenUrlInput, setTokenUrlInput] = useState('');
@@ -108,7 +107,6 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
         method: 'POST',
         body: {
           client_id: clientIdInput.trim(),
-          client_secret: clientSecretInput.trim() || undefined,
           scopes: scopesInput
             .split(/[\s,]+/)
             .map((s) => s.trim())
@@ -199,8 +197,8 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
             </h2>
             <p className="text-xs text-slate-600 mt-1">
               {isZh
-                ? '所有第三方连接器通过外部弹窗直连服务商授权页；Authorization Code 与 Client Secret 仅在服务端交换并加密留存，浏览器绝不接触访问令牌。'
-                : 'Third-party connectors authorize via external popups; Authorization Codes and Client Secrets are exchanged and encrypted server-side without exposing tokens to the browser.'}
+                ? '第三方连接器通过服务端 OAuth 回调完成授权。Client Secret 只能通过部署平台 Secrets 注入；用户访问令牌使用 OAUTH_TOKEN_ENCRYPTION_KEY 加密后持久化，浏览器不会接触令牌。'
+                : 'OAuth callbacks are handled server-side. Inject Client Secrets through the deployment secret manager; user tokens are encrypted at rest with OAUTH_TOKEN_ENCRYPTION_KEY and never exposed to the browser.'}
             </p>
             <div className="mt-2 inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-[#00875A]">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -459,7 +457,6 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                     onClick={() => {
                       setEditingPluginId(editingPluginId === prov.plugin_id ? null : prov.plugin_id);
                       setClientIdInput('');
-                      setClientSecretInput('');
                       setScopesInput(prov.scopes.join(' '));
                       setAuthUrlInput(prov.auth_url);
                       setTokenUrlInput(prov.token_url);
@@ -537,17 +534,10 @@ export const PluginOAuthPanel: React.FC<PluginOAuthPanelProps> = ({
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 focus:outline-none focus:border-[#00A971] focus:bg-white"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">
-                      {isZh ? 'Client Secret（仅保存在服务端，不回显、不下发浏览器）' : 'Client Secret (server-side only, never returned to the browser)'}
-                    </label>
-                    <input
-                      type="password"
-                      value={clientSecretInput}
-                      onChange={(e) => setClientSecretInput(e.target.value)}
-                      placeholder={prov.secret_configured ? (isZh ? '已配置，留空则不修改' : 'Configured; leave blank to keep') : '••••••••••••••••'}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
-                    />
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+                    {isZh
+                      ? `Client Secret 不在浏览器表单中收集。请通过部署平台 Secrets 注入 ${prov.client_secret_env}。`
+                      : `Client Secrets are not collected in the browser. Inject ${prov.client_secret_env} through your deployment secret manager.`}
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-600 mb-1">{isZh ? '授权 Scopes（空格分隔）' : 'Scopes (space-separated)'}</label>
