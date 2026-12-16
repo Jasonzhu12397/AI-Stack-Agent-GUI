@@ -109,6 +109,13 @@ func (a *EphNodeAgent) Start(ctx context.Context) {
 	// Launch in-pod probe server
 	a.probeServer.Start()
 
+	a.mu.Lock()
+	if a.status == "INITIALIZING" {
+		a.status = "ONLINE"
+		a.currentPhase = "AUTONOMOUS_ACTIVE"
+	}
+	a.mu.Unlock()
+
 	go a.watchIronicConductor(ctx)
 	go a.reconcileBareMetalHosts(ctx)
 	go a.monitorPXEDnsmasq(ctx)

@@ -52,6 +52,8 @@ else
   SBOM_EXTRA=''
 fi
 
+DISK_IMAGE_BUILT=false
+ARTIFACT_STATUS=DRY_RUN_METADATA_ONLY
 cat <<EOF > "${MANIFEST_PATH}"
 {
   "schema": "metal3.target-os-factory/v2",
@@ -62,6 +64,8 @@ cat <<EOF > "${MANIFEST_PATH}"
   "k8s_version": "${K8S_VERSION}",
   "format": "${FORMAT}",
   "runtime_package_install_allowed": false,
+  "disk_image_built": ${DISK_IMAGE_BUILT},
+  "artifact_status": "${ARTIFACT_STATUS}",
   "eph_secrets_excluded": true,
   "qemu_guest_agent_required": true,
   "prebaked_binaries": ${PREBAKED_BINS},
@@ -103,6 +107,7 @@ if command -v docker >/dev/null 2>&1 && command -v qemu-img >/dev/null 2>&1 && [
     -f "${DOCKERFILE}" \
     -t "registry.metal3.local:5000/target-os/${ARTIFACT_BASENAME}:${VERSION}" \
     "${REPO_ROOT}"
+  DISK_IMAGE_BUILT=true
   echo "[Factory] Real container image built; convert rootfs ext4 -> ${FORMAT} via qemu-img in CI worker."
 else
   echo "[Factory DRY-RUN] Staged ${ARTIFACT_BASENAME} (${FORMAT}), SBOM, and SHA256 under ${OUT_DIR}"

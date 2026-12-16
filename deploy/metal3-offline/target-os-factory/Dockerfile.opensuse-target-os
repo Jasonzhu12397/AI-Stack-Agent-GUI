@@ -4,7 +4,7 @@
 
 FROM opensuse/leap:15.6 AS opensuse-target-os
 ARG OS_PROFILE=KUBEVIRT_WORKLOAD_VNF
-ARG K8S_VERSION=v1.31.2
+ARG K8S_VERSION=NOT_RESOLVED
 
 RUN zypper --non-interactive refresh && \
     zypper --non-interactive install --no-recommends \
@@ -23,12 +23,12 @@ RUN mkdir -p /opt/cni/bin /etc/modules-load.d /etc/sysctl.d && \
     chmod +x /usr/local/sbin/preflight-net-ntp-diag.sh && \
     if [ "${OS_PROFILE}" = "KUBEVIRT_TARGET_K8S_NODE" ]; then \
       zypper --non-interactive install --no-recommends containerd && zypper clean --all && \
-      install -m 0755 /tmp/k8s-bins/kubeadm /usr/bin/kubeadm 2>/dev/null || true && \
-      install -m 0755 /tmp/k8s-bins/kubelet /usr/bin/kubelet 2>/dev/null || true && \
-      install -m 0755 /tmp/k8s-bins/kubectl /usr/bin/kubectl 2>/dev/null || true && \
-      install -m 0755 /tmp/k8s-bins/crictl /usr/local/bin/crictl 2>/dev/null || true && \
-      install -m 0755 /tmp/k8s-bins/clusterctl /usr/local/bin/clusterctl 2>/dev/null || true && \
-      install -m 0755 /tmp/k8s-bins/runc /usr/local/sbin/runc 2>/dev/null || true && \
+      install -m 0755 /tmp/k8s-bins/kubeadm /usr/bin/kubeadm && \
+      install -m 0755 /tmp/k8s-bins/kubelet /usr/bin/kubelet && \
+      install -m 0755 /tmp/k8s-bins/kubectl /usr/bin/kubectl && \
+      install -m 0755 /tmp/k8s-bins/crictl /usr/local/bin/crictl && \
+      install -m 0755 /tmp/k8s-bins/clusterctl /usr/local/bin/clusterctl && \
+      install -m 0755 /tmp/k8s-bins/runc /usr/local/sbin/runc && \
       if [ -f /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi; \
     fi && rm -rf /tmp/k8s-bins
 

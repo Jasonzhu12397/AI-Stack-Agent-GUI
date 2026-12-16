@@ -2632,6 +2632,128 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": cl})
 	})
 
+	// Metal3 Release Manager API. All operations are available from the UI;
+	// no shell or CLI step is required.
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/discover", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Release/Discover", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		force := false
+		var req struct {
+			Force bool `json:"force"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		force = req.Force
+		data, err := s.Metal3.DiscoverUpstreamReleases(force)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error(), "data": data})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": data})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/releases/catalog", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Release/Catalog", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		catalog, err := metal3.LoadReleaseCatalogPublic()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": catalog})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/releases/active", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Release/Active", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		lock, err := s.Metal3.ActiveReleaseLock()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": lock})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/plan", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Release/Plan", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		plan, err := s.Metal3.PlanRelease(req)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": plan})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/diff", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Release/Diff", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		diff, err := s.Metal3.ReleaseDiff(req)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": diff})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/activate", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "Release/Activate", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result, err := s.Metal3.ActivateRelease(req)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]interface{}{"success": false, "error": err.Error(), "data": result})
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "CONFIG_UPDATED",
+			TargetResource: "Release/ActiveLock",
+			Summary:        "Activated a new Metal3 release lock from the Release Manager",
+			Status:         "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/releases/rollback", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "Release/Rollback", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		result, err := s.Metal3.RollbackRelease()
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "CONFIG_UPDATED",
+			TargetResource: "Release/ActiveLock",
+			Summary:        "Rolled back the Metal3 release lock to the previous combination",
+			Status:         "SUCCESS",
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	// First-boot bootstrap callback API. The per-host token is the capability;
 	// booted bare-metal hosts cannot present a browser session.
 	s.Mux.HandleFunc("POST /api/v1/metal3/bootstrap/{token}/status", func(w http.ResponseWriter, r *http.Request) {

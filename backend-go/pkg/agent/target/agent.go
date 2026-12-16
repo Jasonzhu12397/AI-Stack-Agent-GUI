@@ -113,6 +113,13 @@ func (a *TargetClusterAgent) Start(ctx context.Context) {
 	// Launch in-pod probe server
 	a.probeServer.Start()
 
+	a.mu.Lock()
+	if a.status == "INITIALIZING" {
+		a.status = "ACTIVE"
+		a.currentPhase = "AUTONOMOUS_ACTIVE"
+	}
+	a.mu.Unlock()
+
 	go a.reconcileCAPIMachines(ctx)
 	go a.orchestrateMultiCNIMesh(ctx)
 	go a.heartbeatLoop(ctx)

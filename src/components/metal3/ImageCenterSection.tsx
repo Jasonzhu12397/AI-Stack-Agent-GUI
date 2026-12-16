@@ -134,7 +134,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [buildFormat, setBuildFormat] = useState<'iso' | 'qcow2' | 'raw'>('qcow2');
   const [buildArch, setBuildArch] = useState<'amd64' | 'arm64'>('amd64');
   const [buildVersion, setBuildVersion] = useState<string>('v2.6.0');
-  const [buildK8sVersion, setBuildK8sVersion] = useState<string>('v1.35.0');
+  const [buildK8sVersion, setBuildK8sVersion] = useState<string>('');
   const [buildStorageClass, setBuildStorageClass] = useState<'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none'>('rook-ceph-rbd-external');
   const [buildingFactory, setBuildingFactory] = useState<boolean>(false);
   const [factoryBusyId, setFactoryBusyId] = useState<string | null>(null);
@@ -248,6 +248,14 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   }, [loadFactoryOverview]);
 
   useEffect(() => {
+    const locked = factoryOverview?.release_lock?.kubernetes_version;
+    if (locked) {
+      setBuildK8sVersion((prev) => prev || locked);
+      setFormK8sVersion((prev) => prev || locked);
+    }
+  }, [factoryOverview?.release_lock?.kubernetes_version]);
+
+  useEffect(() => {
     if (!detailItem) {
       setDetailBundle(null);
       return;
@@ -291,7 +299,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
   const [formSize, setFormSize] = useState<string>('6.4 GB');
   const [formPool, setFormPool] = useState<ManagedImageEntry['target_pool']>('pool1');
   const [formSourceUri, setFormSourceUri] = useState<string>('');
-  const [formK8sVersion, setFormK8sVersion] = useState<string>('v1.35.0');
+  const [formK8sVersion, setFormK8sVersion] = useState<string>('');
   const [formStorageClass, setFormStorageClass] = useState<'rook-ceph-rbd-external' | 'rook-cephfs-external' | 'none'>('rook-ceph-rbd-external');
   const [formCdiTemplate, setFormCdiTemplate] = useState<string>('');
   const [formHugePages, setFormHugePages] = useState<boolean>(true);
@@ -630,7 +638,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
           format: buildFormat,
           arch: buildArch,
           version: buildVersion.trim() || 'v2.6.0',
-          k8s_version: includesK8s ? buildK8sVersion.trim() || 'v1.35.0' : undefined,
+          k8s_version: includesK8s ? buildK8sVersion.trim() || factoryOverview?.release_lock?.kubernetes_version || '' : undefined,
           storage_class: buildStorageClass,
         }),
       });
@@ -741,7 +749,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           version: buildVersion.trim() || 'v2.6.0',
-          k8s_version: buildK8sVersion.trim() || 'v1.35.0',
+          k8s_version: buildK8sVersion.trim() || factoryOverview?.release_lock?.kubernetes_version || '',
           arch: buildArch,
           storage_class: buildStorageClass,
         }),
@@ -1798,7 +1806,7 @@ export const ImageCenterSection: React.FC<ImageCenterSectionProps> = ({
             </div>
             <div className="text-[11px] font-mono text-slate-700 shrink-0 tabular-nums border-l border-sky-200 pl-3 space-y-0.5">
               <div className="font-semibold text-[#3B5F82]">
-                Release Lock: {factoryOverview?.release_lock?.kubernetes_version || 'v1.35.0'} · CAPI {factoryOverview?.release_lock?.cluster_api_version || 'v1.8.4'}
+                Release Lock: {factoryOverview?.release_lock?.kubernetes_version || 'not locked'} · CAPI {factoryOverview?.release_lock?.cluster_api_version || 'not locked'}
               </div>
               <div className="text-slate-500">
                 Debian 12 (EPH ISO) · Ubuntu 24.04 (Target/VM) · openSUSE 15.6

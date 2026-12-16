@@ -63,7 +63,7 @@ jobs:
           bash deploy/metal3-offline/target-node-os/build-target-node-os.sh
           DISTRO=ubuntu-24.04 PROFILE=KUBEVIRT_WORKLOAD_VNF VERSION=v2.5.0 FORMAT=qcow2 \
             bash deploy/metal3-offline/target-os-factory/build-image-factory.sh
-          DISTRO=ubuntu-24.04 PROFILE=KUBEVIRT_TARGET_K8S_NODE VERSION=v1.31.2 FORMAT=qcow2 \
+          VERSION=$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['kubernetes_version'])") DISTRO=ubuntu-24.04 PROFILE=KUBEVIRT_TARGET_K8S_NODE FORMAT=qcow2 \
             bash deploy/metal3-offline/target-os-factory/build-image-factory.sh
           DISTRO=opensuse-leap-15.6 PROFILE=KUBEVIRT_WORKLOAD_VNF VERSION=v15.6.0 FORMAT=qcow2 \
             bash deploy/metal3-offline/target-os-factory/build-image-factory.sh

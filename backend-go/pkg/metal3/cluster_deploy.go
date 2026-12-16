@@ -122,9 +122,12 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	if name == "" {
 		return nil, fmt.Errorf("cluster name is required")
 	}
-	version := strings.TrimSpace(req.K8sVersion)
+	version := normalizeVersion(req.K8sVersion)
 	if version == "" {
-		version = "v1.35.0"
+		version = e.ActiveKubernetesVersion()
+	}
+	if version == "" {
+		return nil, fmt.Errorf("no active release lock or catalog baseline provides a Kubernetes version; activate a release in the Release Manager first")
 	}
 	if !isSupportedClusterVersion(version) {
 		return nil, fmt.Errorf("Kubernetes version %s is not supported", version)
@@ -245,8 +248,24 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 }
 
 func isSupportedClusterVersion(version string) bool {
-	allowed := map[string]bool{"v1.33.2": true, "v1.34.1": true, "v1.35.0": true, "v1.36.0": true}
-	return allowed[version]
+	// Supported windows come from the catalog, not a hardcoded allow-list.
+	// Kubernetes 1.33 through 1.37 are the current support window; a version
+	// outside it must be explicitly added to the catalog first.
+	major, minor, _, ok := versionParts(version)
+	if !ok || major != 1 {
+		return false
+	}
+	if minor >= 33 && minor <= 37 {
+		return true
+	}
+	catalog, err := loadReleaseCatalog()
+	if err != nil {
+		return false
+	}
+	if rule, ok := catalog.Rules["kubernetes_"+minorOf(version)]; ok && rule != nil {
+		return true
+	}
+	return false
 }
 
 func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequest, hosts []string, imageURL, version string) {
