@@ -12,7 +12,19 @@ DISTRO="${DISTRO:-ubuntu-24.04}"
 PROFILE="${PROFILE:-KUBEVIRT_WORKLOAD_VNF}"
 VERSION="${VERSION:-v2.5.0}"
 FORMAT="${FORMAT:-qcow2}"
-K8S_VERSION="${K8S_VERSION:-v1.31.2}"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${REPO_ROOT}/deploy/metal3-offline/release-lock.json}"
+LOCK_K8S_VERSION="$(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    print(json.load(stream)["kubernetes_version"])
+PY
+)"
+K8S_VERSION="${K8S_VERSION:-${LOCK_K8S_VERSION}}"
+[ "${K8S_VERSION}" = "${LOCK_K8S_VERSION}" ] || {
+  echo "[ERROR] K8S_VERSION must match selected release lock (${LOCK_K8S_VERSION})." >&2
+  exit 1
+}
 
 mkdir -p "${OUT_DIR}"
 
@@ -43,7 +55,7 @@ fi
 cat <<EOF > "${MANIFEST_PATH}"
 {
   "schema": "metal3.target-os-factory/v2",
-  "release_lock": "deploy/metal3-offline/release-lock.json",
+  "release_lock": "${RELEASE_LOCK_FILE}",
   "distro": "${DISTRO}",
   "profile": "${PROFILE}",
   "version": "${VERSION}",
