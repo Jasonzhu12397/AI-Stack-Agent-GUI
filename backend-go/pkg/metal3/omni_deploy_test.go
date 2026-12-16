@@ -2,6 +2,8 @@ package metal3
 
 import (
 	"encoding/json"
+	"encoding/pem"
+	"os"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -49,7 +51,7 @@ func TestStartOmniDeployRejectsUnknownHosts(t *testing.T) {
 
 func TestVerifyTargetKubernetesUsesLiveAPI(t *testing.T) {
 	t.Setenv("OMNI_KUBE_API", "")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -71,7 +73,13 @@ func TestVerifyTargetKubernetesUsesLiveAPI(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	caFile := filepath.Join(t.TempDir(), "target-kube-ca.crt")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600); err != nil {
+		t.Fatalf("write test CA: %v", err)
+	}
 	t.Setenv("OMNI_KUBE_API", server.URL)
+	t.Setenv("OMNI_KUBE_CA_FILE", caFile)
+	t.Setenv("OMNI_KUBE_INSECURE", "")
 	t.Setenv("OMNI_KUBE_TOKEN", "test-token")
 	engine := NewEngine()
 	version, err := engine.verifyTargetKubernetesAPI(models.OmniDeployRequest{K8sVersion: "v1.31.2"}, nil)
