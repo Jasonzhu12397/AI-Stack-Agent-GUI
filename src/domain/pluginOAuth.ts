@@ -256,6 +256,7 @@ export class PluginOAuthManager {
   private persistFilePath: string | null;
   private encryptedTokenVaultUnavailable = false;
   private opaqueEncryptedTokenVault: Record<string, any> | null = null;
+  private tokenVaultLockedReason: 'KEY_MISSING' | 'KEY_INVALID' | 'DATA_INVALID' | null = null;
   private refreshInFlight = new Map<string, Promise<{ ok: true; expires_at?: string } | { ok: false; status: number; code: string; message: string }>>();
   public lastSavedAt: string | null = null;
 
@@ -275,13 +276,15 @@ export class PluginOAuthManager {
 
   public getStorageStatus() {
     return {
-      status: 'UP',
+      status: this.tokenVaultLockedReason ? 'DEGRADED' : 'UP',
+      token_vault_status: this.tokenVaultLockedReason ? 'LOCKED' : 'READY',
+      token_vault_lock_reason: this.tokenVaultLockedReason,
       type: this.persistFilePath ? 'PERSISTENT_DISK_WAL' : 'IN_MEMORY_TEST_ISOLATED',
       file_path: this.persistFilePath ? path.relative(process.cwd(), this.persistFilePath) : null,
       client_overrides_count: this.clientOverrides.size,
       tokens_count: this.tokenVault.size,
       token_encryption_configured: Boolean(this.getTokenEncryptionKey()),
-      token_persistence_ready: !this.persistFilePath || Boolean(this.getTokenEncryptionKey()),
+      token_persistence_ready: !this.persistFilePath || (Boolean(this.getTokenEncryptionKey()) && !this.tokenVaultLockedReason),
       last_checkpoint_at: this.lastSavedAt,
     };
   }
@@ -317,13 +320,14 @@ export class PluginOAuthManager {
       }
       const storedVault = data.tokenVault;
       if (storedVault && typeof storedVault === 'object' && storedVault.encrypted === true) {
+        this.opaqueEncryptedTokenVault = storedVault as Record<string, any>;
         if (storedVault.empty === true) {
           this.tokenVault.clear();
         } else {
           const key = this.getTokenEncryptionKey();
           if (!key) {
             this.encryptedTokenVaultUnavailable = true;
-            this.opaqueEncryptedTokenVault = storedVault as Record<string, any>;
+            this.tokenVaultLockedReason = 'KEY_MISSING';
           } else {
             const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(storedVault.iv, 'base64'));
             decipher.setAuthTag(Buffer.from(storedVault.tag, 'base64'));
@@ -332,7 +336,11 @@ export class PluginOAuthManager {
               decipher.final(),
             ]).toString('utf8');
             const tokens = JSON.parse(plaintext) as Record<string, StoredOAuthToken>;
+            if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) throw new Error('Invalid token vault payload');
             for (const [k, v] of Object.entries(tokens)) this.tokenVault.set(k, v);
+            this.opaqueEncryptedTokenVault = null;
+            this.encryptedTokenVaultUnavailable = false;
+            this.tokenVaultLockedReason = null;
           }
         }
       } else if (storedVault && typeof storedVault === 'object') {
@@ -348,10 +356,15 @@ export class PluginOAuthManager {
           this.saveToDisk();
         }
       }
-      if (hadLegacyClientSecret) this.saveToDisk();
+      if (hadLegacyClientSecret && !this.tokenVaultLockedReason) this.saveToDisk();
       this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
     } catch {
-      // Ignore corrupt or undecryptable WAL data without exposing token material.
+      if (this.opaqueEncryptedTokenVault) {
+        this.encryptedTokenVaultUnavailable = true;
+        this.tokenVaultLockedReason = this.getTokenEncryptionKey() ? 'KEY_INVALID' : 'KEY_MISSING';
+      } else {
+        this.tokenVaultLockedReason = 'DATA_INVALID';
+      }
     }
   }
 
@@ -473,7 +486,7 @@ export class PluginOAuthManager {
       const oauthReady =
         clientConfigured &&
         Boolean(effective.clientSecret) &&
-        (!this.persistFilePath || Boolean(this.getTokenEncryptionKey()));
+        (!this.persistFilePath || (Boolean(this.getTokenEncryptionKey()) && !this.tokenVaultLockedReason));
 
       let status: OAuthConnectionStatus = 'UNCONFIGURED';
       if (token) {
@@ -643,7 +656,7 @@ export class PluginOAuthManager {
         },
       };
     }
-    if (this.persistFilePath && !this.getTokenEncryptionKey()) {
+    if (this.persistFilePath && (!this.getTokenEncryptionKey() || this.tokenVaultLockedReason)) {
       return {
         ok: false,
         status: 412,
@@ -868,6 +881,9 @@ export class PluginOAuthManager {
     }
 
     const effective = this.resolveEffectiveSpec(pending.plugin_id, env);
+    if (pending.purpose === 'plugin' && this.persistFilePath && (this.tokenVaultLockedReason || !this.getTokenEncryptionKey())) {
+      return { ok: false, status: 412, plugin_id: pending.plugin_id, error_code: 'OAUTH_TOKEN_VAULT_LOCKED', message: 'OAuth token vault is locked. Restore the original OAUTH_TOKEN_ENCRYPTION_KEY before reconnecting providers.' };
+    }
     if (!effective) {
       return {
         ok: false,
