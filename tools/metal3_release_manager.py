@@ -25,12 +25,15 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "deploy" / "metal3-offline"
 DEFAULT_STAGE = BUNDLE / "staged-releases"
 
+CALICO_K8S_COMPATIBILITY = {"3.33": {"1.35", "1.36", "1.37"}}
+
 REPOSITORIES = {
     "capi": "kubernetes-sigs/cluster-api",
     "capm3": "metal3-io/cluster-api-provider-metal3",
     "ipam": "metal3-io/ip-address-manager",
     "bmo": "metal3-io/baremetal-operator",
     "ironic": "metal3-io/ironic-image",
+    "calico": "projectcalico/calico",
 }
 ASSETS = {
     "capi": {
@@ -337,6 +340,10 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     capm3_default = latest_in_supported_window(
         all_releases["capm3"], support_windows["capm3"]
     )
+    calico_stable = [item for item in all_releases["calico"] if item["stable"]]
+    if not calico_stable:
+        raise ReleaseError("no stable Calico release found")
+    calico_default = max(calico_stable, key=lambda item: version_tuple(item["tag"]))
     capm3_tag = args.capm3 or capm3_default["tag"]
     capm3_minor = version_minor(capm3_tag)
     bmo_minor = f"0.{version_tuple(capm3_tag)[1]}"
@@ -354,6 +361,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "ironic": latest_in_supported_window(
             all_releases["ironic"], support_windows["ironic"]
         )["tag"],
+        "calico": calico_default["tag"],
     }
     selected = {key: getattr(args, key) or value for key, value in defaults.items()}
     releases = {
@@ -380,6 +388,13 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         and not args.allow_unsupported
     ):
         raise ReleaseError(f"Ironic {selected['ironic']} is outside the upstream supported window")
+    calico_supported_k8s = CALICO_K8S_COMPATIBILITY.get(
+        version_minor(selected["calico"]), set()
+    )
+    if k8s_minor not in calico_supported_k8s and not args.allow_unsupported:
+        raise ReleaseError(
+            f"Calico {selected['calico']} has no verified compatibility entry for Kubernetes {k8s_minor}"
+        )
     capi_minor = version_minor(selected["capi"])
     minimum = capi_k8s_matrix.get(k8s_minor, {}).get(capi_minor)
     if minimum is None or not version_at_least(selected["capi"], minimum):
@@ -434,7 +449,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         "schema_version": "metal3.release-lock-candidate/v1",
-        "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}",
+        "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}-calico-{selected['calico']}",
         "generated_at": datetime.now(UTC).isoformat(),
         "state": "CANDIDATE_NOT_STAGED",
         "kubernetes_version": k8s,
@@ -444,6 +459,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "ipam_version": selected["ipam"],
         "bmo_version": selected["bmo"],
         "ironic_version": selected["ironic"],
+        "calico_version": selected["calico"],
         "binaries": binary_entries,
         "compatibility": {
             "status": "POLICY_VALIDATED_NOT_E2E_TESTED",
@@ -454,6 +470,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             "bmo_capm3_release_line_match": True,
             "ironic_upstream_supported": version_minor(selected["ironic"]) in support_windows["ironic"],  # noqa: E501
             "bmo_ironic_integration_test": "PENDING",
+            "calico_kubernetes_supported": k8s_minor in calico_supported_k8s,
         },
         "upstream": {
             component: {
@@ -481,10 +498,43 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         "capm3": f"clusterctl-repo/providers/infrastructure-metal3/{plan['metal3_capm3_version']}",
         "ipam": f"clusterctl-repo/providers/ipam-metal3/{plan['ipam_version']}",
         "bmo": f"manifests/releases/bmo-{plan['bmo_version']}",
+        "calico": f"manifests/calico/{plan['calico_version']}",
     }
     files: list[dict[str, str]] = []
     for component, relative_dir in component_paths.items():
         release = api_json(f"https://api.github.com/repos/{REPOSITORIES[component]}/releases/tags/{plan['upstream'][component]['tag']}")  # noqa: E501
+        if component == "calico":
+            target_dir = stage_root / relative_dir
+            target_dir.mkdir(parents=True, exist_ok=True)
+            tag = plan["calico_version"]
+            operator_url = (
+                f"https://raw.githubusercontent.com/projectcalico/calico/{tag}/manifests/tigera-operator.yaml"
+            )
+            with urllib.request.urlopen(operator_url, timeout=45) as response:
+                operator_manifest = response.read().decode("utf-8")
+            operator_match = re.search(r"quay.io/tigera/operator:(v[0-9.]+)", operator_manifest)
+            if not operator_match:
+                raise ReleaseError(f"cannot determine Tigera operator version from {operator_url}")
+            plan["tigera_operator_version"] = operator_match.group(1)
+            operator_manifest = operator_manifest.replace(
+                "quay.io/tigera/operator:",
+                "registry.metal3.local:5000/tigera/operator:",
+            )
+            operator_path = target_dir / "tigera-operator.yaml"
+            operator_path.write_text(operator_manifest, encoding="utf-8")
+            custom_template = BUNDLE / "manifests" / "calico" / "custom-resources-template.yaml"
+            custom_path = target_dir / "custom-resources.yaml"
+            custom_path.write_bytes(custom_template.read_bytes())
+            for path, source in (
+                (operator_path, operator_url),
+                (custom_path, str(custom_template)),
+            ):
+                files.append({
+                    "path": str(path.relative_to(stage_root)),
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "source": source,
+                })
+            continue
         assets = {asset["name"]: asset for asset in release.get("assets", [])}
         for asset_name, output_name in ASSETS[component].items():
             if asset_name not in assets:
@@ -524,13 +574,18 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         "schema_version": "metal3.staged-release-bundle/v1",
         "release_id": plan["release_id"],
         "generated_at": datetime.now(UTC).isoformat(),
-        "selected_versions": {key: plan[key] for key in ("kubernetes_version", "cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version", "ironic_version")},  # noqa: E501
+        "selected_versions": {key: plan[key] for key in ("kubernetes_version", "cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version", "ironic_version", "calico_version")},  # noqa: E501
         "files": files,
         "oci_images_pending": [
             f"quay.io/metal3-io/cluster-api-provider-metal3:{plan['metal3_capm3_version']}",
             f"quay.io/metal3-io/ip-address-manager:{plan['ipam_version']}",
             f"quay.io/metal3-io/baremetal-operator:{plan['bmo_version']}",
             f"quay.io/metal3-io/ironic:{plan['ironic_version']}",
+            f"quay.io/tigera/operator:{plan.get('tigera_operator_version', 'resolve-during-stage')}",
+            f"docker.io/calico/node:{plan['calico_version']}",
+            f"docker.io/calico/cni:{plan['calico_version']}",
+            f"docker.io/calico/kube-controllers:{plan['calico_version']}",
+            f"docker.io/calico/pod2daemon-flexvol:{plan['calico_version']}",
         ],
         "ironic_upstream": ironic,
     }
@@ -577,7 +632,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("discover", help="list latest upstream stable, supported, and prerelease tags")
     plan_parser = sub.add_parser("plan", help="validate a selectable version combination and write a candidate lock")  # noqa: E501
-    for option in ("kubernetes", "capi", "capm3", "ipam", "bmo", "ironic"):
+    for option in ("kubernetes", "capi", "capm3", "ipam", "bmo", "ironic", "calico"):
         plan_parser.add_argument(f"--{option}", help=f"select exact {option} release tag")
     plan_parser.add_argument("--allow-prerelease", action="store_true")
     plan_parser.add_argument("--allow-unsupported", action="store_true")
