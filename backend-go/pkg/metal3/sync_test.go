@@ -44,6 +44,9 @@ func TestSyncFromIronicReconcilesInventoryAndPersists(t *testing.T) {
 	if result["created"] != 1 {
 		t.Fatalf("expected one created node, got %v", result)
 	}
+	if hosts := engine.ListHosts(); len(hosts) != 1 {
+		t.Fatalf("Ironic sync must replace demo inventory, got %d hosts", len(hosts))
+	}
 	host, err := engine.GetHost("ironic-lab-node-01")
 	if err != nil {
 		t.Fatalf("synced host not found: %v", err)
@@ -71,6 +74,9 @@ func TestSyncFromIronicReconcilesInventoryAndPersists(t *testing.T) {
 
 func TestRegisterHostPersistsAndDeleteRemoves(t *testing.T) {
 	t.Setenv("METAL3_HOSTS_PATH", filepath.Join(t.TempDir(), "hosts.json"))
+	t.Setenv("IRONIC_ENDPOINT", "")
+	t.Setenv("METAL3_BMC_USERNAME", "")
+	t.Setenv("METAL3_BMC_PASSWORD", "")
 	engine := NewEngine()
 	host, err := engine.RegisterHost(RegisterHostInput{
 		Name:           "custom-edge-01",

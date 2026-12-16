@@ -41,6 +41,7 @@ type Engine struct {
 	hostsPath       string
 	customHosts     map[string]bool
 	ironicManaged   map[string]bool
+	seededHosts     map[string]bool
 }
 
 func NewEngine() *Engine {
@@ -111,6 +112,7 @@ func NewEngine() *Engine {
 		hostsPath:      hostsFilePath(),
 		customHosts:    map[string]bool{},
 		ironicManaged:  map[string]bool{},
+		seededHosts:    map[string]bool{},
 	}
 	eng.versionCtrl = NewVersionController(eng)
 	eng.seed()
@@ -156,6 +158,7 @@ func (e *Engine) seed() {
 			progPct = 0
 		}
 
+		e.seededHosts[name] = true
 		e.hosts[name] = &models.BareMetalHost{
 			Name:                        name,
 			RackLocation:                fmt.Sprintf("Rack-E%d-U%02d", (i/4)+1, (i%4)*4+2),
@@ -701,9 +704,22 @@ func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
 		driverInfo, _ := node["driver_info"].(map[string]interface{})
 		address := ""
 		if driverInfo != nil {
-			address, _ = driverInfo["address"].(string)
+			redfishAddress, _ := driverInfo["redfish_address"].(string)
+			redfishSystem, _ := driverInfo["redfish_system_id"].(string)
+			if redfishAddress != "" {
+				address = "redfish+https://" + strings.TrimPrefix(strings.TrimPrefix(redfishAddress, "https://"), "http://")
+				if redfishSystem != "" {
+					address += redfishSystem
+				}
+			}
 			if address == "" {
-				address, _ = driverInfo["ipmi_address"].(string)
+				address, _ = driverInfo["address"].(string)
+			}
+			if address == "" {
+				ipmiAddress, _ := driverInfo["ipmi_address"].(string)
+				if ipmiAddress != "" {
+					address = "ipmi://" + ipmiAddress
+				}
 			}
 		}
 		properties, _ := node["properties"].(map[string]interface{})
@@ -736,8 +752,13 @@ func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
 			host.BMCAddress = address
 		}
 		if driver != "" {
-			host.BMCProtocol = driver
+			host.BMCProtocol = bmcProtocolLabel(driver)
 		}
+		uuidValue, _ := node["uuid"].(string)
+		host.IronicNodeUUID = uuidValue
+		host.IronicDriver = driver
+		host.IronicProvisionState = provisionState
+		host.LifecycleState = "ironic_managed"
 		host.PowerStatus = mapIronicPowerState(powerState)
 		host.ProvisioningStatus = mapIronicProvisionState(provisionState)
 		if host.Hardware == nil {
@@ -776,6 +797,15 @@ func (e *Engine) SyncFromIronic() (map[string]interface{}, error) {
 		e.customHosts[name] = true
 		e.ironicManaged[name] = true
 		seen[name] = true
+	}
+	for name := range e.seededHosts {
+		if seen[name] {
+			continue
+		}
+		delete(e.hosts, name)
+		delete(e.seededHosts, name)
+		delete(e.customHosts, name)
+		updated++
 	}
 	for name := range e.ironicManaged {
 		if seen[name] {
@@ -1329,12 +1359,6 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 	default:
 		role = "worker-compute"
 	}
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, exists := e.hosts[name]; exists {
-		return nil, fmt.Errorf("BareMetalHost '%s' already exists in inventory", name)
-	}
 	cores := input.Cores
 	if cores < 8 || cores > 512 {
 		cores = 64
@@ -1342,6 +1366,21 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 	ramGB := input.RAMGB
 	if ramGB < 32 || ramGB > 8192 {
 		ramGB = 512
+	}
+
+	var enrollment *ironicEnrollment
+	if ironicEnabled() {
+		var err error
+		enrollment, err = ironicEnsureNode(name, bmcAddress, cores, ramGB, mac)
+		if err != nil {
+			return nil, fmt.Errorf("enroll Ironic node %q: %w", name, err)
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, exists := e.hosts[name]; exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' already exists in inventory", name)
 	}
 	vendor := strings.TrimSpace(input.Vendor)
 	if vendor == "" {
@@ -1387,8 +1426,20 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 		SerialConsoleRecent: []string{fmt.Sprintf("[BMC] BareMetalHost %s enrolled into Metal3 inventory", name)},
 		UpdatedAt:           time.Now(),
 	}
+	if enrollment != nil {
+		host.IronicNodeUUID = enrollment.UUID
+		host.IronicDriver = enrollment.Driver
+		host.IronicProvisionState = enrollment.ProvisionState
+		host.BMCProtocol = bmcProtocolLabel(enrollment.Driver)
+		host.LifecycleState = "ironic_enrolled"
+		host.SerialConsoleRecent = []string{fmt.Sprintf("[Ironic] Node %s enrolled as %s (provision_state=%s)", enrollment.UUID, enrollment.Driver, enrollment.ProvisionState)}
+	} else {
+		host.LifecycleState = "local_inventory_only"
+		host.SerialConsoleRecent = []string{fmt.Sprintf("[Metal3] %s kept in local inventory; configure IRONIC_ENDPOINT to enroll the physical node", name)}
+	}
 	e.hosts[name] = host
 	e.customHosts[name] = true
+	delete(e.seededHosts, name)
 	if err := e.persistCustomHostsLocked(); err != nil {
 		delete(e.hosts, name)
 		delete(e.customHosts, name)
@@ -1399,14 +1450,25 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 
 // DeleteHost removes a BareMetalHost from inventory when it is not attached to a cluster.
 func (e *Engine) DeleteHost(name string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.mu.RLock()
 	host, exists := e.hosts[name]
+	custom := e.customHosts[name]
+	e.mu.RUnlock()
 	if !exists {
 		return fmt.Errorf("BareMetalHost '%s' not found", name)
 	}
 	if host.TargetClusterID != nil && *host.TargetClusterID != "" {
 		return fmt.Errorf("BareMetalHost '%s' is still assigned to cluster %s", name, *host.TargetClusterID)
+	}
+	if custom && ironicEnabled() {
+		if err := ironicDeleteNode(name, host.BMCAddress); err != nil {
+			return fmt.Errorf("delete Ironic node %q: %w", name, err)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, exists := e.hosts[name]; !exists {
+		return fmt.Errorf("BareMetalHost '%s' was removed concurrently", name)
 	}
 	delete(e.hosts, name)
 	delete(e.customHosts, name)

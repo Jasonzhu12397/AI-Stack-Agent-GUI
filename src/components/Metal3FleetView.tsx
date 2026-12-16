@@ -4126,6 +4126,13 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                       <td className="py-3.5 px-3">
                         <div className="text-slate-700 truncate max-w-xs">{host.bmc_address}</div>
                         <span className="text-[10px] text-[#3B5F82] font-sans font-medium">{host.bmc_protocol}</span>
+                        {host.ironic_node_uuid ? (
+                          <div className="text-[10px] text-emerald-700 font-sans" title={host.ironic_node_uuid}>
+                            Ironic {host.ironic_node_uuid.slice(0, 8)} · {host.ironic_provision_state || 'enroll'}
+                          </div>
+                        ) : host.lifecycle_state === 'local_inventory_only' ? (
+                          <div className="text-[10px] text-amber-700 font-sans">Local inventory only</div>
+                        ) : null}
                       </td>
                       <td className="py-3.5 px-3 text-slate-700">{host.boot_mac_address}</td>
                       <td className="py-3.5 px-3">

@@ -236,6 +236,10 @@ export interface BareMetalHost {
   ip_addresses: BareMetalHostIpAddresses;
   sensors: BareMetalHostSensors;
   serial_console_recent: string[];
+  lifecycle_state?: string;
+  ironic_node_uuid?: string;
+  ironic_driver?: string;
+  ironic_provision_state?: string;
 }
 
 export interface TargetClusterStage {

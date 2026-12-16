@@ -379,6 +379,9 @@ type BareMetalHost struct {
 	ProvisioningProgressPercent int                    `json:"provisioning_progress_percent"`
 	LifecycleState              string                 `json:"lifecycle_state,omitempty"`
 	FirmwareVersion             string                 `json:"firmware_version,omitempty"`
+	IronicNodeUUID              string                 `json:"ironic_node_uuid,omitempty"`
+	IronicDriver                string                 `json:"ironic_driver,omitempty"`
+	IronicProvisionState        string                 `json:"ironic_provision_state,omitempty"`
 	Hardware                    map[string]interface{} `json:"hardware"`
 	Sensors                     map[string]interface{} `json:"sensors"`
 	IPAddresses                 map[string]string      `json:"ip_addresses"`
