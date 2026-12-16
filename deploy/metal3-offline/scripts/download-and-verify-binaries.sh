@@ -168,21 +168,24 @@ def extract_member(archive: Path, member_name: str, destination: Path) -> None:
 def stage_one(name: str, item: dict[str, Any]) -> dict[str, Any]:
     relative = Path(item["staged_path"]).name
     destination = binary_dir / relative
-    url, upstream_digest = upstream_source(item)
-    if destination.is_file():
+    expected_staged_digest = item.get("sha256_expected", "")
+    if destination.is_file() and expected_staged_digest:
         current_digest = digest_file(destination)
-        if item.get("sha256_expected") and current_digest == item["sha256_expected"]:
+        if current_digest == expected_staged_digest:
             return {
                 "name": name,
                 "version": item["version"],
                 "staged_path": relative,
                 "sha256": current_digest,
-                "source_sha256": item.get("source_sha256_expected", upstream_digest),
-                "source": url,
+                "source_sha256": item.get("source_sha256_expected", ""),
+                "source": item.get("transit_source", ""),
                 "status": "verified-existing",
             }
-    if check_only == "true" or download_mode != "true":
+    if check_only == "true":
+        raise RuntimeError(f"binary is missing or has an unexpected digest: {relative}")
+    if download_mode != "true":
         raise RuntimeError(f"binary is not staged and verified: {relative}; run with DOWNLOAD_MODE=true")
+    url, upstream_digest = upstream_source(item)
     with tempfile.TemporaryDirectory(prefix="metal3-binary-") as temp_dir:
         temporary = Path(temp_dir) / "asset"
         downloaded_digest = download(url, temporary)
