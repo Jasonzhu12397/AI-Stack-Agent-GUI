@@ -116,6 +116,8 @@ test('ExternalAiGatewayService persists registered external agents and vault cre
 test('PluginOAuthManager persists Personal Access Token connections across WAL reload', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-oauth-'));
   const walFile = path.join(tmpDir, 'plugin-oauth-wal.json');
+  const previousEncryptionKey = process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+  process.env.OAUTH_TOKEN_ENCRYPTION_KEY = 'test-only-wal-oauth-encryption-key-with-32-bytes-minimum';
   try {
     const oauth1 = new PluginOAuthManager(walFile);
     const connected = await oauth1.connectWithPersonalAccessToken(
@@ -139,6 +141,8 @@ test('PluginOAuthManager persists Personal Access Token connections across WAL r
     assert.equal(oauth2.hasValidServerToken(TEST_ADMIN, 'github_repo_connector'), true);
     assert.equal(oauth2.getStorageStatus().type, 'PERSISTENT_DISK_WAL');
   } finally {
+    if (previousEncryptionKey === undefined) delete process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+    else process.env.OAUTH_TOKEN_ENCRYPTION_KEY = previousEncryptionKey;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
