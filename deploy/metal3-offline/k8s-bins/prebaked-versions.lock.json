@@ -1,7 +1,7 @@
 {
   "release_lock": "deploy/metal3-offline/release-lock.json",
-  "k8s_version": "v1.31.2",
-  "clusterctl_version": "v1.8.4",
+  "k8s_version": "v1.37.4",
+  "clusterctl_version": "v1.14.5",
   "prebaked_binaries": [
     "/usr/bin/kubeadm",
     "/usr/bin/kubelet",
@@ -11,8 +11,15 @@
     "/usr/local/sbin/runc",
     "/opt/cni/bin/*",
     "/usr/local/bin/crictl",
-    "/usr/sbin/chronyd"
+    "/usr/sbin/chronyd",
+    "/usr/local/bin/registry",
+    "/usr/local/bin/regctl"
   ],
   "runtime_download_prohibited": true,
-  "os_targets": ["EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_WORKLOAD_VNF", "KUBEVIRT_TARGET_K8S_NODE"]
+  "os_targets": [
+    "EPH_LIVE_OS",
+    "TARGET_BAREMETAL_OS",
+    "KUBEVIRT_WORKLOAD_VNF",
+    "KUBEVIRT_TARGET_K8S_NODE"
+  ]
 }

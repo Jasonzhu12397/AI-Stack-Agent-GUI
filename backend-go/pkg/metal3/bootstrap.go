@@ -266,6 +266,9 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now containerd\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report booting\" ]\n")
 	if p.Role == "control-plane-primary" {
+		// kubeadm pulls every control-plane image from the local registry. The
+		// registry must be serving the packaged archives before init starts.
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; /opt/metal3-offline/scripts/metal3-registry-bootstrap.sh\" ]\n")
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; if [ ! -f /etc/kubernetes/admin.conf ]; then kubeadm init --config /etc/metal3/kubeadm-init.yaml --upload-certs | tee /var/log/kubeadm-init.log; fi\" ]\n")
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; mkdir -p /root/.kube; cp -f /etc/kubernetes/admin.conf /root/.kube/config\" ]\n")
 		if strings.Contains(strings.ToLower(p.CNI), "calico") {

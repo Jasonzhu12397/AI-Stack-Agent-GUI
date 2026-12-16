@@ -83,6 +83,12 @@ jobs:
                   raise SystemExit(f"clusterctl.yaml is not pinned to {ref}")
           print("clusterctl repo matches active Release Lock")
           CHECK
+      - name: Stage Local OCI Registry Tools
+        run: |
+          bash deploy/metal3-offline/scripts/stage-registry-tools.sh
+          test -x deploy/metal3-offline/k8s-bins/registry
+          test -x deploy/metal3-offline/k8s-bins/regctl
+
       - name: Build Offline Agent OCI Archive
         run: |
           mkdir -p deploy/metal3-offline/images deploy/offline/assets/bin deploy/offline/assets/wheels
