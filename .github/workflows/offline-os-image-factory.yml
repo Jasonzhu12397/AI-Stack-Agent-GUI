@@ -55,10 +55,10 @@ jobs:
               "--kubernetes", lock["kubernetes_version"],
               "--capi", lock["cluster_api_version"],
               "--capm3", lock["metal3_capm3_version"],
-              "--ipam", lock["ipam_version"],
+              "--ipam", lock["metal3_ipam_version"],
               "--bmo", lock["bmo_version"],
               "--ironic", lock["ironic_version"],
-              "--calico", lock["calico_version"],
+              "--calico", next((c["version"] for c in lock.get("components", []) if c["name"] == "calico"), "v3.33.0"),
               "--output", str(stage / "release-lock.candidate.json"),
           ]
           subprocess.run(args, check=True)
