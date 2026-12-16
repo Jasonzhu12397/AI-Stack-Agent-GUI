@@ -440,13 +440,25 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
     files: list[dict[str, str]] = []
     for component, relative_dir in component_paths.items():
         release = api_json(f"https://api.github.com/repos/{REPOSITORIES[component]}/releases/tags/{plan['upstream'][component]['tag']}")  # noqa: E501
-        assets = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}  # noqa: E501
+        assets = {asset["name"]: asset for asset in release.get("assets", [])}
         for asset_name, output_name in ASSETS[component].items():
             if asset_name not in assets:
-                raise ReleaseError(f"{component} {release['tag_name']} has no required release asset {asset_name}")  # noqa: E501
+                raise ReleaseError(
+                    f"{component} {release['tag_name']} has no required release asset {asset_name}"
+                )
+            asset = assets[asset_name]
             target = stage_root / relative_dir / output_name
-            digest = download(assets[asset_name], target)
-            files.append({"path": str(target.relative_to(stage_root)), "sha256": digest, "source": assets[asset_name]})  # noqa: E501
+            digest = download(asset["browser_download_url"], target)
+            upstream_digest = asset.get("digest")
+            if upstream_digest and upstream_digest != f"sha256:{digest}":
+                target.unlink(missing_ok=True)
+                raise ReleaseError(f"upstream SHA256 mismatch for {component}/{asset_name}")
+            files.append({
+                "path": str(target.relative_to(stage_root)),
+                "sha256": digest,
+                "upstream_digest": upstream_digest,
+                "source": asset["browser_download_url"],
+            })
         if component == "capi":
             for provider, source_name, target_name in (
                 ("bootstrap-kubeadm", "bootstrap-components.yaml", "bootstrap-components.yaml"),
