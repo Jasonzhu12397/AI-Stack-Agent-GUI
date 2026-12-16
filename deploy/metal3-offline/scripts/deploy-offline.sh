@@ -70,8 +70,25 @@ if command -v kubectl >/dev/null 2>&1; then
       --infrastructure "metal3:${CAPM3_VERSION}" \
       --ipam "metal3:${IPAM_VERSION}"
   fi
-  kubectl apply -f "${BUNDLE_ROOT}/manifests/01-ironic-stack-offline.yaml"
-  kubectl apply -f "${BUNDLE_ROOT}/manifests/02-bmo-capm3-offline.yaml"
+  RENDERED_MANIFEST_DIR="$(mktemp -d)"
+  trap 'rm -rf "${RENDERED_MANIFEST_DIR}"' EXIT
+  for version in "${IRONIC_VERSION}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}"; do
+    [[ "${version}" =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]] || { echo "[ERROR] Invalid component version in release lock: ${version}" >&2; exit 1; }
+  done
+  sed -e "s/__IRONIC_VERSION__/${IRONIC_VERSION}/g" \
+    "${BUNDLE_ROOT}/manifests/01-ironic-stack-offline.yaml" \
+    > "${RENDERED_MANIFEST_DIR}/01-ironic-stack-offline.yaml"
+  sed -e "s/__BMO_VERSION__/${BMO_VERSION}/g" \
+      -e "s/__CAPM3_VERSION__/${CAPM3_VERSION}/g" \
+      -e "s/__IPAM_VERSION__/${IPAM_VERSION}/g" \
+    "${BUNDLE_ROOT}/manifests/02-bmo-capm3-offline.yaml" \
+    > "${RENDERED_MANIFEST_DIR}/02-bmo-capm3-offline.yaml"
+  if grep -R -nE '__([A-Z0-9_]+)__|REPLACE_WITH_' "${RENDERED_MANIFEST_DIR}"; then
+    echo "[ERROR] Unresolved version or endpoint placeholder in rendered Metal3 manifests." >&2
+    exit 1
+  fi
+  kubectl apply -f "${RENDERED_MANIFEST_DIR}/01-ironic-stack-offline.yaml"
+  kubectl apply -f "${RENDERED_MANIFEST_DIR}/02-bmo-capm3-offline.yaml"
   kubectl apply -f "${BUNDLE_ROOT}/manifests/03-eph-agent-inmem-pod.yaml"
   kubectl apply -f "${BUNDLE_ROOT}/manifests/04-target-agent-offline-ds.yaml"
   if [ "${WITH_HYBRID_PLANES}" = "true" ]; then
