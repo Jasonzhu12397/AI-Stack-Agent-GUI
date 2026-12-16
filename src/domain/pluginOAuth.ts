@@ -120,6 +120,8 @@ const DEFAULT_OAUTH_PROVIDERS: OAuthProviderSpec[] = [
     client_secret_env: 'FEISHU_OAUTH_CLIENT_SECRET',
     dashboard_url: 'https://open.feishu.cn/app',
     uses_pkce: false,
+    client_id_param: 'app_id',
+    token_client_id_param: 'client_id',
   },
   {
     plugin_id: 'dingtalk_enterprise',
@@ -891,14 +893,44 @@ export class PluginOAuthManager {
     }
 
     try {
-      const tokenResp = await doFetch(effective.tokenUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Accept: 'application/json',
-        },
-        body: formBody.toString(),
-      });
+      let tokenResp: Response;
+      if (effective.spec.provider === 'FEISHU') {
+        const appTokenResp = await doFetch('https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ app_id: effective.clientId, app_secret: effective.clientSecret }),
+        });
+        const appTokenJson: any = await appTokenResp.json().catch(() => ({}));
+        const appAccessToken = appTokenJson?.app_access_token || appTokenJson?.data?.app_access_token;
+        if (!appTokenResp.ok || !appAccessToken) {
+          return {
+            ok: false,
+            status: 502,
+            plugin_id: pending.plugin_id,
+            provider: effective.spec.provider,
+            error_code: appTokenJson?.code || 'FEISHU_APP_TOKEN_FAILED',
+            message: 'Feishu app access token could not be obtained. Verify the server-side App ID and App Secret.',
+          };
+        }
+        tokenResp = await doFetch(effective.tokenUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${appAccessToken}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ grant_type: 'authorization_code', code }),
+        });
+      } else {
+        tokenResp = await doFetch(effective.tokenUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Accept: 'application/json',
+          },
+          body: formBody.toString(),
+        });
+      }
 
       const tokenJson: any = await tokenResp.json().catch(() => ({}));
       const accessToken = tokenJson?.access_token || tokenJson?.data?.access_token;
