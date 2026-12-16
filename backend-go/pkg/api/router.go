@@ -2637,16 +2637,17 @@ func (s *Server) registerRoutes() {
 	s.Mux.HandleFunc("POST /api/v1/metal3/bootstrap/{token}/status", func(w http.ResponseWriter, r *http.Request) {
 		token := r.PathValue("token")
 		var req struct {
-			Status        string `json:"status"`
-			Message       string `json:"message"`
-			JoinCommand   string `json:"join_command"`
-			CAPEM         string `json:"ca_pem"`
-			ClientCertPEM string `json:"client_cert_pem"`
-			ClientKeyPEM  string `json:"client_key_pem"`
-			APIEndpoint   string `json:"api_endpoint"`
+			Status         string `json:"status"`
+			Message        string `json:"message"`
+			JoinCommand    string `json:"join_command"`
+			CAPEM          string `json:"ca_pem"`
+			ClientCertPEM  string `json:"client_cert_pem"`
+			ClientKeyPEM   string `json:"client_key_pem"`
+			APIEndpoint    string `json:"api_endpoint"`
+			CertificateKey string `json:"certificate_key"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		plan, ok := s.Metal3.ReportBootstrapStatus(token, req.Status, req.Message, req.JoinCommand, req.CAPEM, req.ClientCertPEM, req.ClientKeyPEM, req.APIEndpoint)
+		plan, ok := s.Metal3.ReportBootstrapStatus(token, req.Status, req.Message, req.JoinCommand, req.CAPEM, req.ClientCertPEM, req.ClientKeyPEM, req.APIEndpoint, req.CertificateKey)
 		if !ok {
 			writeError(w, http.StatusNotFound, "bootstrap token is unknown")
 			return

@@ -15,7 +15,7 @@ func TestBootstrapPlanProducesKubeadmUserData(t *testing.T) {
 		Token:       "token-abc",
 		ClusterID:   "cluster-demo",
 		HostName:    "cp-01",
-		Role:        "control-plane",
+		Role:        "control-plane-primary",
 		Version:     "v1.35.0",
 		APIEndpoint: "https://10.0.0.5:6443",
 		PodCIDR:     "10.244.0.0/16",
@@ -77,7 +77,7 @@ func TestBuildConfigDriveContainsOpenStackUserData(t *testing.T) {
 
 func TestBootstrapJoinCommandPropagatesToWorkers(t *testing.T) {
 	store := newBootstrapStore()
-	cp, err := store.create("cluster-demo", "cp-01", "control-plane", "v1.35.0", "https://10.0.0.5:6443", "Calico", "10.244.0.0/16")
+	cp, err := store.create("cluster-demo", "cp-01", "control-plane-primary", "v1.35.0", "https://10.0.0.5:6443", "Calico", "10.244.0.0/16")
 	if err != nil {
 		t.Fatalf("create control plane plan: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestBootstrapJoinCommandPropagatesToWorkers(t *testing.T) {
 		t.Fatalf("create worker plan: %v", err)
 	}
 	engine := &Engine{bootstrap: store}
-	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc", "", "", "", ""); !ok {
+	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc", "", "", "", "", ""); !ok {
 		t.Fatalf("control plane status was rejected")
 	}
 	updated, ok := store.get(worker.Token)

@@ -219,8 +219,10 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	}
 	for idx, hostName := range hostNames {
 		role := "worker"
-		if idx < cp {
-			role = "control-plane"
+		if idx == 0 {
+			role = "control-plane-primary"
+		} else if idx < cp {
+			role = "control-plane-secondary"
 		}
 		if _, err := e.bootstrap.create(clusterID, hostName, role, version, apiEndpoint, cni, podCIDR); err != nil {
 			e.mu.Lock()
@@ -270,15 +272,32 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 	}
 	e.updateClusterStage(clusterID, "ironic-inspect", "COMPLETED", fmt.Sprintf("%d BareMetalHosts reached manageable with real inventory", len(hosts)), 28, "")
 
-	// Stage 3: provision control plane and wait for active.
-	if err := e.provisionHostsParallel(clusterID, cpHosts, imageURL); err != nil {
+	// Stage 3: provision the primary control plane first. Additional control
+	// planes must not run kubeadm init; they join as control-plane nodes, so the
+	// primary must be reachable and have published its certificate key before
+	// any secondary is provisioned.
+	primaryHosts := cpHosts[:1]
+	secondaryHosts := cpHosts[1:]
+	if err := e.provisionHostsParallel(clusterID, primaryHosts, imageURL); err != nil {
 		e.failClusterDeploy(clusterID, "cp-provision", err.Error())
 		return
 	}
+	e.updateClusterStage(clusterID, "cp-provision", "RUNNING", "Primary control plane is active; waiting for kubeadm init evidence", 35, "")
+	if err := e.waitForClusterBootstrap(clusterID, req, primaryHosts, version, 1); err != nil {
+		e.failClusterDeploy(clusterID, "cp-provision", "primary control plane did not initialize: "+err.Error())
+		return
+	}
+	if len(secondaryHosts) > 0 {
+		if err := e.provisionHostsParallel(clusterID, secondaryHosts, imageURL); err != nil {
+			e.failClusterDeploy(clusterID, "cp-provision", err.Error())
+			return
+		}
+	}
 	e.updateClusterStage(clusterID, "cp-provision", "COMPLETED", fmt.Sprintf("%d control-plane nodes are active in Ironic", len(cpHosts)), 42, "")
 
-	// Stage 4: wait for kubeadm bootstrap evidence.
-	if err := e.waitForClusterBootstrap(clusterID, req, cpHosts, version); err != nil {
+	// Stage 4: wait for kubeadm bootstrap evidence including every requested
+	// control-plane node.
+	if err := e.waitForClusterBootstrap(clusterID, req, cpHosts, version, len(cpHosts)); err != nil {
 		e.failClusterDeploy(clusterID, "cluster-bootstrap", err.Error())
 		return
 	}
@@ -415,7 +434,7 @@ func clusterWaitTimeout(envKey string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func (e *Engine) waitForClusterBootstrap(clusterID string, req models.ClusterDeployRequest, cpHosts []string, version string) error {
+func (e *Engine) waitForClusterBootstrap(clusterID string, req models.ClusterDeployRequest, cpHosts []string, version string, required int) error {
 	timeout := clusterWaitTimeout("METAL3_CLUSTER_BOOTSTRAP_TIMEOUT_SEC", 30*time.Minute)
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -423,7 +442,7 @@ func (e *Engine) waitForClusterBootstrap(clusterID string, req models.ClusterDep
 		omniReq := models.OmniDeployRequest{
 			ClusterName:       req.Name,
 			K8sVersion:        version,
-			ControlPlaneNodes: req.ControlPlaneNodes,
+			ControlPlaneNodes: required,
 		}
 		if _, err := e.verifyBootstrappedCluster(clusterID, omniReq, cpHosts); err == nil {
 			return nil

@@ -28,18 +28,19 @@ const bootstrapJoinTokenTTL = 24 * time.Hour
 
 // BootstrapPlan describes the first-boot contract for one BareMetalHost.
 type BootstrapPlan struct {
-	Token       string    `json:"token"`
-	ClusterID   string    `json:"cluster_id"`
-	HostName    string    `json:"host_name"`
-	Role        string    `json:"role"` // control-plane | worker
-	Version     string    `json:"k8s_version"`
-	APIEndpoint string    `json:"api_endpoint"`
-	PodCIDR     string    `json:"pod_cidr"`
-	CNI         string    `json:"cni"`
-	JoinCommand string    `json:"join_command"`
-	Status      string    `json:"status"` // pending | booting | initialized | joined | failed
-	Message     string    `json:"message"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Token          string    `json:"token"`
+	ClusterID      string    `json:"cluster_id"`
+	HostName       string    `json:"host_name"`
+	Role           string    `json:"role"` // control-plane-primary | control-plane-secondary | worker
+	CertificateKey string    `json:"certificate_key"`
+	Version        string    `json:"k8s_version"`
+	APIEndpoint    string    `json:"api_endpoint"`
+	PodCIDR        string    `json:"pod_cidr"`
+	CNI            string    `json:"cni"`
+	JoinCommand    string    `json:"join_command"`
+	Status         string    `json:"status"` // pending | booting | initialized | joined | failed
+	Message        string    `json:"message"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type bootstrapStore struct {
@@ -135,13 +136,39 @@ func (s *bootstrapStore) setJoinCommand(clusterID, command string) int {
 	defer s.mu.Unlock()
 	updated := 0
 	for _, plan := range s.plans {
-		if plan.ClusterID == clusterID && plan.Role != "control-plane" {
+		if plan.ClusterID == clusterID && plan.Role != "control-plane-primary" {
 			plan.JoinCommand = strings.TrimSpace(command)
 			plan.UpdatedAt = time.Now()
 			updated++
 		}
 	}
 	return updated
+}
+
+func (s *bootstrapStore) setCertificateKey(clusterID, key string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updated := 0
+	for _, plan := range s.plans {
+		if plan.ClusterID == clusterID && plan.Role == "control-plane-secondary" {
+			plan.CertificateKey = strings.TrimSpace(key)
+			plan.UpdatedAt = time.Now()
+			updated++
+		}
+	}
+	return updated
+}
+
+func (s *bootstrapStore) primaryPlan(clusterID string) (*BootstrapPlan, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, plan := range s.plans {
+		if plan.ClusterID == clusterID && plan.Role == "control-plane-primary" {
+			copyValue := *plan
+			return &copyValue, true
+		}
+	}
+	return nil, false
 }
 
 func (s *bootstrapStore) planFor(clusterID, hostName string) (*BootstrapPlan, bool) {
@@ -186,13 +213,14 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("      payload={\"status\":sys.argv[1]}\n")
 	builder.WriteString("      if len(sys.argv)>2 and sys.argv[2]: payload[\"join_command\"]=sys.argv[2]\n")
 	builder.WriteString("      pki=sys.argv[3] if len(sys.argv)>3 else ''\n")
+	builder.WriteString("      if len(sys.argv)>4 and sys.argv[4]: payload[\"certificate_key\"]=sys.argv[4]\n")
 	builder.WriteString("      if pki and os.path.isdir(pki):\n")
 	builder.WriteString("          for key,name in (('ca_pem','ca.crt'),('client_cert_pem','admin.crt'),('client_key_pem','admin.key')):\n")
 	builder.WriteString("              path=os.path.join(pki,name)\n")
 	builder.WriteString("              if os.path.exists(path): payload[key]=base64.b64encode(open(path,'rb').read()).decode()\n")
 	builder.WriteString("      print(json.dumps(payload))\n")
 	builder.WriteString("      PY\n")
-	if p.Role == "control-plane" {
+	if p.Role == "control-plane-primary" {
 		builder.WriteString("  - path: /etc/metal3/kubeadm-init.yaml\n")
 		builder.WriteString("    permissions: '0600'\n")
 		builder.WriteString("    content: |\n")
@@ -216,15 +244,19 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubelet >/dev/null || { curl -sSL -o /tmp/kubelet https://dl.k8s.io/release/" + p.Version + "/bin/linux/amd64/kubelet && install -m 0755 /tmp/kubelet /usr/bin/kubelet; }\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now containerd\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report booting\" ]\n")
-	if p.Role == "control-plane" {
+	if p.Role == "control-plane-primary" {
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; if [ ! -f /etc/kubernetes/admin.conf ]; then kubeadm init --config /etc/metal3/kubeadm-init.yaml --upload-certs | tee /var/log/kubeadm-init.log; fi\" ]\n")
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; mkdir -p /root/.kube; cp -f /etc/kubernetes/admin.conf /root/.kube/config\" ]\n")
 		if cniManifest != "" && strings.Contains(strings.ToLower(p.CNI), "calico") {
 			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; kubectl apply -f " + cniManifest + "\" ]\n")
 		}
-		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki\" ]\n")
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); KEY=$(grep -o 'certificate-key [a-f0-9]*' /var/log/kubeadm-init.log | tail -n 1 | awk '{print $2}'); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki \\\"$KEY\\\"\" ]\n")
 	} else {
-		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; if [ -z \\\"$JOIN\\\" ]; then echo 'no join command published by control plane' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN; fi\" ]\n")
+		if p.Role == "control-plane-secondary" {
+			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; KEY='" + shellSingleQuote(p.CertificateKey) + "'; if [ -z \\\"$JOIN\\\" ] || [ -z \\\"$KEY\\\" ]; then echo 'control-plane join command or certificate key is missing' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN --control-plane --certificate-key $KEY; fi\" ]\n")
+		} else {
+			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; if [ -z \\\"$JOIN\\\" ]; then echo 'no join command published by control plane' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN; fi\" ]\n")
+		}
 		builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report joined\" ]\n")
 	}
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now kubelet\" ]\n")
@@ -283,7 +315,7 @@ func bootstrapCallbackBase() string {
 }
 
 // ReportBootstrapStatus is called by booted hosts through the token endpoint.
-func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPEM, clientCertPEM, clientKeyPEM, apiEndpoint string) (*BootstrapPlan, bool) {
+func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPEM, clientCertPEM, clientKeyPEM, apiEndpoint, certificateKey string) (*BootstrapPlan, bool) {
 	if e.bootstrap == nil {
 		return nil, false
 	}
@@ -295,10 +327,13 @@ func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPE
 	if !ok {
 		return nil, false
 	}
-	if existing.Role == "control-plane" && strings.TrimSpace(joinCommand) != "" {
+	if existing.Role == "control-plane-primary" && strings.TrimSpace(joinCommand) != "" {
 		e.bootstrap.setJoinCommand(existing.ClusterID, joinCommand)
 	}
-	if existing.Role == "control-plane" && caPEM != "" && clientCertPEM != "" && clientKeyPEM != "" {
+	if existing.Role == "control-plane-primary" && strings.TrimSpace(certificateKey) != "" {
+		e.bootstrap.setCertificateKey(existing.ClusterID, certificateKey)
+	}
+	if existing.Role == "control-plane-primary" && caPEM != "" && clientCertPEM != "" && clientKeyPEM != "" {
 		e.bootstrap.mu.Lock()
 		e.bootstrap.credentials[existing.ClusterID] = &BootstrapCredentials{
 			ClusterID:     existing.ClusterID,
