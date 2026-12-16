@@ -12,7 +12,7 @@
   "binaries": [
     {
       "name": "kubeadm",
-      "version": "v1.31.2",
+      "version": "v1.37.4",
       "arch": "amd64",
       "install_path": "/usr/bin/kubeadm",
       "staged_file": "k8s-bins/kubeadm",
@@ -25,7 +25,7 @@
     },
     {
       "name": "kubelet",
-      "version": "v1.31.2",
+      "version": "v1.37.4",
       "arch": "amd64",
       "install_path": "/usr/bin/kubelet",
       "staged_file": "k8s-bins/kubelet",
@@ -38,7 +38,7 @@
     },
     {
       "name": "kubectl",
-      "version": "v1.31.2",
+      "version": "v1.37.4",
       "arch": "amd64",
       "install_path": "/usr/bin/kubectl",
       "staged_file": "k8s-bins/kubectl",
@@ -195,7 +195,7 @@
       "name": "baremetal-operator",
       "image": "registry.metal3.local:5000/metal3-io/baremetal-operator:v0.14.3",
       "tarball": "images/baremetal-operator-v0.14.3.tar",
-      "component": "Metal3 BareMetal Operator (BMO · Built from vendor source)",
+      "component": "Metal3 BareMetal Operator (BMO \u00b7 Built from vendor source)",
       "runtime": "Go Controller (-mod=vendor)",
       "memory_footprint_mb": 128
     },
@@ -203,7 +203,7 @@
       "name": "cluster-api-provider-metal3",
       "image": "registry.metal3.local:5000/metal3-io/cluster-api-provider-metal3:v1.14.3",
       "tarball": "images/cluster-api-provider-metal3-v1.14.3.tar",
-      "component": "Cluster API Provider Metal3 (CAPM3 · Built from vendor source)",
+      "component": "Cluster API Provider Metal3 (CAPM3 \u00b7 Built from vendor source)",
       "runtime": "Go Controller (-mod=vendor)",
       "memory_footprint_mb": 160
     },
@@ -211,7 +211,7 @@
       "name": "ip-address-manager",
       "image": "registry.metal3.local:5000/metal3-io/ip-address-manager:v1.14.3",
       "tarball": "images/ip-address-manager-v1.14.3.tar",
-      "component": "Metal3 IP Address Manager (IPAM · Built from vendor source)",
+      "component": "Metal3 IP Address Manager (IPAM \u00b7 Built from vendor source)",
       "runtime": "Go Controller (-mod=vendor)",
       "memory_footprint_mb": 96
     },
