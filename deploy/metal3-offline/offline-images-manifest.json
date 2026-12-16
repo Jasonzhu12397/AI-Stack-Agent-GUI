@@ -124,18 +124,18 @@
   "images": [
     {
       "name": "eph-agent",
-      "image": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent:v2.4.0",
-      "tarball": "images/eph-agent-v2.4.0-go.tar",
-      "component": "EPH-Live OS In-Memory AI Agent Pod",
-      "runtime": "Go 1.22 Static Binary",
+      "image": "registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0",
+      "tarball": "images/eph-agent-v2.5.0-python.tar",
+      "component": "EPH-Live OS In-Memory Python Agent Pod using shared Control Plane inference",
+      "runtime": "Python 3.12 + mTLS Agent Control API",
       "memory_footprint_mb": 64
     },
     {
       "name": "target-agent",
-      "image": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent:v2.4.0",
-      "tarball": "images/target-agent-v2.4.0-go.tar",
-      "component": "Target Cluster Lifecycle AI Agent Pod/DaemonSet",
-      "runtime": "Go 1.22 Static Binary",
+      "image": "registry.metal3.local:5000/ai-agent-stack/target-ai-agent-python:v2.5.0",
+      "tarball": "images/target-agent-v2.5.0-python.tar",
+      "component": "Target Cluster Lifecycle Python Agent DaemonSet using shared Control Plane inference",
+      "runtime": "Python 3.12 + mTLS Agent Control API",
       "memory_footprint_mb": 96
     },
     {
