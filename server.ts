@@ -196,6 +196,8 @@ async function startServer() {
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
     const result = await globalPluginOAuthManager.handleCallback({
       code: req.query.code as string | undefined,
+      authCode: req.query.authCode as string | undefined,
+      auth_code: req.query.auth_code as string | undefined,
       state: req.query.state as string | undefined,
       error: req.query.error as string | undefined,
       error_description: req.query.error_description as string | undefined,
