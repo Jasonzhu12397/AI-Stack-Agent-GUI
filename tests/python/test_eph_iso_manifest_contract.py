@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_DIR = ROOT / "eph-iso" / "manifests"
 IMAGE = "registry.example.test/ai-agent-stack/eph-agent@sha256:" + "a" * 64
 
