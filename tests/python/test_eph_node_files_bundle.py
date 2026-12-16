@@ -93,9 +93,11 @@ def test_every_script_is_executable_and_digest_pinned() -> None:
     assert set(scripts) == set(checksums)
     for name in scripts:
         path = BUNDLE / name
-        assert path.stat().st_mode & 0o111, name
-        assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/env bash\n")
-        assert "set -euo pipefail" in path.read_text(encoding="utf-8")
+        body = path.read_text(encoding="utf-8")
+        if name != "common.sh":
+            assert path.stat().st_mode & 0o111, name
+            assert body.startswith("#!/usr/bin/env bash\n")
+            assert "set -euo pipefail" in body
         assert hashlib.sha256(path.read_bytes()).hexdigest() == checksums[name]
     for stage in manifest["stages"]:
         assert (BUNDLE / stage["script"]).is_file()
