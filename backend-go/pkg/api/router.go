@@ -3161,30 +3161,6 @@ func (s *Server) registerRoutes() {
 		})
 	})
 
-	s.Mux.HandleFunc("GET /api/v1/metal3/airgap-chronyd-ceph", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"success":             true,
-			"simulation_baseline": true,
-			"data": map[string]interface{}{
-				"simulation_baseline": true,
-				"ironic_k8s_init_ip":  "10.240.10.20",
-				"chronyd_hierarchy": map[string]string{
-					"eph-node":      "upstream external NTP (ntp1/ntp2.upstream.corp)",
-					"control-plane": "upstream external NTP + bindaddress 10.240.10.20",
-					"worker-pool1":  "10.240.10.20 iburst prefer",
-					"worker-pool2":  "10.240.10.20 iburst prefer",
-				},
-				"prebaked_os_binaries": []string{"/usr/bin/kubeadm", "/usr/bin/kubelet", "/usr/sbin/chronyd"},
-				"network_planes": map[string]string{
-					"k8s_init":           "10.240.10.0/24",
-					"external_data_vlan": "VLAN 200 · 10.250.0.0/16",
-					"rook_ceph_init":     "10.242.20.0/24",
-					"rook_ceph_external": "10.241.10.0/24",
-				},
-			},
-		})
-	})
-
 	// -------------------------------------------------------------
 	// 7. PLUGINS, WEATHER & DOMESTIC CONNECTORS
 	// -------------------------------------------------------------

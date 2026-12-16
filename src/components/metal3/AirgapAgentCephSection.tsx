@@ -28,10 +28,31 @@ interface AirgapAgentCephSectionProps {
 
 export const AirgapAgentCephSection: React.FC<AirgapAgentCephSectionProps> = ({
   language,
-  topology,
+  topology: rawTopology,
   safeJsonFetch,
 }) => {
   const isZh = language === 'zh';
+  // The Go control plane and the Node API both expose this path. Accept a
+  // partial payload without crashing the workspace; missing collections render
+  // as empty sections instead of a white screen.
+  const topology: AirgapChronydCephTopology | null = rawTopology
+    ? ({
+        ...rawTopology,
+        ai_agent_pods: Array.isArray(rawTopology.ai_agent_pods) ? rawTopology.ai_agent_pods : [],
+        cluster_api_os_targets: Array.isArray(rawTopology.cluster_api_os_targets) ? rawTopology.cluster_api_os_targets : [],
+        prebaked_os_images: Array.isArray(rawTopology.prebaked_os_images) ? rawTopology.prebaked_os_images : [],
+        network_planes: Array.isArray(rawTopology.network_planes) ? rawTopology.network_planes : [],
+        airgap_capi: rawTopology.airgap_capi || {
+          zero_github_policy: '',
+          blocked_domains: [],
+          providers: [],
+        },
+        chronyd_topology: rawTopology.chronyd_topology || {
+          ironic_k8s_init_ip: '',
+          rules: [],
+        },
+      } as AirgapChronydCephTopology)
+    : null;
   const [providerUrlInput, setProviderUrlInput] = useState<string>(
     'file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml',
   );

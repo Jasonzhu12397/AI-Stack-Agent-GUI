@@ -484,6 +484,8 @@ export const Composer: React.FC<ComposerProps> = ({
                     { key: 'DOUBAO', label: isZh ? '字节豆包 (Doubao)' : 'ByteDance Doubao' },
                     { key: 'DEEPSEEK', label: 'DeepSeek' },
                     { key: 'GOOGLE_GEMINI', label: 'Google Gemini' },
+                    { key: 'OLLAMA', label: isZh ? '本地 Ollama (CPU)' : 'Local Ollama (CPU)' },
+                    { key: 'VLLM', label: isZh ? '本地 vLLM (GPU)' : 'Local vLLM (GPU)' },
                   ] as const
                 ).map((group) => {
                   const items = models.filter((m) => m.provider === group.key && m.configured && m.is_active);
