@@ -16,99 +16,11 @@ CLUSTERCTL_CONF_DIR="${CLUSTERCTL_CONF_DIR:-/etc/cluster-api}"
 CLUSTERCTL_BIN_PATH="${CLUSTERCTL_BIN_PATH:-/usr/local/bin/clusterctl}"
 
 if [[ ! -f "${RELEASE_LOCK_FILE}" ]] || ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("schema_version") == "metal3.release-lock-candidate/v1" else 1)' "${RELEASE_LOCK_FILE}"; then
-  # Keep the currently committed offline bundle verifiable until a new candidate is staged.
-  ACTIVE_LOCK="${BUNDLE_ROOT}/release-lock.json"
-  if [[ ! -f "${ACTIVE_LOCK}" ]]; then
-    echo "[ERROR] Neither candidate nor active release lock is available." >&2
-    exit 1
-  fi
-  readarray -t ACTIVE_VERSIONS < <(python3 - "${ACTIVE_LOCK}" <<'PY'
-import json
-import sys
-lock = json.load(open(sys.argv[1], encoding="utf-8"))
-for key in ("cluster_api_version", "metal3_capm3_version", "bmo_version"):
-    print(lock[key])
-PY
-)
-  CAPI_VERSION="${ACTIVE_VERSIONS[0]}"
-  CAPM3_VERSION="${ACTIVE_VERSIONS[1]}"
-  BMO_VERSION="${ACTIVE_VERSIONS[2]}"
-  LEGACY_PROVIDERS="${BUNDLE_ROOT}/clusterctl-repo/providers"
-  mkdir -p "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/ipam-metal3/${CAPM3_VERSION}" \
-    "${CLUSTERCTL_CONF_DIR}"
-  cp "${LEGACY_PROVIDERS}/core-cluster-api/${CAPI_VERSION}/core-components.yaml" \
-    "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}/"
-  cp "${LEGACY_PROVIDERS}/bootstrap-kubeadm/${CAPI_VERSION}/bootstrap-components.yaml" \
-    "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}/"
-  cp "${LEGACY_PROVIDERS}/control-plane-kubeadm/${CAPI_VERSION}/control-plane-components.yaml" \
-    "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}/"
-  cp "${BUNDLE_ROOT}/manifests/02-bmo-capm3-offline.yaml" \
-    "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}/infrastructure-components.yaml"
-  cp "${LEGACY_PROVIDERS}/ipam-metal3/${CAPM3_VERSION}/ipam-components.yaml" \
-    "${OFFLINE_REPO_ROOT}/ipam-metal3/${CAPM3_VERSION}/"
-  for provider_dir in \
-    "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}" \
-    "${OFFLINE_REPO_ROOT}/ipam-metal3/${CAPM3_VERSION}"; do
-    cat > "${provider_dir}/metadata.yaml" <<'EOF'
-apiVersion: clusterctl.cluster.x-k8s.io/v1alpha3
-kind: Metadata
-releaseSeries:
-  - major: 1
-    minor: 8
-    contract: v1beta1
-EOF
-  done
-  sed "s|file:///opt/metal3/offline-repo/cluster-api|file://${OFFLINE_REPO_ROOT}|g" \
-    "${BUNDLE_ROOT}/clusterctl-repo/clusterctl.yaml" > "${CLUSTERCTL_CONF_DIR}/clusterctl.yaml"
-  echo "[clusterctl-offline] Verified legacy active release lock; candidate release remains separate."
-  exit 0
-fi
-if [[ ! -f "${STAGED_MANIFEST}" ]]; then
-  echo "[ERROR] Staged release manifest not found: ${STAGED_MANIFEST}" >&2
-  echo "Run: python3 tools/metal3_release_manager.py stage" >&2
-  exit 1
-fi
-if [[ "${OFFLINE_REPO_ROOT}" == *" "* ]]; then
-  echo "[ERROR] OFFLINE_REPO_ROOT must not contain spaces for clusterctl file:// URLs" >&2
+  echo "[ERROR] A staged Metal3 candidate Release Lock is required. The legacy active bundle has no verified upstream CAPM3/IPAM provider manifests." >&2
+  echo "Run: python3 tools/metal3_release_manager.py plan && python3 tools/metal3_release_manager.py stage && python3 tools/metal3_release_manager.py verify" >&2
   exit 1
 fi
 
-python3 "${RELEASE_MANAGER}" verify --manifest "${STAGED_MANIFEST}"
-
-readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" "${STAGED_MANIFEST}" <<'PY'
-import json
-import sys
-
-lock = json.load(open(sys.argv[1], encoding="utf-8"))
-manifest = json.load(open(sys.argv[2], encoding="utf-8"))
-expected = {
-    "kubernetes_version": lock["kubernetes_version"],
-    "cluster_api_version": lock["cluster_api_version"],
-    "metal3_capm3_version": lock["metal3_capm3_version"],
-    "ipam_version": lock["ipam_version"],
-    "bmo_version": lock["bmo_version"],
-    "ironic_version": lock["ironic_version"],
-}
-if manifest.get("selected_versions") != expected:
-    raise SystemExit("staged bundle versions do not match candidate release lock")
-for key in ("cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version"):
-    print(lock[key])
-PY
-)
-
-CAPI_VERSION="${RELEASE_VALUES[0]}"
-CAPM3_VERSION="${RELEASE_VALUES[1]}"
-IPAM_VERSION="${RELEASE_VALUES[2]}"
-BMO_VERSION="${RELEASE_VALUES[3]}"
-
-STAGED_PROVIDERS="${RELEASE_BUNDLE_ROOT}/clusterctl-repo/providers"
 CORE_SRC="${STAGED_PROVIDERS}/core-cluster-api/${CAPI_VERSION}"
 BOOTSTRAP_SRC="${STAGED_PROVIDERS}/bootstrap-kubeadm/${CAPI_VERSION}"
 CONTROL_PLANE_SRC="${STAGED_PROVIDERS}/control-plane-kubeadm/${CAPI_VERSION}"
