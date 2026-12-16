@@ -10,6 +10,24 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 VENDOR_SRC_DIR="${VENDOR_SRC_DIR:-${REPO_ROOT}/vendor-src/metal3}"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-bundle}"
 LOCAL_REGISTRY="${LOCAL_REGISTRY:-registry.metal3.local:5000}"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${REPO_ROOT}/deploy/metal3-offline/release-lock.json}"
+readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    lock = json.load(stream)
+for key in ("bmo_version", "metal3_capm3_version", "ipam_version", "ironic_version", "kubernetes_version"):
+    value = lock.get(key)
+    if not value:
+        raise SystemExit(f"release lock is missing {key}")
+    print(value)
+PY
+)
+BMO_VERSION="${RELEASE_VALUES[0]}"
+CAPM3_VERSION="${RELEASE_VALUES[1]}"
+IPAM_VERSION="${RELEASE_VALUES[2]}"
+IRONIC_VERSION="${RELEASE_VALUES[3]}"
+KUBERNETES_VERSION="${RELEASE_VALUES[4]}"
 
 export CGO_ENABLED=0
 export GOOS=linux
@@ -67,7 +85,8 @@ build_go_metal3_component() {
       docker save -o "${OUT_DIR}/images/${tar_name}" "${img}"
     fi
   else
-    echo "[INFO] Local vendor source '${src_dir}' not staged yet; keeping offline OCI image contract for ${img}."
+    echo "[ERROR] Required upstream source '${src_dir}' is not staged. Run sync-metal3-vendor-src.sh with the selected Release Lock first." >&2
+    exit 1
   fi
 }
 
@@ -107,22 +126,66 @@ docker build --network=none -t "${TARGET_AGENT_IMAGE}" -f "${REPO_ROOT}/deploy/o
 docker save -o "${OUT_DIR}/images/target-agent-v2.5.0-python.tar" "${TARGET_AGENT_IMAGE}"
 
 # 2. 编译 Metal3 核心控制器源码 (BMO + CAPM3 + IPAM)
-build_go_metal3_component "baremetal-operator" "./main.go" "${LOCAL_REGISTRY}/metal3-io/baremetal-operator:v0.7.1" "baremetal-operator-v0.7.1.tar"
-build_go_metal3_component "cluster-api-provider-metal3" "./main.go" "${LOCAL_REGISTRY}/metal3-io/cluster-api-provider-metal3:v1.8.0" "capm3-controller-v1.8.0.tar"
-build_go_metal3_component "ip-address-manager" "./main.go" "${LOCAL_REGISTRY}/metal3-io/ip-address-manager:v1.8.0" "ipam-controller-v1.8.0.tar"
+build_go_metal3_component "baremetal-operator" "./main.go" "${LOCAL_REGISTRY}/metal3-io/baremetal-operator:${BMO_VERSION}" "baremetal-operator-${BMO_VERSION}.tar"
+build_go_metal3_component "cluster-api-provider-metal3" "./main.go" "${LOCAL_REGISTRY}/metal3-io/cluster-api-provider-metal3:${CAPM3_VERSION}" "capm3-controller-${CAPM3_VERSION}.tar"
+build_go_metal3_component "ip-address-manager" "./main.go" "${LOCAL_REGISTRY}/metal3-io/ip-address-manager:${IPAM_VERSION}" "ipam-controller-${IPAM_VERSION}.tar"
 
 # 3. 本地构建 Ironic 离线镜像 (使用本地 wheel/rpm 缓存，--network=none)
 extract_if_tarball "ironic-image"
-if [ -d "${VENDOR_SRC_DIR}/ironic-image" ] && command -v docker >/dev/null 2>&1; then
-  echo "[Image] Building offline ironic image from ${VENDOR_SRC_DIR}/ironic-image (--network=none)..."
-  docker build --network=none -t "${LOCAL_REGISTRY}/metal3-io/ironic:26.1.0-offline" "${VENDOR_SRC_DIR}/ironic-image"
-  docker save -o "${OUT_DIR}/images/ironic-26.1.0-offline.tar" "${LOCAL_REGISTRY}/metal3-io/ironic:26.1.0-offline"
+if [ ! -d "${VENDOR_SRC_DIR}/ironic-image" ]; then
+  echo "[ERROR] Required Ironic source is missing: ${VENDOR_SRC_DIR}/ironic-image" >&2
+  exit 1
 fi
+echo "[Image] Building offline ironic image from ${VENDOR_SRC_DIR}/ironic-image (--network=none)..."
+docker build --network=none -t "${LOCAL_REGISTRY}/metal3-io/ironic:${IRONIC_VERSION}" "${VENDOR_SRC_DIR}/ironic-image"
+docker save -o "${OUT_DIR}/images/ironic-${IRONIC_VERSION}.tar" "${LOCAL_REGISTRY}/metal3-io/ironic:${IRONIC_VERSION}"
 
 # 4. 为所有编译产出生成校验和，并可选推送至本地私有 OCI Mirror (registry.metal3.local:5000)
 if [ -n "$(ls -A "${OUT_DIR}/images" 2>/dev/null || true)" ]; then
   (cd "${OUT_DIR}/images" && find . -maxdepth 1 -type f -name '*.tar' -exec sha256sum {} + | sort -k2 > SHA256SUMS)
 fi
+
+python3 - "${OUT_DIR}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${IRONIC_VERSION}" "${KUBERNETES_VERSION}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+versions = {
+    "bmo": sys.argv[2],
+    "capm3": sys.argv[3],
+    "ipam": sys.argv[4],
+    "ironic": sys.argv[5],
+    "kubernetes": sys.argv[6],
+}
+images = []
+for archive in sorted((out / "images").glob("*.tar")):
+    images.append({
+        "archive": archive.name,
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    })
+expected = {
+    f"baremetal-operator-{versions['bmo']}.tar",
+    f"capm3-controller-{versions['capm3']}.tar",
+    f"ipam-controller-{versions['ipam']}.tar",
+    f"ironic-{versions['ironic']}.tar",
+    "eph-agent-v2.5.0-python.tar",
+    "target-agent-v2.5.0-python.tar",
+}
+actual = {item["archive"] for item in images}
+missing = sorted(expected - actual)
+if missing:
+    raise SystemExit("offline image build is incomplete; missing: " + ", ".join(missing))
+document = {
+    "schema_version": "metal3-offline-image-manifest/v2",
+    "versions": versions,
+    "images": images,
+}
+(out / "offline-images-manifest.json").write_text(
+    json.dumps(document, indent=2) + "\n", encoding="utf-8"
+)
+PY
 
 if [ "${PUSH_LOCAL_REGISTRY:-false}" = "true" ] && command -v docker >/dev/null 2>&1; then
   for img_tar in "${OUT_DIR}"/images/*.tar; do
