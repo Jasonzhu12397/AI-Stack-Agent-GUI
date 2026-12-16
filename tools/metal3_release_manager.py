@@ -533,6 +533,43 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
     return updated
 
 
+SUPPORT_BINARIES = {
+    "containerd": ("containerd/containerd", "v1.7.23", "containerd-1.7.23-linux-amd64.tar.gz", ".sha256sum"),
+    "runc": ("opencontainers/runc", "v1.1.15", "runc.amd64", ".sha256sum"),
+    "cni-plugins": ("containernetworking/plugins", "v1.6.0", "cni-plugins-linux-amd64-v1.6.0.tgz", ".sha256"),
+    "crictl": ("kubernetes-sigs/cri-tools", "v1.31.1", "crictl-v1.31.1-linux-amd64.tar.gz", ".sha256"),
+}
+
+
+def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[str, Any]]:
+    bundle_root = stage_root.parent
+    bin_dir = bundle_root / "k8s-bins"
+    updated = []
+    for entry in plan.get("binaries", []):
+        key = entry["name"]
+        if key not in SUPPORT_BINARIES:
+            continue
+        repo, tag, asset_name, checksum_suffix = SUPPORT_BINARIES[key]
+        release = api_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
+        assets = {asset["name"]: asset for asset in release.get("assets", [])}
+        if asset_name not in assets or asset_name + checksum_suffix not in assets:
+            raise ReleaseError(f"{repo} {tag} is missing {asset_name} or its checksum")
+        destination = bin_dir / asset_name
+        actual = download(assets[asset_name]["browser_download_url"], destination)
+        checksum_text = download(assets[asset_name + checksum_suffix]["browser_download_url"], bin_dir / (asset_name + checksum_suffix))
+        expected = (bin_dir / (asset_name + checksum_suffix)).read_text(encoding="utf-8").split()[0]
+        if actual != expected:
+            destination.unlink(missing_ok=True)
+            raise ReleaseError(f"checksum mismatch for {key}: expected {expected}, got {actual}")
+        entry["version"] = tag
+        entry["staged_path"] = str(destination.relative_to(bundle_root.parent))
+        entry["sha256_mode"] = "verified-from-upstream-checksum"
+        entry["sha256_expected"] = actual
+        entry["transit_source"] = assets[asset_name]["browser_download_url"]
+        updated.append(entry)
+    return updated
+
+
 def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     component_paths = {
@@ -632,6 +669,7 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         "ironic_upstream": ironic,
     }
     staged_binaries = stage_kubernetes_binaries(plan, stage_root)
+    staged_binaries += stage_support_binaries(plan, stage_root)
     active_lock_path = stage_root.parent / "release-lock.json"
     if active_lock_path.is_file():
         active = json.loads(active_lock_path.read_text(encoding="utf-8"))
