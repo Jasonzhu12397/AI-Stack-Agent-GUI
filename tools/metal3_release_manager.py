@@ -514,6 +514,13 @@ def verify_stage(manifest_path: Path) -> None:
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != item["sha256"]:
             failures.append(f"checksum mismatch: {item['path']}")
+    candidate_lock = manifest_path.parent / "release-lock.candidate.json"
+    if candidate_lock.is_file():
+        lock = json.loads(candidate_lock.read_text(encoding="utf-8"))
+        expected_manifest_sha = lock.get("offline_bundle", {}).get("staged_manifest_sha256")
+        actual_manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        if expected_manifest_sha != actual_manifest_sha:
+            failures.append("candidate release lock does not match staged release manifest")
     if failures:
         raise ReleaseError("staged bundle verification failed: " + "; ".join(failures))
     print(f"Verified {len(manifest.get('files', []))} upstream release assets for {manifest['release_id']}")  # noqa: E501
