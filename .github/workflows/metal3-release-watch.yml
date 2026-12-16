@@ -34,6 +34,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_unsupported:
+        description: "Allow versions outside the published support window for development experiments"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -72,6 +77,7 @@ jobs:
           BMO: ${{ inputs.bmo }}
           IRONIC: ${{ inputs.ironic }}
           ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
+          ALLOW_UNSUPPORTED: ${{ inputs.allow_unsupported }}
         run: |
           args=()
           [[ -n "$KUBERNETES" ]] && args+=(--kubernetes "$KUBERNETES")
@@ -81,6 +87,7 @@ jobs:
           [[ -n "$BMO" ]] && args+=(--bmo "$BMO")
           [[ -n "$IRONIC" ]] && args+=(--ironic "$IRONIC")
           [[ "$ALLOW_PRERELEASE" == "true" ]] && args+=(--allow-prerelease)
+          [[ "$ALLOW_UNSUPPORTED" == "true" ]] && args+=(--allow-unsupported)
           python tools/metal3_release_manager.py plan "${args[@]}"
           python tools/metal3_release_manager.py stage
           python tools/metal3_release_manager.py verify
