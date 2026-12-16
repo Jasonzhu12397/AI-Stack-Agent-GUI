@@ -16,13 +16,13 @@ verify_secret_keys() {
     echo "[ERROR] Required Agent Secret ${namespace}/${secret} is missing." >&2
     return 1
   }
-  python3 - "${namespace}" "${secret}" "${document}" "${required[@]}" <<'PY'
+  printf '%s' "${document}" | python3 -c '
 import json
 import sys
 
-namespace, name, raw, *required = sys.argv[1:]
+namespace, name, *required = sys.argv[1:]
 try:
-    secret = json.loads(raw)
+    secret = json.load(sys.stdin)
 except json.JSONDecodeError as exc:
     raise SystemExit(f"[ERROR] Secret metadata is invalid: {namespace}/{name}") from exc
 data = secret.get("data")
@@ -30,10 +30,8 @@ if not isinstance(data, dict):
     raise SystemExit(f"[ERROR] Secret has no data map: {namespace}/{name}")
 missing = [key for key in required if not isinstance(data.get(key), str) or not data[key]]
 if missing:
-    raise SystemExit(
-        f"[ERROR] Secret {namespace}/{name} is missing required keys: {', '.join(missing)}"
-    )
-PY
+    raise SystemExit(f"[ERROR] Secret {namespace}/{name} is missing required keys: {\", \".join(missing)}")
+' "${namespace}" "${secret}" "${required[@]}"
 }
 
 verify_secret_keys metal3-system eph-agent-identity agent_id installation_id
