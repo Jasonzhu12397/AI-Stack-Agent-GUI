@@ -20,6 +20,7 @@ const defaultImageFactoryRepository = "Jasonzhu12397/AI-Stack-Agent-GUI"
 const imageFactoryWorkflow = "offline-os-image-factory.yml"
 
 type ImageFactoryArtifact struct {
+	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	SizeBytes int64  `json:"size_bytes"`
 	URL       string `json:"url"`
@@ -148,6 +149,7 @@ func (e *Engine) ImageFactoryStatus() (*ImageFactoryState, error) {
 		if run.Status == "completed" {
 			var artifacts struct {
 				Artifacts []struct {
+					ID                 int64  `json:"id"`
 					Name               string `json:"name"`
 					SizeInBytes        int64  `json:"size_in_bytes"`
 					ArchiveDownloadURL string `json:"archive_download_url"`
@@ -160,6 +162,7 @@ func (e *Engine) ImageFactoryStatus() (*ImageFactoryState, error) {
 			} else {
 				for _, artifact := range artifacts.Artifacts {
 					item.Artifacts = append(item.Artifacts, ImageFactoryArtifact{
+						ID:        artifact.ID,
 						Name:      artifact.Name,
 						SizeBytes: artifact.SizeInBytes,
 						URL:       artifact.ArchiveDownloadURL,

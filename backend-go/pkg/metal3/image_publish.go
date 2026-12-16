@@ -1,0 +1,333 @@
+package metal3
+
+import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Image publish closes the gap between a GitHub Actions artifact and an
+// Ironic-consumable HTTP URL. The browser asks the backend to publish; the
+// backend downloads the authenticated artifact, verifies it contains an ISO,
+// stores it locally and serves it through the authenticated control plane.
+type ImagePublishJob struct {
+	ID          string    `json:"id"`
+	Status      string    `json:"status"` // QUEUED | DOWNLOADING | EXTRACTING | READY | FAILED
+	Progress    string    `json:"progress"`
+	RunID       int64     `json:"run_id"`
+	ArtifactID  int64     `json:"artifact_id"`
+	Artifact    string    `json:"artifact,omitempty"`
+	URL         string    `json:"url,omitempty"`
+	SHA256      string    `json:"sha256,omitempty"`
+	SizeBytes   int64     `json:"size_bytes,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	CompletedAt time.Time `json:"completed_at,omitempty"`
+}
+
+var (
+	imagePublishMu   sync.Mutex
+	imagePublishJobs = map[string]*ImagePublishJob{}
+)
+
+func imagePublishDir() string {
+	if value := strings.TrimSpace(os.Getenv("METAL3_IMAGE_PUBLISH_DIR")); value != "" {
+		return value
+	}
+	return filepath.Join(".data", "os-images")
+}
+
+func imagePublishBaseURL() string {
+	if value := strings.TrimSpace(os.Getenv("METAL3_PUBLIC_BASE_URL")); value != "" {
+		return strings.TrimRight(value, "/")
+	}
+	return "https://www.metal3.top"
+}
+
+func imagePublishPublicPath(name string) string {
+	return imagePublishBaseURL() + "/api/v1/metal3/os-images/" + name
+}
+
+// StartPublishImageArtifact starts an asynchronous publish job and returns its
+// initial state immediately, so a slow 600 MB artifact download never blocks
+// the GUI request.
+func (e *Engine) StartPublishImageArtifact(runID, artifactID int64) (*ImagePublishJob, error) {
+	if runID <= 0 {
+		return nil, fmt.Errorf("run_id is required")
+	}
+	if imageFactoryToken() == "" {
+		return nil, fmt.Errorf("image publishing requires METAL3_GITHUB_TOKEN in the service environment")
+	}
+	job := &ImagePublishJob{
+		ID:         fmt.Sprintf("publish-%d-%d-%d", runID, artifactID, time.Now().UnixNano()),
+		Status:     "QUEUED",
+		Progress:   "queued",
+		RunID:      runID,
+		ArtifactID: artifactID,
+		StartedAt:  time.Now(),
+	}
+	imagePublishMu.Lock()
+	imagePublishJobs[job.ID] = job
+	imagePublishMu.Unlock()
+	go runImagePublishJob(job)
+	copy := *job
+	return &copy, nil
+}
+
+// ImagePublishStatus returns a copy of a publish job for GUI polling.
+func (e *Engine) ImagePublishStatus(id string) (*ImagePublishJob, bool) {
+	imagePublishMu.Lock()
+	defer imagePublishMu.Unlock()
+	job, ok := imagePublishJobs[id]
+	if !ok {
+		return nil, false
+	}
+	copy := *job
+	return &copy, true
+}
+
+func runImagePublishJob(job *ImagePublishJob) {
+	update := func(status, progress, errText string) {
+		imagePublishMu.Lock()
+		job.Status = status
+		job.Progress = progress
+		if errText != "" {
+			job.Error = errText
+		}
+		if status == "READY" || status == "FAILED" {
+			job.CompletedAt = time.Now()
+		}
+		imagePublishMu.Unlock()
+	}
+
+	update("DOWNLOADING", "locating artifact", "")
+	artifact, err := findImageFactoryArtifact(job.RunID, job.ArtifactID)
+	if err != nil {
+		update("FAILED", "artifact lookup failed", err.Error())
+		return
+	}
+	job.Artifact = artifact.Name
+	job.ArtifactID = artifact.ID
+
+	update("DOWNLOADING", fmt.Sprintf("downloading %s (%d bytes)", artifact.Name, artifact.SizeInBytes), "")
+	zipPath, err := downloadImageFactoryArtifact(artifact.ArchiveDownloadURL)
+	if err != nil {
+		update("FAILED", "artifact download failed", err.Error())
+		return
+	}
+	defer os.Remove(zipPath)
+
+	update("EXTRACTING", "extracting ISO from artifact", "")
+	isoPath, sha, size, err := extractISOFromZip(zipPath)
+	if err != nil {
+		update("FAILED", "ISO extraction failed", err.Error())
+		return
+	}
+	defer os.Remove(isoPath)
+
+	publishDir := imagePublishDir()
+	if err := os.MkdirAll(publishDir, 0o755); err != nil {
+		update("FAILED", "cannot create image directory", err.Error())
+		return
+	}
+	name := filepath.Base(isoPath)
+	if !strings.HasSuffix(strings.ToLower(name), ".iso") {
+		update("FAILED", "invalid ISO name", "artifact did not contain a .iso file")
+		return
+	}
+	finalPath := filepath.Join(publishDir, name)
+	if err := os.Rename(isoPath, finalPath); err != nil {
+		// Cross-device rename falls back to a copy.
+		if copyErr := copyPublishedFile(isoPath, finalPath); copyErr != nil {
+			update("FAILED", "cannot publish ISO", copyErr.Error())
+			return
+		}
+	}
+	meta := map[string]interface{}{
+		"name":         name,
+		"url":          imagePublishPublicPath(name),
+		"sha256":       sha,
+		"size_bytes":   size,
+		"run_id":       job.RunID,
+		"artifact_id":  job.ArtifactID,
+		"artifact":     artifact.Name,
+		"published_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	_ = writeJSONFile(finalPath+".json", meta)
+
+	imagePublishMu.Lock()
+	job.URL = imagePublishPublicPath(name)
+	job.SHA256 = sha
+	job.SizeBytes = size
+	job.Status = "READY"
+	job.Progress = "published"
+	job.CompletedAt = time.Now()
+	imagePublishMu.Unlock()
+}
+
+type githubArtifact struct {
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	SizeInBytes        int64  `json:"size_in_bytes"`
+	ArchiveDownloadURL string `json:"archive_download_url"`
+	Expired            bool   `json:"expired"`
+}
+
+func findImageFactoryArtifact(runID, artifactID int64) (*githubArtifact, error) {
+	var response struct {
+		Artifacts []githubArtifact `json:"artifacts"`
+	}
+	url := fmt.Sprintf("https://api.github.com/repos/%s/actions/runs/%d/artifacts", imageFactoryRepository(), runID)
+	if err := githubJSON(http.MethodGet, url, imageFactoryToken(), nil, &response); err != nil {
+		return nil, err
+	}
+	var fallback *githubArtifact
+	for i := range response.Artifacts {
+		item := &response.Artifacts[i]
+		if item.Expired {
+			continue
+		}
+		if artifactID > 0 && item.ID == artifactID {
+			return item, nil
+		}
+		if item.Name == "offline-os-image-factory-release" {
+			return item, nil
+		}
+		if fallback == nil || item.SizeInBytes > fallback.SizeInBytes {
+			fallback = item
+		}
+	}
+	if fallback == nil {
+		return nil, fmt.Errorf("run %d has no unexpired artifacts", runID)
+	}
+	return fallback, nil
+}
+
+func downloadImageFactoryArtifact(downloadURL string) (string, error) {
+	if !strings.HasPrefix(strings.ToLower(downloadURL), "https://") {
+		return "", fmt.Errorf("artifact download URL must use HTTPS")
+	}
+	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+imageFactoryToken())
+	req.Header.Set("User-Agent", "metal3-image-publisher")
+	client := &http.Client{Timeout: 30 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("artifact download returned HTTP %d", resp.StatusCode)
+	}
+	tmp, err := os.CreateTemp("", "metal3-image-*.zip")
+	if err != nil {
+		return "", err
+	}
+	defer tmp.Close()
+	if _, err := io.Copy(tmp, io.LimitReader(resp.Body, 4<<30)); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
+}
+
+// extractISOFromZip extracts the first ISO entry and returns a temporary path,
+// its SHA256 and size. It refuses path traversal and unbounded expansion.
+func extractISOFromZip(zipPath string) (string, string, int64, error) {
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return "", "", 0, err
+	}
+	defer reader.Close()
+	for _, file := range reader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		name := strings.ToLower(file.Name)
+		if !strings.HasSuffix(name, ".iso") {
+			continue
+		}
+		if file.UncompressedSize64 > 4<<30 {
+			return "", "", 0, fmt.Errorf("ISO entry %s exceeds the 4 GiB limit", file.Name)
+		}
+		src, err := file.Open()
+		if err != nil {
+			return "", "", 0, err
+		}
+		tmp, err := os.CreateTemp("", "metal3-os-*.iso")
+		if err != nil {
+			src.Close()
+			return "", "", 0, err
+		}
+		hasher := sha256.New()
+		size, copyErr := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(src, 4<<30))
+		src.Close()
+		tmp.Close()
+		if copyErr != nil {
+			os.Remove(tmp.Name())
+			return "", "", 0, copyErr
+		}
+		if size < 50*1024*1024 {
+			os.Remove(tmp.Name())
+			return "", "", 0, fmt.Errorf("extracted ISO is only %d bytes; refusing to publish an invalid artifact", size)
+		}
+		return tmp.Name(), hex.EncodeToString(hasher.Sum(nil)), size, nil
+	}
+	return "", "", 0, fmt.Errorf("artifact contains no .iso file")
+}
+
+func copyPublishedFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = io.Copy(out, in)
+	return err
+}
+
+func writeJSONFile(path string, value interface{}) error {
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
+}
+
+// ServePublishedImage streams a published ISO with Range support, which Ironic
+// uses for large downloads. Only files directly inside the publish directory
+// and ending in .iso are served.
+func ServePublishedImage(w http.ResponseWriter, r *http.Request, name string) {
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || !strings.HasSuffix(strings.ToLower(name), ".iso") {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(imagePublishDir(), name)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	http.ServeFile(w, r, path)
+}

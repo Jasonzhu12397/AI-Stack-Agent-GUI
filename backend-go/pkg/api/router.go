@@ -2629,6 +2629,57 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": state})
 	})
 
+	s.Mux.HandleFunc("POST /api/v1/metal3/image-factory/publish", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "ImageFactory/Publish", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		var req struct {
+			RunID      int64 `json:"run_id"`
+			ArtifactID int64 `json:"artifact_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid publish payload: "+err.Error())
+			return
+		}
+		job, err := s.Metal3.StartPublishImageArtifact(req.RunID, req.ArtifactID)
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "TOOL_CALL_EXECUTED",
+			TargetResource: "ImageFactory/Publish",
+			Summary:        fmt.Sprintf("Published OS image artifact from run %d for Ironic consumption", req.RunID),
+			Status:         "RUNNING",
+		})
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": job})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/image-factory/publish/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ImageFactory/Publish", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		job, ok := s.Metal3.ImagePublishStatus(r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "publish job not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": job})
+	})
+
+	// This endpoint is intentionally unauthenticated: the Ironic conductor
+	// downloads image_source without GUI credentials. Only .iso files in the
+	// publish directory are exposed, and names are base-name sanitized.
+	s.Mux.HandleFunc("GET /api/v1/metal3/os-images/{name}", func(w http.ResponseWriter, r *http.Request) {
+		metal3.ServePublishedImage(w, r, r.PathValue("name"))
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/releases/discover", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Release/Discover", "CLUSTER_MANAGE"); !ok {
 			return

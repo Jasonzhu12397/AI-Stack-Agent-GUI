@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type Artifact = { name: string; size_bytes: number; url: string; expired: boolean };
+type Artifact = { id: number; name: string; size_bytes: number; url: string; expired: boolean };
 type Run = {
   id: number;
   status: string;
@@ -44,6 +44,8 @@ export default function ImageFactoryCiPanel({
   const [state, setState] = useState<State | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>('');
+  const [publishJob, setPublishJob] = useState<any>(null);
+  const [publishingArtifact, setPublishingArtifact] = useState<number | null>(null);
 
   const load = async () => {
     const res = await safeJsonFetch('/api/v1/metal3/image-factory/status');
@@ -80,6 +82,35 @@ export default function ImageFactoryCiPanel({
       setBusy(false);
     }
   };
+
+  const publish = async (runId: number, artifactId: number) => {
+    setPublishingArtifact(artifactId);
+    setNotice('');
+    setPublishJob(null);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/image-factory/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run_id: runId, artifact_id: artifactId }),
+      });
+      if (!res?.success) {
+        setNotice(res?.error || (zh ? '发布镜像失败' : 'Image publish failed'));
+        return;
+      }
+      setPublishJob(res.data);
+    } finally {
+      setPublishingArtifact(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!publishJob?.id || publishJob.status === 'READY' || publishJob.status === 'FAILED') return;
+    const timer = window.setInterval(async () => {
+      const res = await safeJsonFetch(`/api/v1/metal3/image-factory/publish/${encodeURIComponent(publishJob.id)}`);
+      if (res?.success) setPublishJob(res.data);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [publishJob?.id, publishJob?.status]);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs">
@@ -131,9 +162,20 @@ export default function ImageFactoryCiPanel({
                 <span className="font-mono">{artifact.name}</span>
                 <span>{formatBytes(artifact.size_bytes)}</span>
                 {!artifact.expired && (
-                  <a href={`${run.html_url}#artifacts`} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline">
-                    {zh ? '在 Actions 页面下载制品' : 'Download from the Actions run page'}
-                  </a>
+                  <>
+                    <a href={`${run.html_url}#artifacts`} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline">
+                      {zh ? '在 Actions 页面下载制品' : 'Download from the Actions run page'}
+                    </a>
+                    <button
+                      onClick={() => void publish(run.id, artifact.id)}
+                      disabled={publishingArtifact === artifact.id}
+                      className="px-2 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      {publishingArtifact === artifact.id
+                        ? (zh ? '启动中…' : 'Starting…')
+                        : (zh ? '发布为可部署镜像' : 'Publish as deployable image')}
+                    </button>
+                  </>
                 )}
               </div>
             ))}
@@ -141,6 +183,34 @@ export default function ImageFactoryCiPanel({
           </div>
         ))}
       </div>
+
+      {publishJob && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-800">{zh ? '镜像发布' : 'Image publish'}</span>
+            <span className="font-mono text-slate-600">{publishJob.status}</span>
+            <span className="text-slate-500">{publishJob.progress}</span>
+          </div>
+          {publishJob.error && <div className="text-rose-700 font-mono break-all">{publishJob.error}</div>}
+          {publishJob.url && (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-500">{zh ? 'Ironic 直链' : 'Ironic URL'}</span>
+                <a href={publishJob.url} target="_blank" rel="noreferrer" className="font-mono text-emerald-800 underline break-all">
+                  {publishJob.url}
+                </a>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-500">SHA256</span>
+                <span className="font-mono text-slate-800 break-all">{publishJob.sha256}</span>
+              </div>
+              <div className="text-slate-500">
+                {zh ? '把直链和 SHA256 填入集群部署弹窗，Ironic 即可直接拉取。' : 'Put the URL and SHA256 into the cluster deploy dialog; Ironic will fetch it directly.'}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
