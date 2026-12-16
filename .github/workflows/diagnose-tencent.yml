@@ -21,8 +21,15 @@ jobs:
             systemctl status aiagent-v2.service --no-pager -l | tail -30
             echo "== journal =="
             journalctl -u aiagent-v2.service -n 80 --no-pager | tail -80
+            echo "== unit =="
+            systemctl cat aiagent-v2.service || true
             echo "== ports =="
             ss -ltnp | grep -E "3000|9090" || true
+            echo "== process =="
+            ps -ef | grep -E "server.ts|server.js|agent-studio" | grep -v grep || true
+            echo "== deployed source =="
+            grep -n "agent-control-snapshot" /opt/aiagent-v2/src/server/api.ts | head || true
+            stat -c "%y %s %n" /opt/aiagent-v2/src/server/api.ts /opt/aiagent-v2/server.ts || true
             echo "== binary =="
             ls -l /opt/aiagent-v2/bin/agent-studio-go-server
             file /opt/aiagent-v2/bin/agent-studio-go-server
