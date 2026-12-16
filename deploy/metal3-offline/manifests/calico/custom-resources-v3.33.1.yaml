@@ -1,0 +1,17 @@
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  variant: Calico
+  registry: registry.metal3.local:5000
+  imagePath: calico
+  calicoNetwork:
+    bgp: Disabled
+    ipPools:
+      - name: eph-pod-network
+        blockSize: 26
+        cidr: __EPH_POD_CIDR__
+        encapsulation: VXLAN
+        natOutgoing: Enabled
+        nodeSelector: all()
