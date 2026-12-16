@@ -26,6 +26,14 @@ jobs:
           printf '%s\n' "${{ secrets.TENCENT_SSH_KEY }}" > ~/.ssh/deploy_rsa
           chmod 600 ~/.ssh/deploy_rsa
           ssh-keyscan -H "${{ secrets.TENCENT_HOST }}" >> ~/.ssh/known_hosts
+      - name: Configure image factory token
+        env:
+          METAL3_GITHUB_TOKEN: ${{ secrets.METAL3_GITHUB_TOKEN }}
+        run: |
+          if [ -n "${METAL3_GITHUB_TOKEN}" ]; then
+            ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }}               "grep -q '^METAL3_GITHUB_TOKEN=' /etc/aiagent-v2.env 2>/dev/null || echo 'METAL3_GITHUB_TOKEN=${METAL3_GITHUB_TOKEN}' >> /etc/aiagent-v2.env"
+          fi
+
       - name: Upload and restart
         run: |
           scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
