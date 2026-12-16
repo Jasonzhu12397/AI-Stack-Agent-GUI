@@ -14,7 +14,7 @@ The default for production candidates is the third category. Prereleases can be 
 
 ## Upstream baseline observed on 2026-12-16
 
-| Component | Latest compatible stable candidate | Upstream repository |
+| Component | Recommended supported stable candidate (integration pending) | Upstream repository |
 |---|---:|---|
 | Kubernetes | v1.37.4 | kubernetes/kubernetes |
 | Cluster API + clusterctl | v1.14.5 | kubernetes-sigs/cluster-api |
@@ -25,7 +25,7 @@ The default for production candidates is the third category. Prereleases can be 
 
 CAPI v1.15.0 is a newer stable CAPI release, but the supported CAPM3 release train currently documented by Metal3 is v1.14/v1.13. The tested release plan therefore selects CAPI v1.14.x to match CAPM3/IPAM v1.14.x. A future CAPM3 v1.15 stable release can be selected once its release and compatibility status are published and validated.
 
-Metal3's official support policy maintains the two most recent CAPM3/IPAM minor releases and two BMO minor releases. It currently lists CAPM3/IPAM v1.14 and v1.13, BMO v0.14 and v0.13, and Ironic v39/v38/v37 as supported. The Ironic compatibility mapping is validated against the Metal3 support guide.
+Metal3's official support policy maintains the two most recent CAPM3/IPAM minor releases and two BMO minor releases. It currently lists CAPM3/IPAM v1.14 and v1.13, BMO v0.14 and v0.13, and Ironic v39/v38/v37 as supported. The selected Ironic release is inside the upstream supported window, but the exact BMO/Ironic integration combination remains an E2E promotion gate; the planner reports that integration status as pending.
 
 Kubernetes v1.37 is supported by CAPI v1.14 from v1.14.1 onward. The candidate uses v1.14.5, the latest patch observed in the upstream CAPI release API at the time this baseline was recorded.
 
@@ -66,7 +66,7 @@ python3 tools/metal3_release_manager.py stage
 python3 tools/metal3_release_manager.py verify
 ```
 
-The exact versions are selectable. The planner rejects mismatched CAPM3/IPAM release minors, mismatched CAPI/CAPM3 release trains, mismatched BMO release lines, unsupported Ironic combinations, and Kubernetes/CAPI combinations absent from the verified compatibility policy. Use `--allow-unsupported` only for explicit development experiments; it does not make an unsupported combination production-safe.
+The exact versions are selectable. The planner rejects mismatched CAPM3/IPAM release minors, mismatched CAPI/CAPM3 release trains, mismatched BMO release lines, Ironic releases outside the published support window, and Kubernetes/CAPI combinations absent from the live upstream compatibility matrix. It does not claim that every supported BMO/Ironic pair has passed integration tests. Use `--allow-unsupported` only for explicit development experiments; it does not make an unsupported combination production-safe.
 
 ## Offline provider staging
 
