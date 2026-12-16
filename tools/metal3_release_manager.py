@@ -16,7 +16,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -99,7 +99,7 @@ def download(url: str, destination: Path) -> str:
     request = urllib.request.Request(url, headers=headers)
     digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as output:
+        with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as output:  # noqa: E501
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:
@@ -130,24 +130,24 @@ def list_releases(component: str) -> list[dict[str, Any]]:
             "stable": not item.get("prerelease", False) and not item.get("draft", False),
             "published_at": item.get("published_at"),
             "html_url": item.get("html_url"),
-            "assets": {asset["name"]: asset["browser_download_url"] for asset in item.get("assets", [])},
+            "assets": {asset["name"]: asset["browser_download_url"] for asset in item.get("assets", [])},  # noqa: E501
             "target_commitish": item.get("target_commitish"),
         })
     return releases
 
 
 def latest_stable(releases: list[dict[str, Any]], minor: str | None = None) -> dict[str, Any]:
-    candidates = [r for r in releases if r["stable"] and (minor is None or version_minor(r["tag"]) == minor)]
+    candidates = [r for r in releases if r["stable"] and (minor is None or version_minor(r["tag"]) == minor)]  # noqa: E501
     if not candidates:
         raise ReleaseError(f"no stable release found for minor {minor or 'any'}")
     return max(candidates, key=lambda item: version_tuple(item["tag"]))
 
 
-def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: bool) -> dict[str, Any]:
+def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: bool) -> dict[str, Any]:  # noqa: E501
     for release in releases:
         if release["tag"] == tag:
             if not release["stable"] and not allow_prerelease:
-                raise ReleaseError(f"{tag} is a prerelease/draft; pass --allow-prerelease for evaluation only")
+                raise ReleaseError(f"{tag} is a prerelease/draft; pass --allow-prerelease for evaluation only")  # noqa: E501
             return release
     raise ReleaseError(f"release {tag} was not found in upstream GitHub Releases")
 
@@ -191,7 +191,7 @@ def get_capi_k8s_matrix() -> dict[str, dict[str, str]]:
         with urllib.request.urlopen(url, timeout=30) as response:
             document = response.read().decode("utf-8")
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise ReleaseError(f"cannot refresh CAPI/Kubernetes compatibility matrix from {url}: {exc}") from exc
+        raise ReleaseError(f"cannot refresh CAPI/Kubernetes compatibility matrix from {url}: {exc}") from exc  # noqa: E501
 
     parser = ReleaseTableParser()
     parser.feed(document)
@@ -239,7 +239,7 @@ def get_support_windows() -> dict[str, set[str]]:
         with urllib.request.urlopen(policy_url, timeout=30) as response:
             raw = response.read().decode("utf-8")
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise ReleaseError(f"cannot refresh Metal3 support policy from {policy_url}: {exc}") from exc
+        raise ReleaseError(f"cannot refresh Metal3 support policy from {policy_url}: {exc}") from exc  # noqa: E501
     plain = html.unescape(re.sub(r"<[^>]+>", " ", raw))
     plain = re.sub(r"\s+", " ", plain)
 
@@ -248,10 +248,10 @@ def get_support_windows() -> dict[str, set[str]]:
             raise ReleaseError(f"Metal3 support policy format changed around section: {start}")
         return plain.split(start, 1)[1].split(end, 1)[0]
 
-    capm3 = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("Cluster API Provider Metal3", "IP Address Manager")))
-    ipam = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("IP Address Manager", "Baremetal Operator")))
+    capm3 = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("Cluster API Provider Metal3", "IP Address Manager")))  # noqa: E501
+    ipam = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("IP Address Manager", "Baremetal Operator")))  # noqa: E501
     bmo = set(re.findall(r"v(0\.\d+)\s+Supported", section("Baremetal Operator", "Ironic-image")))
-    ironic = set(re.findall(r"v(\d+\.0)\s+Supported", section("Ironic-image", "Ironic Standalone Operator")))
+    ironic = set(re.findall(r"v(\d+\.0)\s+Supported", section("Ironic-image", "Ironic Standalone Operator")))  # noqa: E501
     if not all((capm3, ipam, bmo, ironic)):
         raise ReleaseError("Metal3 support policy parser found an empty component support window")
     return {"capm3": capm3, "ipam": ipam, "bmo": bmo, "ironic": ironic}
@@ -273,9 +273,9 @@ def discover() -> dict[str, Any]:
     support_windows = get_support_windows()
     result = {
         "schema_version": "metal3.release-catalog/v1",
-        "discovered_at": datetime.now(timezone.utc).isoformat(),
+        "discovered_at": datetime.now(UTC).isoformat(),
         "policy_source": "https://book.metal3.io/version_support.html",
-        "support_windows": {key: sorted(value, reverse=True) for key, value in support_windows.items()},
+        "support_windows": {key: sorted(value, reverse=True) for key, value in support_windows.items()},  # noqa: E501
         "capi_kubernetes_compatibility": get_capi_k8s_matrix(),
         "components": {},
     }
@@ -283,18 +283,18 @@ def discover() -> dict[str, Any]:
         releases = list_releases(component)
         stable = [item for item in releases if item["stable"]]
         supported_minor = support_windows.get(component)
-        supported = [item for item in stable if supported_minor is None or version_minor(item["tag"]) in supported_minor]
+        supported = [item for item in stable if supported_minor is None or version_minor(item["tag"]) in supported_minor]  # noqa: E501
         result["components"][component] = {
             "repository": REPOSITORIES[component],
-            "latest_stable": max(stable, key=lambda x: version_tuple(x["tag"]))["tag"] if stable else None,
-            "latest_supported_stable": max(supported, key=lambda x: version_tuple(x["tag"]))["tag"] if supported else None,
+            "latest_stable": max(stable, key=lambda x: version_tuple(x["tag"]))["tag"] if stable else None,  # noqa: E501
+            "latest_supported_stable": max(supported, key=lambda x: version_tuple(x["tag"]))["tag"] if supported else None,  # noqa: E501
             "releases": [
                 {k: item[k] for k in ("tag", "stable", "published_at", "html_url", "assets")}
                 for item in sorted(releases, key=lambda x: version_tuple(x["tag"]), reverse=True)
             ],
         }
-    stable_k8s = urllib.request.urlopen("https://dl.k8s.io/release/stable.txt", timeout=20).read().decode().strip()
-    result["kubernetes"] = {"latest_stable": stable_k8s, "source": "https://dl.k8s.io/release/stable.txt"}
+    stable_k8s = urllib.request.urlopen("https://dl.k8s.io/release/stable.txt", timeout=20).read().decode().strip()  # noqa: E501
+    result["kubernetes"] = {"latest_stable": stable_k8s, "source": "https://dl.k8s.io/release/stable.txt"}  # noqa: E501
     return result
 
 
@@ -309,7 +309,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "ipam": latest_stable(all_releases["ipam"], capm3_minor)["tag"],
         "bmo": latest_stable(all_releases["bmo"], f"0.{capm3_minor.split('.')[1]}")["tag"],
         "capi": latest_stable(all_releases["capi"], capm3_minor)["tag"],
-        "ironic": latest_in_supported_window(all_releases["ironic"], support_windows["ironic"])["tag"],
+        "ironic": latest_in_supported_window(all_releases["ironic"], support_windows["ironic"])["tag"],  # noqa: E501
     }
     selected = {key: getattr(args, key) or value for key, value in defaults.items()}
     releases = {
@@ -325,12 +325,12 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     if capm3_minor not in support_windows["capm3"] and not args.allow_unsupported:
         raise ReleaseError(f"CAPM3 {capm3_minor} is not in the upstream supported release window")
     if version_minor(selected["ipam"]) != capm3_minor:
-        raise ReleaseError("CAPM3 and IPAM must use the same release minor (upstream compatibility contract)")
+        raise ReleaseError("CAPM3 and IPAM must use the same release minor (upstream compatibility contract)")  # noqa: E501
     if version_minor(selected["capi"]) != capm3_minor:
-        raise ReleaseError("CAPI and CAPM3 must use the matching release minor for the documented Metal3 integration")
+        raise ReleaseError("CAPI and CAPM3 must use the matching release minor for the documented Metal3 integration")  # noqa: E501
     expected_bmo_minor = f"0.{version_tuple(selected['capm3'])[1]}"
     if version_minor(selected["bmo"]) != expected_bmo_minor:
-        raise ReleaseError(f"CAPM3 {capm3_minor} requires the matching BMO release line {expected_bmo_minor}")
+        raise ReleaseError(f"CAPM3 {capm3_minor} requires the matching BMO release line {expected_bmo_minor}")  # noqa: E501
     if (
         version_minor(selected["ironic"]) not in support_windows["ironic"]
         and not args.allow_unsupported
@@ -339,15 +339,15 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     capi_minor = version_minor(selected["capi"])
     minimum = capi_k8s_matrix.get(k8s_minor, {}).get(capi_minor)
     if minimum is None or not version_at_least(selected["capi"], minimum):
-        raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")
+        raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")  # noqa: E501
     if not args.allow_unsupported:
         for component in ("ipam", "bmo"):
             if version_minor(selected[component]) not in support_windows[component]:
-                raise ReleaseError(f"{component.upper()} {selected[component]} is outside the upstream supported window")
+                raise ReleaseError(f"{component.upper()} {selected[component]} is outside the upstream supported window")  # noqa: E501
     return {
         "schema_version": "metal3.release-lock-candidate/v1",
         "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "state": "CANDIDATE_NOT_STAGED",
         "kubernetes_version": k8s,
         "cluster_api_version": selected["capi"],
@@ -363,7 +363,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             "capm3_ipam_release_minor_match": True,
             "capi_capm3_release_minor_match": True,
             "bmo_capm3_release_line_match": True,
-            "ironic_upstream_supported": version_minor(selected["ironic"]) in support_windows["ironic"],
+            "ironic_upstream_supported": version_minor(selected["ironic"]) in support_windows["ironic"],  # noqa: E501
             "bmo_ironic_integration_test": "PENDING",
         },
         "upstream": {
@@ -395,20 +395,20 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
     }
     files: list[dict[str, str]] = []
     for component, relative_dir in component_paths.items():
-        release = api_json(f"https://api.github.com/repos/{REPOSITORIES[component]}/releases/tags/{plan['upstream'][component]['tag']}")
-        assets = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}
+        release = api_json(f"https://api.github.com/repos/{REPOSITORIES[component]}/releases/tags/{plan['upstream'][component]['tag']}")  # noqa: E501
+        assets = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}  # noqa: E501
         for asset_name, output_name in ASSETS[component].items():
             if asset_name not in assets:
-                raise ReleaseError(f"{component} {release['tag_name']} has no required release asset {asset_name}")
+                raise ReleaseError(f"{component} {release['tag_name']} has no required release asset {asset_name}")  # noqa: E501
             target = stage_root / relative_dir / output_name
             digest = download(assets[asset_name], target)
-            files.append({"path": str(target.relative_to(stage_root)), "sha256": digest, "source": assets[asset_name]})
+            files.append({"path": str(target.relative_to(stage_root)), "sha256": digest, "source": assets[asset_name]})  # noqa: E501
         if component == "capi":
             for provider, source_name, target_name in (
                 ("bootstrap-kubeadm", "bootstrap-components.yaml", "bootstrap-components.yaml"),
-                ("control-plane-kubeadm", "control-plane-components.yaml", "control-plane-components.yaml"),
+                ("control-plane-kubeadm", "control-plane-components.yaml", "control-plane-components.yaml"),  # noqa: E501
             ):
-                provider_dir = stage_root / "clusterctl-repo" / "providers" / provider / plan["cluster_api_version"]
+                provider_dir = stage_root / "clusterctl-repo" / "providers" / provider / plan["cluster_api_version"]  # noqa: E501
                 provider_dir.mkdir(parents=True, exist_ok=True)
                 for source_file, destination_name in (
                     (source_name, target_name),
@@ -417,13 +417,13 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
                     source = stage_root / relative_dir / source_file
                     destination = provider_dir / destination_name
                     destination.write_bytes(source.read_bytes())
-                    files.append({"path": str(destination.relative_to(stage_root)), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "source": "copied from CAPI release asset"})
+                    files.append({"path": str(destination.relative_to(stage_root)), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "source": "copied from CAPI release asset"})  # noqa: E501
     ironic = plan["upstream"]["ironic"]
     manifest = {
         "schema_version": "metal3.staged-release-bundle/v1",
         "release_id": plan["release_id"],
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "selected_versions": {key: plan[key] for key in ("kubernetes_version", "cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version", "ironic_version")},
+        "generated_at": datetime.now(UTC).isoformat(),
+        "selected_versions": {key: plan[key] for key in ("kubernetes_version", "cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version", "ironic_version")},  # noqa: E501
         "files": files,
         "oci_images_pending": [
             f"quay.io/metal3-io/cluster-api-provider-metal3:{plan['metal3_capm3_version']}",
@@ -433,7 +433,7 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         ],
         "ironic_upstream": ironic,
     }
-    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")
+    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")  # noqa: E501
     return manifest
 
 
@@ -451,25 +451,25 @@ def verify_stage(manifest_path: Path) -> None:
             failures.append(f"checksum mismatch: {item['path']}")
     if failures:
         raise ReleaseError("staged bundle verification failed: " + "; ".join(failures))
-    print(f"Verified {len(manifest.get('files', []))} upstream release assets for {manifest['release_id']}")
-    print("NOTE: OCI image digests, Kubernetes binary checksums, and hardware E2E are separate mandatory gates.")
+    print(f"Verified {len(manifest.get('files', []))} upstream release assets for {manifest['release_id']}")  # noqa: E501
+    print("NOTE: OCI image digests, Kubernetes binary checksums, and hardware E2E are separate mandatory gates.")  # noqa: E501
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("discover", help="list latest upstream stable, supported, and prerelease tags")
-    plan_parser = sub.add_parser("plan", help="validate a selectable version combination and write a candidate lock")
+    plan_parser = sub.add_parser("plan", help="validate a selectable version combination and write a candidate lock")  # noqa: E501
     for option in ("kubernetes", "capi", "capm3", "ipam", "bmo", "ironic"):
         plan_parser.add_argument(f"--{option}", help=f"select exact {option} release tag")
     plan_parser.add_argument("--allow-prerelease", action="store_true")
     plan_parser.add_argument("--allow-unsupported", action="store_true")
-    plan_parser.add_argument("--output", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")
-    stage_parser = sub.add_parser("stage", help="download versioned upstream manifests for a candidate lock")
-    stage_parser.add_argument("--plan", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")
+    plan_parser.add_argument("--output", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")  # noqa: E501
+    stage_parser = sub.add_parser("stage", help="download versioned upstream manifests for a candidate lock")  # noqa: E501
+    stage_parser.add_argument("--plan", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")  # noqa: E501
     stage_parser.add_argument("--output", type=Path, default=DEFAULT_STAGE)
     verify_parser = sub.add_parser("verify", help="verify staged manifest SHA256 checksums")
-    verify_parser.add_argument("--manifest", type=Path, default=DEFAULT_STAGE / "staged-release-manifest.json")
+    verify_parser.add_argument("--manifest", type=Path, default=DEFAULT_STAGE / "staged-release-manifest.json")  # noqa: E501
     args = parser.parse_args()
     try:
         if args.command == "discover":
