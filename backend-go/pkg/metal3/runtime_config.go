@@ -168,6 +168,7 @@ func readRuntimeConfig() (*runtimeConfigDisk, error) {
 	if cfg.ExecutionMode == "" {
 		cfg.ExecutionMode = "auto"
 	}
+	cfg.TargetKubeInsecure = false
 	return &cfg, nil
 }
 
