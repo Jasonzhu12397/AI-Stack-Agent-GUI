@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -165,17 +166,55 @@ def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: boo
     raise ReleaseError(f"release {tag} was not found in upstream GitHub Releases")
 
 
+def get_support_windows() -> dict[str, set[str]]:
+    policy_url = "https://book.metal3.io/version_support.html"
+    try:
+        with urllib.request.urlopen(policy_url, timeout=30) as response:
+            raw = response.read().decode("utf-8")
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise ReleaseError(f"cannot refresh Metal3 support policy from {policy_url}: {exc}") from exc
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    plain = re.sub(r"\s+", " ", plain)
+
+    def section(start: str, end: str) -> str:
+        if start not in plain or end not in plain:
+            raise ReleaseError(f"Metal3 support policy format changed around section: {start}")
+        return plain.split(start, 1)[1].split(end, 1)[0]
+
+    capm3 = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("Cluster API Provider Metal3", "IP Address Manager")))
+    ipam = set(re.findall(r"v(1\.\d+)\s+v1beta\d+\s+Supported", section("IP Address Manager", "Baremetal Operator")))
+    bmo = set(re.findall(r"v(0\.\d+)\s+Supported", section("Baremetal Operator", "Ironic-image")))
+    ironic = set(re.findall(r"v(\d+\.0)\s+Supported", section("Ironic-image", "Ironic Standalone Operator")))
+    if not all((capm3, ipam, bmo, ironic)):
+        raise ReleaseError("Metal3 support policy parser found an empty component support window")
+    return {"capm3": capm3, "ipam": ipam, "bmo": bmo, "ironic": ironic}
+
+
+def latest_in_supported_window(
+    releases: list[dict[str, Any]], supported_minors: set[str]
+) -> dict[str, Any]:
+    candidates = [
+        item for item in releases
+        if item["stable"] and version_minor(item["tag"]) in supported_minors
+    ]
+    if not candidates:
+        raise ReleaseError("no stable release found in the upstream supported window")
+    return max(candidates, key=lambda item: version_tuple(item["tag"]))
+
+
 def discover() -> dict[str, Any]:
+    support_windows = get_support_windows()
     result = {
         "schema_version": "metal3.release-catalog/v1",
         "discovered_at": datetime.now(timezone.utc).isoformat(),
         "policy_source": "https://book.metal3.io/version_support.html",
+        "support_windows": {key: sorted(value, reverse=True) for key, value in support_windows.items()},
         "components": {},
     }
     for component in REPOSITORIES:
         releases = list_releases(component)
         stable = [item for item in releases if item["stable"]]
-        supported_minor = SUPPORTED_MINOR.get(component)
+        supported_minor = support_windows.get(component)
         supported = [item for item in stable if supported_minor is None or version_minor(item["tag"]) in supported_minor]
         result["components"][component] = {
             "repository": REPOSITORIES[component],
@@ -193,7 +232,8 @@ def discover() -> dict[str, Any]:
 
 def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     all_releases = {component: list_releases(component) for component in REPOSITORIES}
-    capm3_default = latest_stable(all_releases["capm3"])
+    support_windows = get_support_windows()
+    capm3_default = latest_in_supported_window(all_releases["capm3"], support_windows["capm3"])
     capm3_minor = version_minor(capm3_default["tag"])
     defaults = {
         "capm3": capm3_default["tag"],
@@ -213,7 +253,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             k8s = response.read().decode().strip()
     k8s_minor = version_minor(k8s)
     capm3_minor = version_minor(selected["capm3"])
-    if capm3_minor not in SUPPORTED_MINOR["capm3"] and not args.allow_unsupported:
+    if capm3_minor not in support_windows["capm3"] and not args.allow_unsupported:
         raise ReleaseError(f"CAPM3 {capm3_minor} is not in the upstream supported release window")
     if version_minor(selected["ipam"]) != capm3_minor:
         raise ReleaseError("CAPM3 and IPAM must use the same release minor (upstream compatibility contract)")
@@ -232,7 +272,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")
     if not args.allow_unsupported:
         for component in ("ipam", "bmo"):
-            if version_minor(selected[component]) not in SUPPORTED_MINOR[component]:
+            if version_minor(selected[component]) not in support_windows[component]:
                 raise ReleaseError(f"{component.upper()} {selected[component]} is outside the upstream supported window")
     return {
         "schema_version": "metal3.release-lock-candidate/v1",
