@@ -4129,84 +4129,34 @@ apiRouter.post('/metal3/dual-agent/pivot', (_req: Request, res: Response) => {
 });
 
 // Pure Go Pod-Resident Dual-Agent Daemons Endpoints
-apiRouter.get('/metal3/agents/pod-daemons', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    data: {
-      agent_1_eph_node: {
-        agent_id: 'agent-bootstrap-eph-01',
-        pod_name: 'metal3-eph-agent-inmem',
-        namespace: 'metal3-system',
-        node_name: 'eph-bootstrap-node-01',
-        role: 'EPH_BOOTSTRAP_AGENT',
-        status: 'ONLINE',
-        current_phase: 'EPH_BOOTSTRAP',
-        is_pivot_completed: true,
-        eph_live_os: 'EPH-Live OS v2.4.0 (tmpfs + overlayfs)',
-        agent_kind: 'AI_AGENT_INSIDE_POD',
-        pod_execution_mode: 'IN_MEMORY_STATIC_POD',
-        volume_medium: 'Memory (emptyDir tmpfs)',
-        offline_mode: 'REPO_VENDORED_OFFLINE',
-        git_clone_required: false,
-        github_access_allowed: false,
-        prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/sbin/chronyd'],
-        chronyd_sync_target: 'Upstream External NTP (ntp1.upstream.corp / ntp2.upstream.corp)',
-        last_heartbeat: new Date().toISOString(),
-        heartbeat_age_sec: 1.2,
-        active_tasks: [
-          'AI Agent Pod inside EPH K8s (In-Memory tmpfs)',
-          'Ironic Conductor & K8s Init NTP Server Coordination',
-          'BareMetalHost Inventory Inspection & Pre-baked Binary Check',
-          'Zero-GitHub Air-Gapped CAPM3/BMO Bundle Injection',
-        ],
-        metrics: {
-          ironic_state: 'HEALTHY',
-          bmo_reconciles_sec: 42,
-          dhcp_leases_active: 15,
-          cpu_usage_percent: 1.4,
-          mem_rss_mb: 28,
-          ram_tmpfs_limit_mb: 512,
-          disk_writes_bytes: 0,
-          runtime_mode: 'RAM_TMPFS',
-          image_pull_policy: 'Never',
-        },
-        discovered_bmh: 15,
-      },
-      agent_2_target_capi: {
-        agent_id: 'agent-target-cluster-01',
-        pod_name: 'capm3-target-agent-operator-9c41a2',
-        namespace: 'capi-system',
-        cluster_id: 'cluster-prod-gpu-k8s',
-        role: 'TARGET_CLUSTER_LIFECYCLE_AGENT',
-        agent_kind: 'AI_AGENT_INSIDE_POD',
-        pod_execution_mode: 'TARGET_CONTROL_PLANE_POD',
-        status: 'ACTIVE',
-        current_phase: 'MULTI_CNI_CONVERGE',
-        cni_mesh_ready: true,
-        pivot_accepted: true,
-        github_access_allowed: false,
-        prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/sbin/chronyd'],
-        chronyd_sync_target: 'Upstream External NTP -> Serves Workers @ 10.240.10.20 (K8s Init Net)',
-        last_heartbeat: new Date().toISOString(),
-        heartbeat_age_sec: 0.8,
-        active_tasks: [
-          'AI Agent Pod in Target Control Plane (capi-system)',
-          'Hybrid Pool1 (VM VNF) / Pool2 (CNF Pod) Guard',
-          'Multus/Kube-OVN/Calico/OVS-DPDK/SR-IOV Mesh Orchestrator',
-          'Rook-Ceph Init (cluster_network) & External (public_network) Audit',
-        ],
-        metrics: {
-          capi_machines_healthy: 10,
-          etcd_quorum_status: 'HEALTHY_3_MEMBERS',
-          multus_nads_ready: 4,
-          cpu_usage_percent: 2.1,
-          mem_rss_mb: 34,
-        },
-      },
-      coordinated_at: new Date().toISOString(),
-      runtime: 'Containerized AI Agent Pods (EPH Static Pod + Target Deployment Pod)',
-    },
-  });
+apiRouter.get('/metal3/agents/pod-daemons', async (_req: Request, res: Response) => {
+  let snapshot: any = {};
+  try {
+    const response = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot', { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error(`snapshot HTTP ${response.status}`);
+    snapshot = await response.json();
+  } catch (err: any) {
+    return res.status(503).json({ success: false, error: { code: 'AGENT_CONTROL_UNAVAILABLE', message: `Cloud Control Agent snapshot is unavailable: ${err?.message || 'unknown error'}` } });
+  }
+  const agents: any[] = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  const commands: any[] = Array.isArray(snapshot.commands) ? snapshot.commands : [];
+  const describe = (role: 'eph' | 'target') => {
+    const agent = agents.find((item) => String(item.role || '').toLowerCase() === role);
+    if (!agent) {
+      return { agent_id: '', pod_name: '', namespace: '', node_name: '', role: role.toUpperCase(), status: 'OFFLINE', current_phase: 'UNREGISTERED', is_pivot_completed: null, agent_kind: 'AGENT_CONTROL_REGISTERED', pod_execution_mode: 'UNKNOWN', capabilities: [], last_heartbeat: '' };
+    }
+    const active = commands.find((cmd) => (cmd.target_agent_id === agent.agent_id || cmd.required_role === role) && ['leased', 'running'].includes(String(cmd.status || '').toLowerCase()));
+    return {
+      agent_id: agent.agent_id, pod_name: agent.instance_id || '', namespace: agent.cluster_id || '',
+      node_name: agent.instance_id || agent.cluster_id || '', role: String(agent.role || role).toUpperCase(),
+      status: String(agent.readiness || '').toLowerCase() === 'ready' ? 'ONLINE' : 'STALE',
+      current_phase: active ? String(active.action || 'RUNNING') : 'IDLE',
+      is_pivot_completed: null, agent_kind: 'AGENT_CONTROL_REGISTERED', pod_execution_mode: 'UNKNOWN',
+      capabilities: Array.isArray(agent.capabilities) ? agent.capabilities : [],
+      last_heartbeat: agent.last_heartbeat_at || '', registered: true,
+    };
+  };
+  res.json({ success: true, simulation_baseline: false, data: { agent_1_eph_node: describe('eph'), agent_2_target: describe('target'), source: 'agent-control-snapshot', generated_at: new Date().toISOString() } });
 });
 
 apiRouter.post('/metal3/agents/pod-daemons/command', (req: Request, res: Response) => {
