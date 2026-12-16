@@ -266,7 +266,7 @@ function isPublicOAuthAddress(address: string): boolean {
       return net.isIP(mapped) === 4 && isPublicOAuthAddress(mapped);
     }
     const first = Number.parseInt(normalized.split(':')[0] || '0', 16);
-    return first >= 0x2000 && first <= 0x3fff && normalized !== '2001:db8::';
+    return first >= 0x2000 && first <= 0x3fff && !normalized.startsWith('2001:db8:');
   }
   return false;
 }
@@ -343,7 +343,9 @@ export async function safeExternalFetch(
       if (init.signal.aborted) request.destroy(new Error('OAuth provider request aborted.'));
       else init.signal.addEventListener('abort', () => request.destroy(new Error('OAuth provider request aborted.')), { once: true });
     }
-    if (typeof body === 'string' || body instanceof URLSearchParams || Buffer.isBuffer(body)) request.write(body);
+    if (typeof body === 'string') request.write(body);
+    else if (body instanceof URLSearchParams) request.write(body.toString());
+    else if (Buffer.isBuffer(body)) request.write(body);
     else if (body instanceof Uint8Array) request.write(Buffer.from(body));
     else if (body !== undefined && body !== null) {
       request.destroy(new Error('Unsupported OAuth request body type.'));
