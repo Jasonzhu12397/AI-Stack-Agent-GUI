@@ -46,11 +46,16 @@ export default function ImageFactoryCiPanel({
   const [notice, setNotice] = useState<string>('');
   const [publishJob, setPublishJob] = useState<any>(null);
   const [publishingArtifact, setPublishingArtifact] = useState<number | null>(null);
+  const [published, setPublished] = useState<any[]>([]);
 
   const load = async () => {
-    const res = await safeJsonFetch('/api/v1/metal3/image-factory/status');
+    const [res, publishedRes] = await Promise.all([
+      safeJsonFetch('/api/v1/metal3/image-factory/status'),
+      safeJsonFetch('/api/v1/metal3/os-artifacts'),
+    ]);
     if (res?.success) setState(res.data);
     else setNotice(res?.error || '');
+    if (publishedRes?.success) setPublished(publishedRes.data || []);
   };
 
   useEffect(() => {
@@ -183,6 +188,24 @@ export default function ImageFactoryCiPanel({
           </div>
         ))}
       </div>
+
+      {published.length > 0 && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] space-y-1.5">
+          <div className="font-semibold text-emerald-900">{zh ? '已发布的 Ironic 可部署镜像' : 'Published Ironic-deployable images'}</div>
+          {published.map((image: any) => (
+            <div key={image.name} className="space-y-0.5 border-t border-emerald-200 pt-1.5 first:border-0 first:pt-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-semibold text-emerald-900">{image.name}</span>
+                <span className="text-slate-500">{formatBytes(image.size_bytes)}</span>
+                <a href={image.url} target="_blank" rel="noreferrer" className="text-emerald-800 underline break-all">
+                  {image.url}
+                </a>
+              </div>
+              <div className="font-mono text-slate-600 break-all">SHA256 {image.sha256}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {publishJob && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] space-y-1">

@@ -331,3 +331,32 @@ func ServePublishedImage(w http.ResponseWriter, r *http.Request, name string) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	http.ServeFile(w, r, path)
 }
+
+type PublishedImage struct {
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	SizeBytes   int64  `json:"size_bytes"`
+	RunID       int64  `json:"run_id"`
+	Artifact    string `json:"artifact"`
+	PublishedAt string `json:"published_at"`
+}
+
+// PublishedImages lists ISO metadata written by either the GUI publish job or
+// the image-factory CI publish step.
+func (e *Engine) PublishedImages() []PublishedImage {
+	matches, _ := filepath.Glob(filepath.Join(imagePublishDir(), "*.iso.json"))
+	result := make([]PublishedImage, 0, len(matches))
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var item PublishedImage
+		if err := json.Unmarshal(raw, &item); err != nil || item.Name == "" {
+			continue
+		}
+		result = append(result, item)
+	}
+	return result
+}
