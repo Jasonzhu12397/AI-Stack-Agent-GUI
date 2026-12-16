@@ -18,6 +18,8 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     lock = json.load(stream)
 for key in ("bmo_version", "metal3_capm3_version", "ipam_version", "ironic_version", "kubernetes_version"):
     value = lock.get(key)
+    if key == "ipam_version" and not value:
+        value = lock.get("metal3_capm3_version")
     if not value:
         raise SystemExit(f"release lock is missing {key}")
     print(value)
