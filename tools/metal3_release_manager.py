@@ -297,11 +297,16 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
                 ("bootstrap-kubeadm", "bootstrap-components.yaml", "bootstrap-components.yaml"),
                 ("control-plane-kubeadm", "control-plane-components.yaml", "control-plane-components.yaml"),
             ):
-                source = stage_root / relative_dir / source_name
-                destination = stage_root / "clusterctl-repo" / "providers" / provider / plan["cluster_api_version"] / target_name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(source.read_bytes())
-                files.append({"path": str(destination.relative_to(stage_root)), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "source": "copied from CAPI release asset"})
+                provider_dir = stage_root / "clusterctl-repo" / "providers" / provider / plan["cluster_api_version"]
+                provider_dir.mkdir(parents=True, exist_ok=True)
+                for source_file, destination_name in (
+                    (source_name, target_name),
+                    ("metadata.yaml", "metadata.yaml"),
+                ):
+                    source = stage_root / relative_dir / source_file
+                    destination = provider_dir / destination_name
+                    destination.write_bytes(source.read_bytes())
+                    files.append({"path": str(destination.relative_to(stage_root)), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "source": "copied from CAPI release asset"})
     ironic = plan["upstream"]["ironic"]
     manifest = {
         "schema_version": "metal3.staged-release-bundle/v1",
