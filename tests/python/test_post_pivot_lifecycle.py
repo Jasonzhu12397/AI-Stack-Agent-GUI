@@ -1,4 +1,5 @@
 import json
+from threading import Event
 
 import pytest
 
