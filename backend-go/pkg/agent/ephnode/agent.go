@@ -198,8 +198,6 @@ func (a *EphNodeAgent) DispatchCommand(cmd string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	timestamp := time.Now().Format("2006-01-02 15:04:05")
-
 	switch cmd {
 	case "INSPECT_INVENTORY", "TRIGGER_CP01_BOOT":
 		return "", errors.New("LEGACY_EPH_OPERATION_UNSUPPORTED: use the Python EPH Agent task/lease workflow for live Ironic and Redfish operations")
