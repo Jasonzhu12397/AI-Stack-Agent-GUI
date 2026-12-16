@@ -12,6 +12,7 @@ func TestTargetClusterAgentLifecycle(t *testing.T) {
 		AgentID:           "test-agent-target-01",
 		PodName:           "test-pod-target",
 		Namespace:         "capi-test",
+		NodeName:          "test-node-01",
 		ClusterID:         "test-cluster",
 		ProbePort:         18082,
 		HeartbeatInterval: 100 * time.Millisecond,
@@ -49,7 +50,7 @@ func TestTargetClusterAgentLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(out, "Multi-CNI mesh converged") {
+	if !strings.Contains(out, "Multi-CNI convergence verified from live node state") {
 		t.Errorf("unexpected cni output: %s", out)
 	}
 
