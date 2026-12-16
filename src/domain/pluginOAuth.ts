@@ -28,7 +28,6 @@ export interface OAuthProviderSpec {
 
 export interface OAuthClientOverride {
   client_id: string;
-  client_secret?: string;
   auth_url?: string;
   token_url?: string;
   userinfo_url?: string;
@@ -250,6 +249,7 @@ export class PluginOAuthManager {
   private pendingStates: Map<string, PendingOAuthState> = new Map();
   private tokenVault: Map<string, StoredOAuthToken> = new Map();
   private persistFilePath: string | null;
+  private encryptedTokenVaultUnavailable = false;
   public lastSavedAt: string | null = null;
 
   constructor(persistFilePath?: string | null) {
@@ -277,6 +277,12 @@ export class PluginOAuthManager {
     };
   }
 
+  private getTokenEncryptionKey(): Buffer | null {
+    const configured = process.env.OAUTH_TOKEN_ENCRYPTION_KEY?.trim();
+    if (!configured) return null;
+    return crypto.createHash('sha256').update(configured, 'utf8').digest();
+  }
+
   public loadFromDisk(): void {
     if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
     try {
@@ -284,39 +290,91 @@ export class PluginOAuthManager {
       const data = JSON.parse(raw) as Record<string, any>;
       if (!data || typeof data !== 'object') return;
       if (data.clientOverrides && typeof data.clientOverrides === 'object') {
-        for (const [k, v] of Object.entries(data.clientOverrides)) {
-          if (v && typeof v === 'object') this.clientOverrides.set(k, v as OAuthClientOverride);
+        for (const [k, value] of Object.entries(data.clientOverrides)) {
+          if (!value || typeof value !== 'object') continue;
+          const v = value as Record<string, any>;
+          this.clientOverrides.set(k, {
+            client_id: String(v.client_id || ''),
+            auth_url: typeof v.auth_url === 'string' ? v.auth_url : undefined,
+            token_url: typeof v.token_url === 'string' ? v.token_url : undefined,
+            userinfo_url: typeof v.userinfo_url === 'string' ? v.userinfo_url : undefined,
+            scopes: Array.isArray(v.scopes) ? v.scopes.map(String) : undefined,
+            updated_by: String(v.updated_by || 'legacy'),
+            updated_at: String(v.updated_at || new Date().toISOString()),
+          });
         }
       }
-      if (data.tokenVault && typeof data.tokenVault === 'object') {
-        for (const [k, v] of Object.entries(data.tokenVault)) {
-          if (v && typeof v === 'object') this.tokenVault.set(k, v as StoredOAuthToken);
+      const storedVault = data.tokenVault;
+      if (storedVault && typeof storedVault === 'object' && storedVault.encrypted === true) {
+        if (storedVault.empty === true) {
+          this.tokenVault.clear();
+        } else {
+          const key = this.getTokenEncryptionKey();
+          if (!key) {
+            this.encryptedTokenVaultUnavailable = true;
+          } else {
+            const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(storedVault.iv, 'base64'));
+            decipher.setAuthTag(Buffer.from(storedVault.tag, 'base64'));
+            const plaintext = Buffer.concat([
+              decipher.update(Buffer.from(storedVault.ciphertext, 'base64')),
+              decipher.final(),
+            ]).toString('utf8');
+            const tokens = JSON.parse(plaintext) as Record<string, StoredOAuthToken>;
+            for (const [k, v] of Object.entries(tokens)) this.tokenVault.set(k, v);
+          }
+        }
+      } else if (storedVault && typeof storedVault === 'object') {
+        // Migrate legacy plaintext token records only when an encryption key is available.
+        const key = this.getTokenEncryptionKey();
+        if (key) {
+          for (const [k, v] of Object.entries(storedVault)) {
+            if (v && typeof v === 'object') this.tokenVault.set(k, v as StoredOAuthToken);
+          }
+          this.saveToDisk();
+        } else {
+          this.tokenVault.clear();
+          this.saveToDisk();
         }
       }
       this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
     } catch {
-      // Ignore corrupt WAL
+      // Ignore corrupt or undecryptable WAL data without exposing token material.
     }
   }
 
   public saveToDisk(): void {
-    if (!this.persistFilePath) return;
+    if (!this.persistFilePath || this.encryptedTokenVaultUnavailable) return;
     try {
       fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
       const nowIso = new Date().toISOString();
       const overridesObj: Record<string, OAuthClientOverride> = {};
       for (const [k, v] of this.clientOverrides.entries()) overridesObj[k] = v;
-      const tokensObj: Record<string, StoredOAuthToken> = {};
-      for (const [k, v] of this.tokenVault.entries()) tokensObj[k] = v;
-      const payload = {
-        saved_at: nowIso,
-        clientOverrides: overridesObj,
-        tokenVault: tokensObj,
-      };
-      fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
+      let tokenVault: Record<string, any>;
+      if (this.tokenVault.size === 0) {
+        tokenVault = { encrypted: true, empty: true };
+      } else {
+        const key = this.getTokenEncryptionKey();
+        if (!key) return;
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+        const plaintext = JSON.stringify(Object.fromEntries(this.tokenVault.entries()));
+        const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+        tokenVault = {
+          encrypted: true,
+          algorithm: 'aes-256-gcm',
+          iv: iv.toString('base64'),
+          tag: cipher.getAuthTag().toString('base64'),
+          ciphertext: ciphertext.toString('base64'),
+        };
+      }
+      const payload = { saved_at: nowIso, clientOverrides: overridesObj, tokenVault };
+      const tempPath = `${this.persistFilePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tempPath, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 });
+      fs.renameSync(tempPath, this.persistFilePath);
+      fs.chmodSync(this.persistFilePath, 0o600);
       this.lastSavedAt = nowIso;
     } catch {
-      // Non-fatal WAL write failure
+      // Non-fatal WAL write failure; tokens remain available only in process memory.
     }
   }
 
@@ -367,7 +425,7 @@ export class PluginOAuthManager {
         : '');
 
     const clientId = envClientId || override?.client_id || '';
-    const clientSecret = envClientSecret || override?.client_secret?.trim() || '';
+    const clientSecret = envClientSecret;
     const authUrl =
       override?.auth_url ||
       (pluginId === 'custom_oauth_connector' && env.OAUTH_PROVIDER_URL?.trim()) ||
@@ -405,7 +463,7 @@ export class PluginOAuthManager {
         } else {
           status = 'CONNECTED';
         }
-      } else if (clientConfigured) {
+      } else if (clientConfigured && Boolean(effective.clientSecret)) {
         status = 'NEEDS_AUTH';
       }
 
@@ -483,7 +541,6 @@ export class PluginOAuthManager {
 
     const override: OAuthClientOverride = {
       client_id: clientId,
-      client_secret: String(payload.client_secret || '').trim() || undefined,
       auth_url: payload.auth_url?.trim(),
       token_url: payload.token_url?.trim(),
       userinfo_url: payload.userinfo_url?.trim(),
@@ -540,12 +597,16 @@ export class PluginOAuthManager {
     }
 
     const redirectUri = this.getCallbackUri(requestOrigin, env);
-    if (!effective.clientId) {
+    if (!effective.clientId || !effective.clientSecret) {
+      const missingEnv = [
+        ...(!effective.clientId ? [effective.spec.client_id_env] : []),
+        ...(!effective.clientSecret ? [effective.spec.client_secret_env] : []),
+      ];
       return {
         ok: false,
         status: 412,
         code: 'OAUTH_CLIENT_NOT_CONFIGURED',
-        message: `尚未配置 ${effective.spec.name_zh} 的 Client ID（服务端环境变量 ${effective.spec.client_id_env}）。请先在 AI Studio Secrets 或由管理员登记 Client ID，并将下方回调地址写入第三方 OAuth 应用设置。`,
+        message: `尚未完整配置 ${effective.spec.name_zh} 的服务端 OAuth 凭据。缺少：${missingEnv.join(', ')}。请在部署平台的 Secrets 中注入凭据后重试。`,
         details: {
           redirect_uri: redirectUri,
           required_env: [effective.spec.client_id_env, effective.spec.client_secret_env],
