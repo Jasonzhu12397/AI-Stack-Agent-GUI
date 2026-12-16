@@ -25,10 +25,8 @@ func TestTargetClusterAgentLifecycle(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	agent.Start(ctx)
 
-		// Start is asynchronous; wait for the daemon lifecycle state.
 	deadline := time.Now().Add(2 * time.Second)
 	var telem map[string]interface{}
 	for {
@@ -41,11 +39,10 @@ func TestTargetClusterAgentLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if telem["role"] != 	if telem["role"] != "TARGET_CLUSTER_LIFECYCLE_AGENT" {
+	if telem["role"] != "TARGET_CLUSTER_LIFECYCLE_AGENT" {
 		t.Errorf("unexpected role: %v", telem["role"])
 	}
 
-	// Dispatch commands
 	out, err := agent.DispatchCommand("VERIFY_ETCD_QUORUM")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
