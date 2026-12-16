@@ -4132,6 +4132,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                           </div>
                         ) : host.lifecycle_state === 'local_inventory_only' ? (
                           <div className="text-[10px] text-amber-700 font-sans">Local inventory only</div>
+                        ) : host.lifecycle_state === 'simulation_seed' ? (
+                          <div className="text-[10px] text-amber-600 font-sans">Demo inventory · not Ironic</div>
                         ) : null}
                       </td>
                       <td className="py-3.5 px-3 text-slate-700">{host.boot_mac_address}</td>

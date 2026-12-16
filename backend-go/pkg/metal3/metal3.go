@@ -173,6 +173,7 @@ func (e *Engine) seed() {
 			UpgradeStatus:               "IDLE",
 			BootImage:                   bootImg,
 			ProvisioningProgressPercent: progPct,
+			LifecycleState:              "simulation_seed",
 			Hardware: map[string]interface{}{
 				"model":     "NVIDIA DGX H100 / Dell PowerEdge XE9680",
 				"cores":     128,
