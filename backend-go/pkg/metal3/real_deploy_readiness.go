@@ -87,7 +87,10 @@ func (e *Engine) CheckRealDeployReadiness(req *models.ClusterDeployRequest) *Rea
 	// image factory cannot have consumed a verified payload.
 	manifestPath := filepath.Join(offlineBundleRoot(), "staged-releases", "staged-release-manifest.json")
 	if raw, err := os.ReadFile(manifestPath); err != nil {
-		report.add("staged-assets", "离线资产", "Staged offline assets", "FAIL", "staged release manifest is missing: "+manifestPath)
+		// Deployment must not require the build-time binary staging tree: the
+		// published ISO already embeds kubeadm/kubelet/containerd. Staging is
+		// only needed to build a new image, so its absence is a warning here.
+		report.add("staged-assets", "离线资产", "Staged offline assets", "WARN", "staged release manifest is missing; image rebuilds are unavailable until Release Manager staging runs (deployment does not need it)")
 	} else {
 		var manifest stagedManifest
 		if err := json.Unmarshal(raw, &manifest); err != nil {
