@@ -3060,7 +3060,7 @@ func (s *Server) registerRoutes() {
 			writeError(w, http.StatusBadRequest, "Invalid deployment request: "+err.Error())
 			return
 		}
-		progress, err := s.Metal3.StartOmniDeployV2(&req)
+		progress, err := s.Metal3.StartOmniDeployAuto(&req)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

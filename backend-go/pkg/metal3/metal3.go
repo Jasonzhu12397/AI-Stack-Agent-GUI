@@ -33,6 +33,7 @@ type Engine struct {
 	omniRequest     models.OmniDeployRequest
 	omniHosts       []string
 	omniMode        string
+	omniAutoRunning bool
 	EphPodAgent     *ephnode.EphNodeAgent
 	TargetPodAgent  *target.TargetClusterAgent
 	CNIManager      *cni.Manager
