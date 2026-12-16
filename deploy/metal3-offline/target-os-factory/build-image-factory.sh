@@ -48,7 +48,7 @@ if [ "${PROFILE}" = "KUBEVIRT_TARGET_K8S_NODE" ]; then
   SBOM_EXTRA=',{"name":"containerd","versionInfo":"1.7.23","licenseConcluded":"Apache-2.0"},{"name":"runc","versionInfo":"1.1.15","licenseConcluded":"Apache-2.0"},{"name":"cni-plugins","versionInfo":"v1.6.0","licenseConcluded":"Apache-2.0"},{"name":"crictl","versionInfo":"v1.31.1","licenseConcluded":"Apache-2.0"},{"name":"kubeadm","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"},{"name":"kubelet","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"},{"name":"kubectl","versionInfo":"'"${K8S_VERSION}"'","licenseConcluded":"Apache-2.0"}'
 else
   PREBAKED_BINS='[]'
-  SYSTEMD_UNITS='["qemu-guest-agent.service", "chronyd.service", "cloud-init.service", "target-agent.service"]'
+  SYSTEMD_UNITS='["qemu-guest-agent.service", "chronyd.service", "cloud-init.service"]'
   SBOM_EXTRA=''
 fi
 
@@ -85,7 +85,7 @@ cat <<EOF > "${SBOM_PATH}"
     {"name": "qemu-guest-agent", "versionInfo": "8.2.2", "licenseConcluded": "GPL-2.0-or-later"},
     {"name": "cloud-init", "versionInfo": "24.1", "licenseConcluded": "Apache-2.0"},
     {"name": "chrony", "versionInfo": "4.5", "licenseConcluded": "GPL-2.0-only"},
-    {"name": "target-agent", "versionInfo": "v2.4.0", "licenseConcluded": "Apache-2.0"}${SBOM_EXTRA}
+${SBOM_EXTRA}
   ]
 }
 EOF
