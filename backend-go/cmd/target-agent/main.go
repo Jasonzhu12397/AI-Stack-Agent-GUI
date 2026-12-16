@@ -20,35 +20,38 @@ func main() {
 
 	podName := os.Getenv("POD_NAME")
 	if podName == "" {
-		podName = "capm3-target-agent-pod-9c44ab"
+		log.Fatal("POD_NAME is required; refusing to start with a synthetic identity")
 	}
 	namespace := os.Getenv("POD_NAMESPACE")
 	if namespace == "" {
-		namespace = "capi-system"
+		log.Fatal("POD_NAMESPACE is required")
 	}
 	nodeName := os.Getenv("NODE_NAME")
 	if nodeName == "" {
-		nodeName = "edge-cp-01"
+		log.Fatal("NODE_NAME is required")
 	}
 	coordURL := os.Getenv("COORDINATOR_URL")
 	if coordURL == "" {
-		coordURL = "http://10.240.10.20:9090"
+		log.Fatal("COORDINATOR_URL is required")
 	}
 	nodePool := os.Getenv("NODE_POOL")
-	if nodePool == "" {
-		nodePool = "pool1-vnf-vm,pool2-cnf-pod"
-	}
 	chronyUpstream := os.Getenv("CHRONYD_UPSTREAM")
-	if chronyUpstream == "" {
-		chronyUpstream = "10.240.10.20"
-	}
 	probePort := 8082
 
+	agentID := os.Getenv("AGENT_ID")
+		if agentID == "" {
+			log.Fatal("AGENT_ID is required; refusing to use a shared hard-coded identity")
+		}
+		clusterID := os.Getenv("AGENT_CLUSTER_ID")
+		if clusterID == "" {
+			log.Fatal("AGENT_CLUSTER_ID is required")
+		}
 	cfg := target.AgentConfig{
-		AgentID:           "agent-target-cluster-02",
+		AgentID:           agentID,
 		PodName:           podName,
 		Namespace:         namespace,
 		NodeName:          nodeName,
+		ClusterID:         clusterID,
 		KubeconfigPath:    "/etc/kubernetes/admin.conf",
 		MultusConfigPath:  "/etc/cni/net.d/00-multus.conf",
 		ProbePort:         probePort,
