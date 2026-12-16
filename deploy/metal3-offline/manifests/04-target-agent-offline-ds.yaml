@@ -18,6 +18,12 @@ spec:
         app.kubernetes.io/runtime: python-3.12
         metal3.io/offline: "true"
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       serviceAccountName: capm3-target-agent-sa
@@ -109,9 +115,6 @@ spec:
           securityContext:
             privileged: true
             readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: 10001
-            runAsGroup: 10001
             capabilities:
               add: ["NET_ADMIN", "SYS_ADMIN", "IPC_LOCK"]
           volumeMounts:
@@ -133,7 +136,7 @@ spec:
         - name: agent-mtls
           secret:
             secretName: target-agent-mtls
-            defaultMode: 0400
+            defaultMode: 0440
         - name: source-kubeconfig
           secret:
             secretName: target-agent-source-kubeconfig
