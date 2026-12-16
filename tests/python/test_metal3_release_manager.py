@@ -119,6 +119,10 @@ def test_plan_rejects_kubernetes_minor_without_verified_capi_matrix() -> None:
             "bmo": {"0.14", "0.13"},
             "ironic": {"39.0", "38.0", "37.0"},
         },
+    ), patch.object(
+        manager,
+        "get_capi_k8s_matrix",
+        return_value={},
     ):
         with pytest.raises(manager.ReleaseError, match="no verified Kubernetes"):
             manager.make_plan(_args(kubernetes="v1.38.0"))
