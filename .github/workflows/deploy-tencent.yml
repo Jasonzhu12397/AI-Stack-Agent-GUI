@@ -31,7 +31,7 @@ jobs:
           METAL3_GITHUB_TOKEN: ${{ secrets.METAL3_GITHUB_TOKEN }}
         run: |
           if [ -n "${METAL3_GITHUB_TOKEN}" ]; then
-            ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }}               "grep -q '^METAL3_GITHUB_TOKEN=' /etc/aiagent-v2.env 2>/dev/null || echo 'METAL3_GITHUB_TOKEN=${METAL3_GITHUB_TOKEN}' >> /etc/aiagent-v2.env"
+            ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }}               "sed -i '/^METAL3_GITHUB_TOKEN=/d' /etc/aiagent-v2.env; echo 'METAL3_GITHUB_TOKEN=${METAL3_GITHUB_TOKEN}' >> /etc/aiagent-v2.env; systemctl restart aiagent-v2.service"
           fi
 
       - name: Upload and restart
