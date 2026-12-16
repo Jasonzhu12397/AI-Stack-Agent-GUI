@@ -388,6 +388,24 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         for component in ("ipam", "bmo"):
             if version_minor(selected[component]) not in support_windows[component]:
                 raise ReleaseError(f"{component.upper()} {selected[component]} is outside the upstream supported window")  # noqa: E501
+    active_lock = json.loads((BUNDLE / "release-lock.json").read_text(encoding="utf-8"))
+    binary_entries = [dict(item) for item in active_lock.get("binaries", [])]
+    for binary in binary_entries:
+        name = binary.get("name")
+        if name in {"kubeadm", "kubelet", "kubectl"}:
+            binary["version"] = k8s
+            binary["transit_source"] = (
+                f"https://dl.k8s.io/release/{k8s}/bin/linux/amd64/{name}"
+            )
+        elif name == "clusterctl":
+            binary["version"] = selected["capi"]
+            binary["transit_source"] = (
+                f"https://github.com/kubernetes-sigs/cluster-api/releases/download/"
+                f"{selected['capi']}/clusterctl-linux-amd64"
+            )
+        binary["sha256_expected"] = ""
+        binary["sha256_mode"] = "upstream-checksum-required"
+
     return {
         "schema_version": "metal3.release-lock-candidate/v1",
         "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}",
@@ -400,6 +418,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "ipam_version": selected["ipam"],
         "bmo_version": selected["bmo"],
         "ironic_version": selected["ironic"],
+        "binaries": binary_entries,
         "compatibility": {
             "status": "POLICY_VALIDATED_NOT_E2E_TESTED",
             "kubernetes_minor": k8s_minor,
