@@ -217,6 +217,20 @@ export class UserAuthService {
           }
         }
       }
+      if (Array.isArray(data.otps)) {
+        for (const otp of data.otps as PendingOtpRecord[]) {
+          if (otp?.identifier && otp.expires_at > now && otp.attempts < 5) this.otps.set(otp.identifier, otp);
+        }
+      }
+      if (Array.isArray(data.login_attempts)) {
+        for (const entry of data.login_attempts as Array<[string, LoginAttemptRecord]>) {
+          if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+          const record = entry[1];
+          if (record && Number.isFinite(record.failures) && Number.isFinite(record.locked_until) && (record.failures > 0 || record.locked_until > now)) {
+            this.attempts.set(entry[0], record);
+          }
+        }
+      }
       this.lastSavedAt = typeof data.saved_at === 'string' ? data.saved_at : new Date().toISOString();
     } catch {
       // Ignore corrupt WAL
@@ -233,6 +247,8 @@ export class UserAuthService {
         saved_at: nowIso,
         accounts: Array.from(this.accounts.values()),
         sessions: Array.from(this.sessions.values()).filter((s) => s.expires_at > nowMs),
+        otps: Array.from(this.otps.values()).filter((otp) => otp.expires_at > nowMs && otp.attempts < 5),
+        login_attempts: Array.from(this.attempts.entries()).filter(([, attempt]) => attempt.failures > 0 || attempt.locked_until > nowMs),
       };
       fs.writeFileSync(this.persistFilePath, JSON.stringify(payload, null, 2), 'utf-8');
       this.lastSavedAt = nowIso;
@@ -378,6 +394,7 @@ export class UserAuthService {
       expires_at: now + 5 * 60_000,
       attempts: 0,
     });
+    this.saveToDisk();
 
     const env = opts.env || process.env;
     const webhookRaw = parsed.type === 'phone' ? env.AUTH_SMS_WEBHOOK_URL?.trim() : env.AUTH_EMAIL_WEBHOOK_URL?.trim();
@@ -438,19 +455,23 @@ export class UserAuthService {
     }
     if (rec.expires_at <= Date.now()) {
       this.otps.delete(identifier);
+      this.saveToDisk();
       return { ok: false, status: 400, code: 'OTP_EXPIRED', message: '验证码已过期，请重新发送。' };
     }
     if (rec.attempts >= 5) {
       this.otps.delete(identifier);
+      this.saveToDisk();
       return { ok: false, status: 429, code: 'OTP_LOCKED', message: '验证码错误次数过多，请重新获取。' };
     }
     const candidateDigest = hashOtp(rec.salt, String(code || '').trim());
     const ok = crypto.timingSafeEqual(Buffer.from(candidateDigest, 'hex'), Buffer.from(rec.code_digest, 'hex'));
     if (!ok) {
       rec.attempts += 1;
+      this.saveToDisk();
       return { ok: false, status: 401, code: 'OTP_INVALID', message: '验证码不正确。' };
     }
     this.otps.delete(identifier);
+    this.saveToDisk();
     return { ok: true };
   }
 
@@ -592,6 +613,7 @@ export class UserAuthService {
         failures: nextFailures,
         locked_until: nextFailures >= 5 ? now + 5 * 60_000 : 0,
       });
+      this.saveToDisk();
       return { ok: false, status: 401, code: 'INVALID_CREDENTIALS', message: '账号或密码错误。' };
     }
 
