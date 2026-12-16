@@ -1834,6 +1834,8 @@ apiRouter.delete('/plugins/:id/oauth/token', (req: Request, res: Response) => {
 apiRouter.get(['/plugins/oauth/callback', '/plugins/oauth/callback/'], async (req: Request, res: Response) => {
   const result = await globalPluginOAuthManager.handleCallback({
     code: req.query.code as string | undefined,
+    authCode: req.query.authCode as string | undefined,
+    auth_code: req.query.auth_code as string | undefined,
     state: req.query.state as string | undefined,
     error: req.query.error as string | undefined,
     error_description: req.query.error_description as string | undefined,
