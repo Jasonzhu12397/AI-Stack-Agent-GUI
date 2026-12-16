@@ -126,3 +126,23 @@ def test_plan_rejects_kubernetes_minor_without_verified_capi_matrix() -> None:
     ):
         with pytest.raises(manager.ReleaseError, match="no verified Kubernetes"):
             manager.make_plan(_args(kubernetes="v1.38.0"))
+
+
+def test_capi_compatibility_parser_reads_upstream_version_matrix() -> None:
+    document = """
+    <table>
+      <tr><th></th><th>v1.14</th><th>v1.15</th></tr>
+      <tr><td>Kubernetes v1.37</td><td>✓ &gt;= v1.14.1</td><td>✓</td></tr>
+      <tr><td>Kubernetes v1.36</td><td>✓</td><td>✓</td></tr>
+    </table>
+    """
+    with patch.object(
+        manager.urllib.request,
+        "urlopen",
+        return_value=io.BytesIO(document.encode()),
+    ):
+        matrix = manager.get_capi_k8s_matrix()
+
+    assert matrix["1.37"]["1.14"] == "v1.14.1"
+    assert matrix["1.37"]["1.15"] == "v1.15.0"
+    assert matrix["1.36"]["1.14"] == "v1.14.0"
