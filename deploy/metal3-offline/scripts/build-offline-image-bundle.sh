@@ -11,7 +11,7 @@ REGCTL="${ROOT}/deploy/metal3-offline/k8s-bins/regctl"
 mkdir -p "${IMAGE_DIR}"
 python3 - "${MANIFEST}" > /tmp/metal3-images.tsv <<'PY'
 import json, sys
-for item in json.load(open(sys.argv[1]).get("images", [])):
+for item in json.load(open(sys.argv[1])).get("images", []):
     print("\t".join([item["name"], item["image"], item.get("source_image", ""), item["tarball"]]))
 PY
 while IFS=$'\t' read -r name image source tarball; do
