@@ -7,9 +7,27 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
-K8S_VERSION="${K8S_VERSION:-v1.31.2}"
-CLUSTERCTL_VERSION="${CLUSTERCTL_VERSION:-v1.8.4}"
+ACTIVE_RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
+RELEASE_LOCK="${RELEASE_LOCK_FILE:-${ACTIVE_RELEASE_LOCK}}"
+if [ ! -s "${RELEASE_LOCK}" ]; then
+  RELEASE_LOCK="${ACTIVE_RELEASE_LOCK}"
+fi
+LOCK_VERSIONS="$(python3 - "${RELEASE_LOCK}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    lock = json.load(stream)
+print(lock["kubernetes_version"])
+print(lock["cluster_api_version"])
+PY
+)"
+mapfile -t LOCK_VERSION_VALUES <<< "${LOCK_VERSIONS}"
+LOCK_K8S_VERSION="${LOCK_VERSION_VALUES[0]}"
+LOCK_CLUSTERCTL_VERSION="${LOCK_VERSION_VALUES[1]}"
+K8S_VERSION="${K8S_VERSION:-${LOCK_K8S_VERSION}}"
+CLUSTERCTL_VERSION="${CLUSTERCTL_VERSION:-${LOCK_CLUSTERCTL_VERSION}}"
+[ "${K8S_VERSION}" = "${LOCK_K8S_VERSION}" ] || { echo "[ERROR] K8S_VERSION must match selected release lock." >&2; exit 1; }
+[ "${CLUSTERCTL_VERSION}" = "${LOCK_CLUSTERCTL_VERSION}" ] || { echo "[ERROR] CLUSTERCTL_VERSION must match selected release lock." >&2; exit 1; }
 BIN_OUT="${BUNDLE_ROOT}/k8s-bins"
 
 mkdir -p "${BIN_OUT}"
