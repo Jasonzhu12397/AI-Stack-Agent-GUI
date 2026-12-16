@@ -521,8 +521,11 @@ def _ensure_target_kubeconfig(payload: dict[str, Any]) -> str:
             raise CapiPivotError("CAPI_PIVOT_TARGET_KUBECONFIG_MISSING")
         return str(configured_path)
 
-    secret_name = payload.get("target_kubeconfig_secret") or os.environ.get(
-        "CAPI_PIVOT_TARGET_KUBECONFIG_SECRET"
+    cluster_name = payload.get("cluster_name")
+    secret_name = (
+        payload.get("target_kubeconfig_secret")
+        or os.environ.get("CAPI_PIVOT_TARGET_KUBECONFIG_SECRET")
+        or (f"{cluster_name}-kubeconfig" if isinstance(cluster_name, str) else None)
     )
     namespace = payload.get("namespace") or os.environ.get(
         "CAPI_PIVOT_TARGET_KUBECONFIG_SECRET_NAMESPACE"
