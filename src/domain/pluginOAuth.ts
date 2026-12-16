@@ -203,7 +203,18 @@ function isBlockedPrivateHostname(hostname: string): boolean {
   ) {
     return true;
   }
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^169\.254\./.test(lower)) {
+  const normalized = lower.replace(/^\[|\]$/g, '');
+  if (normalized.includes(':')) {
+    if (
+      normalized === '::' ||
+      normalized === '::1' ||
+      /^f[cd][0-9a-f]{2}:/i.test(normalized) ||
+      /^fe[89ab][0-9a-f]:/i.test(normalized) ||
+      /^ff[0-9a-f]{2}:/i.test(normalized) ||
+      /^::ffff:(127|10|192\.168|169\.254)\./i.test(normalized)
+    ) return true;
+  }
+  if (/^(0|10|127)\./.test(normalized) || /^192\.168\./.test(normalized) || /^169\.254\./.test(normalized) || /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(normalized) || /^198\.(1[89])\./.test(normalized) || /^224\./.test(normalized) || /^240\./.test(normalized)) {
     return true;
   }
   const m172 = /^172\.(\d+)\./.exec(lower);
@@ -219,6 +230,9 @@ export function validateExternalHttpsUrl(raw: string): { valid: true; url: URL }
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') {
       return { valid: false, reason: 'OAuth provider endpoints must use HTTPS.' };
+    }
+    if (parsed.username || parsed.password || parsed.hash) {
+      return { valid: false, reason: 'OAuth provider URLs must not contain credentials or fragments.' };
     }
     if (isBlockedPrivateHostname(parsed.hostname)) {
       return { valid: false, reason: `Blocked loopback or private host '${parsed.hostname}'.` };
@@ -369,7 +383,7 @@ export class PluginOAuthManager {
   }
 
   public saveToDisk(): void {
-    if (!this.persistFilePath || (this.encryptedTokenVaultUnavailable && !this.opaqueEncryptedTokenVault)) return;
+    if (!this.persistFilePath || this.tokenVaultLockedReason === 'DATA_INVALID' || (this.encryptedTokenVaultUnavailable && !this.opaqueEncryptedTokenVault)) return;
     try {
       fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
       const nowIso = new Date().toISOString();
