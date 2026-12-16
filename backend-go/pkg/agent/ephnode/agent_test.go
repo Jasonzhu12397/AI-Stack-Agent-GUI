@@ -13,6 +13,7 @@ func TestEphNodeAgentLifecycle(t *testing.T) {
 		PodName:           "test-pod-eph",
 		Namespace:         "metal3-test",
 		NodeName:          "test-node-01",
+		IronicEndpoint:    "http://127.0.0.1:6385/v1",
 		ProbePort:         18081,
 		HeartbeatInterval: 100 * time.Millisecond,
 	}
@@ -36,21 +37,9 @@ func TestEphNodeAgentLifecycle(t *testing.T) {
 		t.Errorf("expected status ONLINE, got: %v", telem["status"])
 	}
 
-	// Dispatch commands
-	out, err := agent.DispatchCommand("INSPECT_INVENTORY")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "15 BareMetalHosts verified") {
-		t.Errorf("unexpected command output: %s", out)
-	}
-
-	out, err = agent.DispatchCommand("TRIGGER_CP01_BOOT")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "VirtualMedia ISO attached") {
-		t.Errorf("unexpected command output: %s", out)
+	// The Go Agent is a disabled legacy entry point; live operations use the Python task/lease Agent.
+	if _, err := agent.DispatchCommand("INSPECT_INVENTORY"); err == nil || !strings.Contains(err.Error(), "LEGACY_EPH_OPERATION_UNSUPPORTED") {
+		t.Fatalf("expected legacy operation to be rejected, got: %v", err)
 	}
 
 	agent.Stop()
