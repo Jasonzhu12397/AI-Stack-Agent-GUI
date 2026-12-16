@@ -51,7 +51,7 @@ jobs:
           stage = pathlib.Path("deploy/metal3-offline/staged-releases")
           stage.mkdir(parents=True, exist_ok=True)
           args = [
-              "tools/metal3_release_manager.py", "plan",
+              sys.executable, "tools/metal3_release_manager.py", "plan",
               "--kubernetes", lock["kubernetes_version"],
               "--capi", lock["cluster_api_version"],
               "--capm3", lock["metal3_capm3_version"],
@@ -62,8 +62,8 @@ jobs:
               "--output", str(stage / "release-lock.candidate.json"),
           ]
           subprocess.run(args, check=True)
-          subprocess.run(["tools/metal3_release_manager.py", "stage", "--plan", str(stage / "release-lock.candidate.json"), "--output", str(stage)], check=True)
-          subprocess.run(["tools/metal3_release_manager.py", "verify", "--manifest", str(stage / "staged-release-manifest.json")], check=True)
+          subprocess.run([sys.executable, "tools/metal3_release_manager.py", "stage", "--plan", str(stage / "release-lock.candidate.json"), "--output", str(stage)], check=True)
+          subprocess.run([sys.executable, "tools/metal3_release_manager.py", "verify", "--manifest", str(stage / "staged-release-manifest.json")], check=True)
           STAGE
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
         run: |
