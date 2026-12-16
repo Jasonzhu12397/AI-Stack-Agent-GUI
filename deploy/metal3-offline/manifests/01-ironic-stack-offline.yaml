@@ -44,7 +44,7 @@ spec:
         - operator: Exists
       containers:
         - name: ironic
-          image: registry.metal3.local:5000/metal3-io/ironic:26.1.0-offline
+          image: registry.metal3.local:5000/metal3-io/ironic:__IRONIC_VERSION__
           imagePullPolicy: Never
           envFrom:
             - configMapRef:
