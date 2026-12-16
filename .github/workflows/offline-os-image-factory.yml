@@ -161,7 +161,7 @@ jobs:
           printf '%s\n' "$TENCENT_SSH_KEY" > ~/.ssh/publish_rsa
           chmod 600 ~/.ssh/publish_rsa
           ssh-keyscan -H "$TENCENT_HOST" >> ~/.ssh/known_hosts
-          ISO=$(ls dist-offline/eph-live-os/*.iso | head -1)
+          ISO=$(ls dist-offline/eph-live-os/eph-live-os-*.iso | head -1)
           NAME=$(basename "$ISO")
           SHA256=$(sha256sum "$ISO" | awk '{print $1}')
           SIZE=$(stat -c%s "$ISO")

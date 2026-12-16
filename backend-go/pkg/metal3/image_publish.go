@@ -252,16 +252,28 @@ func extractISOFromZip(zipPath string) (string, string, int64, error) {
 		return "", "", 0, err
 	}
 	defer reader.Close()
+	type candidate struct {
+		path string
+		sha  string
+		size int64
+		name string
+	}
+	var best *candidate
+	temps := make([]string, 0)
+	defer func() {
+		for _, path := range temps {
+			_ = os.Remove(path)
+		}
+	}()
 	for _, file := range reader.File {
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		name := strings.ToLower(file.Name)
-		if !strings.HasSuffix(name, ".iso") {
+		if !strings.HasSuffix(strings.ToLower(file.Name), ".iso") {
 			continue
 		}
 		if file.UncompressedSize64 > 4<<30 {
-			return "", "", 0, fmt.Errorf("ISO entry %s exceeds the 4 GiB limit", file.Name)
+			continue
 		}
 		src, err := file.Open()
 		if err != nil {
@@ -282,11 +294,29 @@ func extractISOFromZip(zipPath string) (string, string, int64, error) {
 		}
 		if size < 50*1024*1024 {
 			os.Remove(tmp.Name())
-			return "", "", 0, fmt.Errorf("extracted ISO is only %d bytes; refusing to publish an invalid artifact", size)
+			continue
 		}
-		return tmp.Name(), hex.EncodeToString(hasher.Sum(nil)), size, nil
+		temps = append(temps, tmp.Name())
+		item := &candidate{path: tmp.Name(), sha: hex.EncodeToString(hasher.Sum(nil)), size: size, name: filepath.Base(file.Name)}
+		// Build artifacts may also contain small helper ISOs (for example a
+		// cloud-init seed). Prefer the named EPH live image, otherwise the
+		// largest real ISO.
+		if best == nil || (strings.Contains(strings.ToLower(item.name), "eph-live-os") && !strings.Contains(strings.ToLower(best.name), "eph-live-os")) || (strings.Contains(strings.ToLower(item.name), "eph-live-os") == strings.Contains(strings.ToLower(best.name), "eph-live-os") && item.size > best.size) {
+			best = item
+		}
 	}
-	return "", "", 0, fmt.Errorf("artifact contains no .iso file")
+	if best == nil {
+		return "", "", 0, fmt.Errorf("artifact contains no .iso file of at least 50 MiB")
+	}
+	// Remove only the non-selected candidates; the selected file is returned.
+	kept := best.path
+	for _, path := range temps {
+		if path != kept {
+			_ = os.Remove(path)
+		}
+	}
+	temps = nil
+	return best.path, best.sha, best.size, nil
 }
 
 func copyPublishedFile(src, dst string) error {

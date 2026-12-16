@@ -53,7 +53,7 @@ func TestExtractISOFromZipRejectsTinyISO(t *testing.T) {
 	if err := out.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := extractISOFromZip(path); err == nil || !strings.Contains(err.Error(), "only") {
+	if _, _, _, err := extractISOFromZip(path); err == nil || !strings.Contains(err.Error(), "at least 50") {
 		t.Fatalf("expected a tiny ISO rejection, got %v", err)
 	}
 }
