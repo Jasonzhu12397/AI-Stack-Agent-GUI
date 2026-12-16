@@ -383,14 +383,14 @@ export class PluginOAuthManager {
   }
 
   public saveToDisk(): void {
-    if (!this.persistFilePath || this.tokenVaultLockedReason === 'DATA_INVALID' || (this.encryptedTokenVaultUnavailable && !this.opaqueEncryptedTokenVault)) return;
+    if (!this.persistFilePath || (this.tokenVaultLockedReason && !this.opaqueEncryptedTokenVault)) return;
     try {
       fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
       const nowIso = new Date().toISOString();
       const overridesObj: Record<string, OAuthClientOverride> = {};
       for (const [k, v] of this.clientOverrides.entries()) overridesObj[k] = v;
       let tokenVault: Record<string, any>;
-      if (this.encryptedTokenVaultUnavailable && this.opaqueEncryptedTokenVault) {
+      if (this.tokenVaultLockedReason && this.opaqueEncryptedTokenVault) {
         tokenVault = this.opaqueEncryptedTokenVault;
       } else if (this.tokenVault.size === 0) {
         tokenVault = { encrypted: true, empty: true };
@@ -1324,8 +1324,8 @@ export class PluginOAuthManager {
       return {
         ok: false,
         status: 412,
-        code: 'OAUTH_TOKEN_ENCRYPTION_KEY_MISSING',
-        message: 'GitHub PAT persistence requires OAUTH_TOKEN_ENCRYPTION_KEY on the server.',
+        code: this.tokenVaultLockedReason ? 'OAUTH_TOKEN_VAULT_LOCKED' : 'OAUTH_TOKEN_ENCRYPTION_KEY_MISSING',
+        message: this.tokenVaultLockedReason ? 'OAuth token vault is locked. Restore the original encryption key before writing new credentials.' : 'GitHub PAT persistence requires OAUTH_TOKEN_ENCRYPTION_KEY on the server.',
       };
     }
 
