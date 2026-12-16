@@ -9,12 +9,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 BUNDLE_ROOT="${REPO_ROOT}/deploy/metal3-offline"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/target-node-os}"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${BUNDLE_ROOT}/release-lock.json}"
+K8S_VERSION="$(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    print(json.load(stream)["kubernetes_version"])
+PY
+)"
 
 mkdir -p "${OUT_DIR}"
-bash "${SCRIPT_DIR}/prepare-prebaked-k8s-binaries.sh"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE}" bash "${SCRIPT_DIR}/prepare-prebaked-k8s-binaries.sh"
 
 for role in control-plane pool1 pool2; do
-  img_tag="registry.metal3.local:5000/metal3/target-node-os-${role}:v1.31.2"
+  img_tag="registry.metal3.local:5000/metal3/target-node-os-${role}:${K8S_VERSION}"
   meta_path="${OUT_DIR}/target-node-os-${role}.metadata.json"
   echo "[Target Bare-Metal OS Builder] Staging metadata & CAPI offline layout for role=${role}..."
   cat <<EOF > "${meta_path}"
@@ -23,7 +31,7 @@ for role in control-plane pool1 pool2; do
   "profile": "TARGET_BAREMETAL_OS",
   "distro": "ubuntu-24.04",
   "role": "${role}",
-  "k8s_version": "v1.31.2",
+  "k8s_version": "${K8S_VERSION}",
   "format": "qcow2",
   "image": "${img_tag}",
   "runtime_package_install_allowed": false,
