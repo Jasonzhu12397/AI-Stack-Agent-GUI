@@ -226,12 +226,14 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [newClusterName, setNewClusterName] = useState<string>('ai-superpod-h100-cluster-02');
   const [newClusterK8sVer, setNewClusterK8sVer] = useState<string>('v1.35.0');
   const [newClusterCNI, setNewClusterCNI] = useState<string>('Multus + Calico + OVS-DPDK + Multi-SR-IOV/DPDK');
-  const [newClusterBootImage, setNewClusterBootImage] = useState<string>('ubuntu-24.04-metal3-master-prebaked.qcow2');
+  const [newClusterBootImage, setNewClusterBootImage] = useState<string>('');
   const [useSystemDefaultNetwork, setUseSystemDefaultNetwork] = useState<boolean>(false);
   const [newClusterMasters, setNewClusterMasters] = useState<number>(3);
-  const [newClusterWorkers, setNewClusterWorkers] = useState<number>(32);
-  const [newClusterGpuNodes, setNewClusterGpuNodes] = useState<number>(32);
+  const [newClusterWorkers, setNewClusterWorkers] = useState<number>(4);
+  const [newClusterGpuNodes, setNewClusterGpuNodes] = useState<number>(0);
+  const [newClusterHostNames, setNewClusterHostNames] = useState<string[]>([]);
   const [deployingCluster, setDeployingCluster] = useState<boolean>(false);
+  const [deployClusterError, setDeployClusterError] = useState<string>('');
   const [selectedClusterId, setSelectedClusterId] = useState<string>('');
 
   // Elastic Scaling Modal
@@ -1783,15 +1785,18 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const handleCreateCluster = async (e: React.FormEvent) => {
     e.preventDefault();
     setDeployingCluster(true);
+    setDeployClusterError('');
     try {
       const res = await safeJsonFetch('/api/v1/metal3/clusters', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: newClusterName,
+          kubernetes_version: newClusterK8sVer,
           k8s_version: newClusterK8sVer,
           cni: newClusterCNI,
-          boot_image: newClusterBootImage,
+          image_url: newClusterBootImage.trim(),
+          selected_host_names: newClusterHostNames,
           use_system_default_network: useSystemDefaultNetwork,
           gpu_operator: 'NVIDIA GPU Operator v24.6.0 (CUDA 12.4 + FabricManager)',
           scale: {
@@ -1808,7 +1813,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         fetchMetal3Data();
         setActiveSubTab('cluster');
       }
-    } catch (err) {
+    } catch (err: any) {
+      setDeployClusterError(err?.message || String(err));
       console.error('Failed to create target cluster:', err);
     } finally {
       setDeployingCluster(false);
@@ -3936,6 +3942,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                       </span>
                     )}
                   </div>
+                  {activeCluster.error && (
+                    <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 font-mono break-all">
+                      {activeCluster.error}
+                    </div>
+                  )}
                   <p className="text-xs text-slate-500 mt-1">
                     API Endpoint:{' '}
                     <span className="text-slate-900 font-mono font-medium">{activeCluster.api_endpoint}</span> |{' '}
@@ -3946,6 +3957,11 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     ) : null}
                     {language === 'zh' ? '由 eph-node 智能体自动拉起并管控' : 'Orchestrated via Eph-Node Agent'}
                   </p>
+                  {Array.isArray((activeCluster as any).selected_hosts) && (activeCluster as any).selected_hosts.length > 0 && (
+                    <p className="text-[10px] text-slate-500 mt-1 font-mono break-all">
+                      Selected BMH: {(activeCluster as any).selected_hosts.join(', ')}
+                    </p>
+                  )}
                 </div>
 
                 {/* Operations Bar: Elastic Scaling, Rolling Upgrade, CAPI Pivot */}
@@ -8203,24 +8219,55 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {language === 'zh' ? '裸机 OS 黄金镜像 (预置 kubeadm / kubelet)' : 'Bare-Metal OS Image (Pre-baked kubeadm / kubelet)'}
                 </label>
-                <select
+                <input
+                  type="text"
                   value={newClusterBootImage}
                   onChange={(e) => setNewClusterBootImage(e.target.value)}
+                  placeholder={language === 'zh' ? 'https://.../node-os-v1.35.0.qcow2（留空则使用 METAL3_DEFAULT_IMAGE_URL）' : 'https://.../node-os-v1.35.0.qcow2 (blank uses METAL3_DEFAULT_IMAGE_URL)'}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono focus:outline-none focus:border-[#00A971] focus:bg-white"
-                >
-                  {(imagesOverview?.items || [])
-                    .filter((img) => img.category === 'K8S_NODE_OS')
-                    .map((img) => (
-                      <option key={img.id} value={img.name}>
-                        {img.name} ({img.version} · {img.k8s_version || 'v1.35.0'})
-                      </option>
-                    ))}
-                  {!(imagesOverview?.items || []).some((img) => img.category === 'K8S_NODE_OS') && (
-                    <option value="ubuntu-24.04-metal3-master-prebaked.qcow2">
-                      ubuntu-24.04-metal3-master-prebaked.qcow2
-                    </option>
+                />
+                <span className="text-[10px] text-slate-500">
+                  {language === 'zh'
+                    ? 'Ironic 的 image_source 必须是 HTTP(S) 地址；镜像名不能直接用于 provision。'
+                    : 'Ironic image_source must be an HTTP(S) URL; a bare filename cannot provision a node.'}
+                </span>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {language === 'zh' ? '选择 BareMetalHost（留空则按库存顺序自动选取）' : 'Select BareMetalHosts (blank auto-selects from inventory order)'}
+                  </label>
+                  <span className="text-[10px] font-mono text-slate-500">
+                    {newClusterHostNames.length}/{Number(newClusterMasters) + Number(newClusterWorkers) + Number(newClusterGpuNodes)} selected
+                  </span>
+                </div>
+                <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg bg-slate-50 divide-y divide-slate-200">
+                  {hosts.length === 0 && (
+                    <div className="p-2.5 text-[11px] text-amber-700">No BareMetalHost enrolled.</div>
                   )}
-                </select>
+                  {hosts.map((host) => {
+                    const checked = newClusterHostNames.includes(host.name);
+                    return (
+                      <label key={host.name} className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] cursor-pointer hover:bg-white">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setNewClusterHostNames((prev) =>
+                              e.target.checked ? [...prev, host.name] : prev.filter((name) => name !== host.name),
+                            );
+                          }}
+                          className="rounded border-slate-300 text-[#00A971]"
+                        />
+                        <span className="font-mono text-slate-900">{host.name}</span>
+                        <span className="text-slate-500">
+                          {host.ironic_node_uuid ? 'Ironic enrolled' : 'Not Ironic'} · {host.bmc_address || 'no BMC'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="bg-sky-50/70 border border-sky-200 rounded-lg p-3 space-y-2 text-[11px]">
@@ -8278,6 +8325,12 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 <div>{t.pipelineStep3}</div>
                 <div>{t.pipelineStep4}</div>
               </div>
+
+              {deployClusterError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 font-mono break-all">
+                  {deployClusterError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button

@@ -430,8 +430,27 @@ type TargetCluster struct {
 	ProgressPercent   int                  `json:"progress_percent"`
 	CurrentStage      string               `json:"current_stage"`
 	APIEndpoint       string               `json:"api_endpoint"`
+	ImageURL          string               `json:"image_url,omitempty"`
+	SelectedHosts     []string             `json:"selected_hosts,omitempty"`
+	Error             string               `json:"error,omitempty"`
 	Stages            []TargetClusterStage `json:"stages"`
 	CreatedAt         time.Time            `json:"created_at"`
+	StartedAt         time.Time            `json:"started_at,omitempty"`
+	CompletedAt       *time.Time           `json:"completed_at,omitempty"`
+}
+
+// ClusterDeployRequest is the direct Metal3 deployment contract. Unlike the Omni
+// wizard it selects BareMetalHosts up front and drives Ironic per host.
+type ClusterDeployRequest struct {
+	Name              string   `json:"name"`
+	K8sVersion        string   `json:"k8s_version"`
+	CNI               string   `json:"cni"`
+	GPUOperator       string   `json:"gpu_operator"`
+	ControlPlaneNodes int      `json:"control_plane_nodes"`
+	WorkerNodes       int      `json:"worker_nodes"`
+	GPUNodes          int      `json:"gpu_nodes"`
+	SelectedHostNames []string `json:"selected_host_names"`
+	ImageURL          string   `json:"image_url"`
 }
 
 // TargetClusterStage is the pipeline checkpoint rendered by the Metal3 fleet UI.

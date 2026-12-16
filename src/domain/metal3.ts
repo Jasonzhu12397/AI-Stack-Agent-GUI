@@ -97,6 +97,8 @@ export type TargetClusterStatus =
   | 'CONFIGURING_GPU_ROCE'
   | 'PIVOTING'
   | 'HEALTHY_OPERATIONAL'
+  | 'CREATING'
+  | 'READY'
   | 'SCALING_UP'
   | 'SCALING_DOWN'
   | 'UPGRADING_VERSION'
@@ -309,6 +311,11 @@ export interface TargetCluster {
   status: TargetClusterStatus;
   progress_percent: number;
   current_stage: string;
+  error?: string;
+  image_url?: string;
+  selected_hosts?: string[];
+  started_at?: string;
+  completed_at?: string | null;
   stages: TargetClusterStage[];
   network_design?: {
     mode: 'SITE_LLD' | 'SYSTEM_DEFAULT';

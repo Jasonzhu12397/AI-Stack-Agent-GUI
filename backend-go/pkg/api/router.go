@@ -2555,14 +2555,19 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		var req struct {
-			Name               string `json:"name"`
-			KubernetesVersion  string `json:"kubernetes_version"`
-			CNIPlugin          string `json:"cni_plugin"`
-			CNI                string `json:"cni"`
-			GPUOperatorEnabled bool   `json:"gpu_operator_enabled"`
-			ControlPlaneMaster int    `json:"control_plane_masters"`
-			WorkerNodes        int    `json:"worker_nodes"`
-			GPUNodes           int    `json:"gpu_nodes"`
+			Name               string   `json:"name"`
+			KubernetesVersion  string   `json:"kubernetes_version"`
+			K8sVersion         string   `json:"k8s_version"`
+			CNIPlugin          string   `json:"cni_plugin"`
+			CNI                string   `json:"cni"`
+			GPUOperatorEnabled bool     `json:"gpu_operator_enabled"`
+			GPUOperator        string   `json:"gpu_operator"`
+			ControlPlaneMaster int      `json:"control_plane_masters"`
+			WorkerNodes        int      `json:"worker_nodes"`
+			GPUNodes           int      `json:"gpu_nodes"`
+			SelectedHostNames  []string `json:"selected_host_names"`
+			ImageURL           string   `json:"image_url"`
+			BootImage          string   `json:"boot_image"`
 			Scale              *struct {
 				ControlPlaneNodes int `json:"control_plane_nodes"`
 				WorkerNodes       int `json:"worker_nodes"`
@@ -2586,11 +2591,33 @@ func (s *Server) registerRoutes() {
 		if cni == "" {
 			cni = req.CNI
 		}
-		gpuOp := "NVIDIA GPU Operator v24.6.0"
-		if !req.GPUOperatorEnabled && gpus == 0 {
-			gpuOp = "Disabled"
+		gpuOp := req.GPUOperator
+		if gpuOp == "" {
+			gpuOp = "NVIDIA GPU Operator v24.6.0"
 		}
-		cl := s.Metal3.CreateCluster(req.Name, req.KubernetesVersion, cni, gpuOp, masters, workers, gpus)
+		version := req.KubernetesVersion
+		if version == "" {
+			version = req.K8sVersion
+		}
+		imageURL := req.ImageURL
+		if imageURL == "" && (strings.HasPrefix(req.BootImage, "http://") || strings.HasPrefix(req.BootImage, "https://")) {
+			imageURL = req.BootImage
+		}
+		cl, err := s.Metal3.StartClusterDeploy(&models.ClusterDeployRequest{
+			Name:              req.Name,
+			K8sVersion:        version,
+			CNI:               cni,
+			GPUOperator:       gpuOp,
+			ControlPlaneNodes: masters,
+			WorkerNodes:       workers,
+			GPUNodes:          gpus,
+			SelectedHostNames: req.SelectedHostNames,
+			ImageURL:          imageURL,
+		})
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		s.Store.RecordAudit(&models.AuditEvent{
 			TenantID:       actor.TenantID,
 			ProjectID:      actor.ActiveProjectID,
