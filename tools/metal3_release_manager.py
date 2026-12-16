@@ -50,7 +50,7 @@ ASSETS = {
     },
     "bmo": {"baremetal-operator.yaml": "baremetal-operator.yaml"},
 }
-SEMVER = re.compile(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$")
+SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 
 
 class ReleaseError(RuntimeError):
@@ -202,7 +202,7 @@ def get_capi_k8s_matrix() -> dict[str, dict[str, str]]:
         headers = rows[0]
         capi_columns: dict[int, str] = {}
         for index, header in enumerate(headers[1:], start=1):
-            match = re.search(r"v(1\\.\\d+)", header)
+            match = re.search(r"v(1\.\d+)", header)
             if match:
                 capi_columns[index] = match.group(1)
         if not capi_columns:
@@ -210,7 +210,7 @@ def get_capi_k8s_matrix() -> dict[str, dict[str, str]]:
         for row in rows[1:]:
             if not row:
                 continue
-            k8s_match = re.search(r"Kubernetes\\s+v(1\\.\\d+)", row[0])
+            k8s_match = re.search(r"Kubernetes\s+v(1\.\d+)", row[0])
             if not k8s_match:
                 continue
             supported: dict[str, str] = {}
@@ -220,7 +220,7 @@ def get_capi_k8s_matrix() -> dict[str, dict[str, str]]:
                 cell = row[index]
                 if "only workload" in cell.lower() or "✓" not in cell:
                     continue
-                minimum_match = re.search(r">=\\s*v(\\d+\\.\\d+\\.\\d+)", cell)
+                minimum_match = re.search(r">=\s*v(\d+\.\d+\.\d+)", cell)
                 supported[capi_minor] = (
                     f"v{minimum_match.group(1)}"
                     if minimum_match
@@ -452,7 +452,7 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         ],
         "ironic_upstream": ironic,
     }
-    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")  # noqa: E501
+    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")  # noqa: E501
     return manifest
 
 
@@ -497,7 +497,7 @@ def main() -> int:
         elif args.command == "plan":
             result = make_plan(args)
             args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
+            args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(result, indent=2))
         elif args.command == "stage":
             result = stage_plan(args.plan, args.output)
