@@ -1,90 +1,136 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Reproducible Debian 12 EPH-Live OS Builder (RootFS + SquashFS + NoCloud Seed + Bootable ISO)
-# Zero runtime apt/network dependency; aligned to deploy/metal3-offline/release-lock.json
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
-BUNDLE_ROOT="${REPO_ROOT}/deploy/metal3-offline"
+BUNDLE_ROOT="${BUNDLE_ROOT:-${REPO_ROOT}/dist-offline/metal3-offline-bundle}"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/eph-live-os}"
+IMAGE_TAG="${IMAGE_TAG:-registry.metal3.local:5000/metal3/eph-live-os:candidate}"
 ISO_STAGE="${OUT_DIR}/iso-stage"
-ISO_PATH="${OUT_DIR}/eph-live-os-v2.4.0-amd64.iso"
+ROOTFS_EXPORT="${OUT_DIR}/rootfs-export"
 
-mkdir -p "${OUT_DIR}" "${ISO_STAGE}/live" "${ISO_STAGE}/boot/grub" "${ISO_STAGE}/cidata" "${ISO_STAGE}/opt/metal3-offline/k8s-bins" "${ISO_STAGE}/opt/metal3-offline/node-files" "${ISO_STAGE}/opt/metal3-offline/images"
+[[ -s "${BUNDLE_ROOT}/release-lock.json" ]] || {
+  echo "[ERROR] Packaged candidate bundle is required: ${BUNDLE_ROOT}" >&2
+  exit 1
+}
+[[ -s "${BUNDLE_ROOT}/staged-releases/release-lock.candidate.json" ]] || {
+  echo "[ERROR] Candidate release lock is missing from the packaged bundle." >&2
+  exit 1
+}
 
-echo "[EPH-Live OS Builder] Building Debian 12 EPH Live OS from ${REPO_ROOT} (Zero git clone)..."
-cd "${REPO_ROOT}"
+readarray -t RELEASE_VALUES < <(python3 - "${BUNDLE_ROOT}/release-lock.json" <<'PY'
+import json
+import sys
+lock = json.load(open(sys.argv[1], encoding="utf-8"))
+print(lock["kubernetes_version"])
+print(lock["cluster_api_version"])
+print(lock["metal3_capm3_version"])
+print(lock["bmo_version"])
+print(lock["ironic_version"])
+PY
+)
+K8S_VERSION="${RELEASE_VALUES[0]}"
+CAPI_VERSION="${RELEASE_VALUES[1]}"
+CAPM3_VERSION="${RELEASE_VALUES[2]}"
+BMO_VERSION="${RELEASE_VALUES[3]}"
+IRONIC_VERSION="${RELEASE_VALUES[4]}"
+ISO_PATH="${OUT_DIR}/eph-live-os-${K8S_VERSION}-amd64.iso"
 
-# 1. Compile static Go eph-agent & target-agent if Go toolchain is present
-if command -v go >/dev/null 2>&1; then
-  echo "[1/5] Compiling static Go binaries (eph-agent & target-agent)..."
-  mkdir -p "${OUT_DIR}/bin"
-  (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o "${OUT_DIR}/bin/eph-agent" ./cmd/eph-agent 2>/dev/null || CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "${OUT_DIR}/bin/eph-agent" ./cmd/eph-agent)
-  (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o "${OUT_DIR}/bin/target-agent" ./cmd/target-agent 2>/dev/null || CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "${OUT_DIR}/bin/target-agent" ./cmd/target-agent)
-fi
+for binary in kubeadm kubelet kubectl clusterctl containerd containerd-shim-runc-v2 ctr crictl runc; do
+  [[ -x "${BUNDLE_ROOT}/k8s-bins/${binary}" ]] || {
+    echo "[ERROR] Candidate bundle is missing pre-baked binary: ${binary}" >&2
+    exit 1
+  }
+done
+[[ -s "${BUNDLE_ROOT}/manifests/eph-cni.yaml" ]] || {
+  echo "[ERROR] Offline EPH CNI manifest is missing; refusing to build a non-functional bootstrap ISO." >&2
+  exit 1
+}
+[[ -d "${BUNDLE_ROOT}/images" ]] || {
+  echo "[ERROR] Candidate OCI image archives are missing." >&2
+  exit 1
+}
+command -v docker >/dev/null 2>&1 || { echo "[ERROR] Docker is required to build the EPH rootfs." >&2; exit 1; }
 
-# 2. Populate NoCloud Seed (boot-time identity injection; zero runtime pkg install) & audited node-files
-echo "[2/5] Staging NoCloud Seed, audited /node_files, and local Metal3/Ironic manifests..."
+rm -rf "${ISO_STAGE}" "${ROOTFS_EXPORT}"
+mkdir -p "${ISO_STAGE}/live" "${ISO_STAGE}/boot/grub" "${ISO_STAGE}/cidata" "${ROOTFS_EXPORT}" "${OUT_DIR}"
+
 cp "${BUNDLE_ROOT}/cloud-init/eph-node-cloud-init.yaml" "${ISO_STAGE}/cidata/user-data"
-cat <<EOF > "${ISO_STAGE}/cidata/meta-data"
-instance-id: eph-bootstrap-dynamic
+cat > "${ISO_STAGE}/cidata/meta-data" <<EOF
+instance-id: eph-bootstrap-${K8S_VERSION}
 local-hostname: eph-bootstrap-node
 EOF
-cp -r "${BUNDLE_ROOT}/node-files/"* "${ISO_STAGE}/opt/metal3-offline/node-files/"
-cp "${BUNDLE_ROOT}/release-lock.json" "${ISO_STAGE}/opt/metal3-offline/release-lock.json"
-cp "${BUNDLE_ROOT}/eph-live-os/boot-eph-live.ipxe" "${OUT_DIR}/boot-eph-live.ipxe"
-cp "${BUNDLE_ROOT}/eph-live-os/eph-live-init.sh" "${OUT_DIR}/eph-live-init.sh"
+cat > "${ISO_STAGE}/boot/grub/grub.cfg" <<'EOF'
+set default=0
+set timeout=5
 
-# Record ISO rootfs layout manifest
-cat <<EOF > "${OUT_DIR}/eph-live-os.manifest.json"
-{
-  "schema": "metal3.offline-os-factory/v2",
-  "profile": "EPH_LIVE_OS",
-  "distro": "debian-12-bookworm",
-  "version": "v2.4.0-ramdisk",
-  "k8s_version": "v1.31.2",
-  "format": "iso",
-  "runtime_package_install_allowed": false,
-  "eph_secrets_excluded": false,
-  "boot_config_mode": "NoCloud Seed + iPXE toram",
-  "python_runtime": true,
-  "qemu_guest_agent_required": false,
-  "prebaked_binaries": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl"],
-  "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs"],
-  "systemd_units": ["containerd.service", "kubelet.service", "chrony.service", "cloud-init.service"],
-  "embedded_archives": ["local-registry.tar", "ironic-26.1.0-offline.tar", "capm3-controller-v1.8.0.tar", "baremetal-operator-v0.7.1.tar"],
-  "node_files_sha256": "deploy/metal3-offline/node-files/SHA256SUMS"
+menuentry "Metal3 EPH Live Bootstrap" {
+    linux /boot/vmlinuz boot=live components toram quiet ds=nocloud;s=/cdrom/cidata/
+    initrd /boot/initrd.img
 }
 EOF
 
-# 3. Optional Docker rootfs + SquashFS + ISO generation on build host / CI runner
-if command -v docker >/dev/null 2>&1 && [ "${EXECUTE_REAL_ISO_BUILD:-false}" = "true" ]; then
-  echo "[3/5] Building Debian 12 rootfs via Dockerfile.eph-live-os..."
-  docker build -f deploy/metal3-offline/eph-live-os/Dockerfile.eph-live-os \
-    -t registry.metal3.local:5000/metal3/eph-live-os:v2.4.0 .
-  docker save -o "${OUT_DIR}/eph-live-os-rootfs-v2.4.0.tar" registry.metal3.local:5000/metal3/eph-live-os:v2.4.0
-  if command -v mksquashfs >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
-    ROOTFS_EXPORT="${OUT_DIR}/rootfs-export"
-    mkdir -p "${ROOTFS_EXPORT}"
-    CID="$(docker create registry.metal3.local:5000/metal3/eph-live-os:v2.4.0)"
-    docker export "${CID}" | tar -xf - -C "${ROOTFS_EXPORT}"
-    docker rm "${CID}" >/dev/null
-    mksquashfs "${ROOTFS_EXPORT}" "${ISO_STAGE}/live/filesystem.squashfs" -comp zstd -noappend
-    xorriso -as mkisofs -r -V "EPH_LIVE_V240" -o "${ISO_PATH}" "${ISO_STAGE}"
-    rm -rf "${ROOTFS_EXPORT}"
-  fi
-elif command -v xorriso >/dev/null 2>&1 && [ "${BUILD_STAGE_ISO:-false}" = "true" ]; then
-  echo "[3/5] Packaging staged NoCloud/node-files ISO layout via xorriso..."
-  xorriso -as mkisofs -r -V "EPH_LIVE_V240" -o "${ISO_PATH}" "${ISO_STAGE}" >/dev/null 2>&1 || true
-else
-  echo "[3/5] Staged Debian 12 EPH Live OS ISO layout at ${ISO_STAGE} (real squashfs/ISO requires CI Docker + mksquashfs + xorriso)."
-fi
+echo "[1/6] Building EPH root filesystem from the staged candidate bundle."
+docker build \
+  --build-arg "K8S_VERSION=${K8S_VERSION}" \
+  --build-arg "EPH_LIVE_VERSION=${K8S_VERSION}" \
+  -f "${BUNDLE_ROOT}/eph-live-os/Dockerfile.eph-live-os" \
+  -t "${IMAGE_TAG}" "${BUNDLE_ROOT}"
 
-# 4. Run unified Post-Build Validation for EPH_LIVE_OS
-echo "[4/5] Running post-build validator for EPH_LIVE_OS..."
-bash "${BUNDLE_ROOT}/target-os-factory/validate-image-contents.sh" "${OUT_DIR}/eph-live-os.manifest.json" "EPH_LIVE_OS" "debian-12-bookworm"
+echo "[2/6] Exporting the root filesystem."
+container_id="$(docker create "${IMAGE_TAG}")"
+docker export "${container_id}" | tar -xf - -C "${ROOTFS_EXPORT}"
+docker rm "${container_id}" >/dev/null
 
-# 5. Generate SHA256SUMS
-(cd "${OUT_DIR}" && find . -maxdepth 2 -type f ! -name 'SHA256SUMS' -exec sha256sum {} + > SHA256SUMS)
-echo "[5/5] Debian 12 EPH-Live OS artifacts ready under ${OUT_DIR}"
+kernel="$(find "${ROOTFS_EXPORT}/boot" -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -n 1)"
+initrd="$(find "${ROOTFS_EXPORT}/boot" -maxdepth 1 -type f -name 'initrd.img-*' | sort -V | tail -n 1)"
+[[ -s "${kernel}" && -s "${initrd}" ]] || {
+  echo "[ERROR] Rootfs does not contain a bootable Linux kernel and initramfs." >&2
+  exit 1
+}
+cp "${kernel}" "${ISO_STAGE}/boot/vmlinuz"
+cp "${initrd}" "${ISO_STAGE}/boot/initrd.img"
+
+echo "[3/6] Creating RAM-bootable SquashFS."
+docker run --rm -v "${ROOTFS_EXPORT}:/rootfs:ro" -v "${ISO_STAGE}/live:/live" "${IMAGE_TAG}" \
+  mksquashfs /rootfs /live/filesystem.squashfs -comp zstd -noappend
+
+echo "[4/6] Creating hybrid BIOS/UEFI bootable ISO."
+docker run --rm -v "${ISO_STAGE}:/iso" -v "${OUT_DIR}:/out" "${IMAGE_TAG}" \
+  grub-mkrescue -o "/out/$(basename "${ISO_PATH}")" /iso
+
+[[ -s "${ISO_PATH}" ]] || { echo "[ERROR] Bootable ISO was not produced." >&2; exit 1; }
+docker run --rm -v "${ISO_PATH}:/iso/eph.iso:ro" "${IMAGE_TAG}" \
+  xorriso -indev /iso/eph.iso -report_el_torito plain 2>&1 | grep -q "El Torito"
+
+cat > "${OUT_DIR}/eph-live-os.manifest.json" <<EOF
+{
+  "schema": "metal3.offline-os-factory/v3",
+  "profile": "EPH_LIVE_OS",
+  "distro": "debian-12-bookworm",
+  "kubernetes_version": "${K8S_VERSION}",
+  "cluster_api_version": "${CAPI_VERSION}",
+  "capm3_version": "${CAPM3_VERSION}",
+  "bmo_version": "${BMO_VERSION}",
+  "ironic_version": "${IRONIC_VERSION}",
+  "format": "hybrid-iso",
+  "bootable": true,
+  "ram_rootfs": true,
+  "runtime_package_install_allowed": false,
+  "agent_model_api_keys_embedded": false,
+  "shared_inference_transport": "HTTPS+mTLS",
+  "offline_cni_manifest": "manifests/eph-cni.yaml",
+  "prebaked_binaries": ["kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "containerd-shim-runc-v2", "ctr", "runc", "crictl", "cni-plugins"],
+  "embedded_oci_archives": "images/*.tar",
+  "node_files_sha256": "node-files/SHA256SUMS",
+  "iso": "$(basename "${ISO_PATH}")"
+}
+EOF
+
+echo "[5/6] Validating rootfs and ISO contents."
+docker run --rm -v "${ROOTFS_EXPORT}:/rootfs:ro" "${IMAGE_TAG}" \
+  bash -lc 'test -x /rootfs/usr/bin/kubeadm && test -x /rootfs/usr/bin/kubelet && test -x /rootfs/usr/bin/kubectl && test -x /rootfs/usr/local/bin/containerd && test -x /rootfs/usr/local/bin/clusterctl'
+[[ -s "${ISO_STAGE}/live/filesystem.squashfs" ]]
+sha256sum "${ISO_PATH}" > "${ISO_PATH}.sha256"
+
+echo "[6/6] EPH Live OS candidate built: ${ISO_PATH}"
