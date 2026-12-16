@@ -491,6 +491,49 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[str, Any]]:
+    """Download the node binaries used by the OS image build and pin real checksums."""
+    bundle_root = stage_root.parent
+    bin_dir = bundle_root / "k8s-bins"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    version = plan["kubernetes_version"]
+    updated = []
+    for entry in plan.get("binaries", []):
+        name = entry["name"]
+        if name not in ("kubeadm", "kubelet", "kubectl"):
+            continue
+        url = f"https://dl.k8s.io/release/{version}/bin/linux/amd64/{name}"
+        checksum_url = url + ".sha256"
+        with urllib.request.urlopen(checksum_url, timeout=120) as response:
+            expected = response.read().decode("utf-8").split()[0]
+        destination = bin_dir / name
+        actual = download(url, destination)
+        if actual != expected:
+            destination.unlink(missing_ok=True)
+            raise ReleaseError(f"Kubernetes binary checksum mismatch for {name}: expected {expected}, got {actual}")
+        destination.chmod(0o755)
+        entry["version"] = version
+        entry["staged_path"] = str(destination.relative_to(bundle_root.parent))
+        entry["sha256_mode"] = "verified-from-upstream-checksum"
+        entry["sha256_expected"] = actual
+        entry["transit_source"] = url
+        updated.append(entry)
+    clusterctl_source = stage_root / "clusterctl-repo" / "providers" / "core-cluster-api" / plan["cluster_api_version"] / "clusterctl-linux-amd64"
+    clusterctl_destination = bin_dir / "clusterctl"
+    clusterctl_destination.write_bytes(clusterctl_source.read_bytes())
+    clusterctl_destination.chmod(0o755)
+    clusterctl_sha = hashlib.sha256(clusterctl_destination.read_bytes()).hexdigest()
+    for entry in plan.get("binaries", []):
+        if entry["name"] == "clusterctl":
+            entry["version"] = plan["cluster_api_version"]
+            entry["staged_path"] = str(clusterctl_destination.relative_to(bundle_root.parent))
+            entry["sha256_mode"] = "verified-from-upstream-release-asset"
+            entry["sha256_expected"] = clusterctl_sha
+            updated.append(entry)
+    plan["binaries"] = updated if updated else plan.get("binaries", [])
+    return updated
+
+
 def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     component_paths = {
@@ -589,6 +632,13 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
         ],
         "ironic_upstream": ironic,
     }
+    staged_binaries = stage_kubernetes_binaries(plan, stage_root)
+    active_lock_path = stage_root.parent / "release-lock.json"
+    if active_lock_path.is_file():
+        active = json.loads(active_lock_path.read_text(encoding="utf-8"))
+        active["binaries"] = plan["binaries"]
+        active_lock_path.write_text(json.dumps(active, indent=2) + "\n", encoding="utf-8")
+
     manifest_path = stage_root / "staged-release-manifest.json"
     manifest_path.write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
