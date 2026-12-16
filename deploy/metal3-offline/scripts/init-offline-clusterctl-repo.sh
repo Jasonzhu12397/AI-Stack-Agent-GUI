@@ -13,6 +13,7 @@ RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${RELEASE_BUNDLE_ROOT}/release-lock.cand
 STAGED_MANIFEST="${STAGED_MANIFEST:-${RELEASE_BUNDLE_ROOT}/staged-release-manifest.json}"
 OFFLINE_REPO_ROOT="${OFFLINE_REPO_ROOT:-/opt/metal3/offline-repo/cluster-api}"
 CLUSTERCTL_CONF_DIR="${CLUSTERCTL_CONF_DIR:-/etc/cluster-api}"
+CLUSTERCTL_BIN_PATH="${CLUSTERCTL_BIN_PATH:-/usr/local/bin/clusterctl}"
 
 if [[ ! -f "${RELEASE_LOCK_FILE}" ]]; then
   echo "[ERROR] Candidate release lock not found: ${RELEASE_LOCK_FILE}" >&2
@@ -64,6 +65,7 @@ CONTROL_PLANE_SRC="${STAGED_PROVIDERS}/control-plane-kubeadm/${CAPI_VERSION}"
 CAPM3_SRC="${STAGED_PROVIDERS}/infrastructure-metal3/${CAPM3_VERSION}"
 IPAM_SRC="${STAGED_PROVIDERS}/ipam-metal3/${IPAM_VERSION}"
 BMO_SRC="${RELEASE_BUNDLE_ROOT}/manifests/releases/bmo-${BMO_VERSION}/baremetal-operator.yaml"
+CLUSTERCTL_SRC="${CORE_SRC}/clusterctl-linux-amd64"
 
 for required in \
   "${CORE_SRC}/core-components.yaml" "${CORE_SRC}/metadata.yaml" \
