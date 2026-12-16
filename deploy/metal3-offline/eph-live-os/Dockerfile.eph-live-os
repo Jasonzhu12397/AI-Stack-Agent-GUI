@@ -4,15 +4,6 @@
 # Python3 runtime for EPH bootstrap, chrony, cloud-init (NoCloud Seed), net/diag tools, kernel modules, audited /node_files,
 # and embedded local Registry / Ironic / Metal3 OCI archives. Does NOT require qemu-guest-agent.
 
-FROM golang:1.22-bookworm AS eph-agent-builder
-WORKDIR /src
-COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
-COPY backend-go/ ./backend-go/
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent || \
-    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/eph-agent ./cmd/eph-agent)
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
-    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
-
 FROM debian:bookworm-slim AS eph-live-rootfs
 ARG EPH_LIVE_VERSION=v2.4.0-ramdisk
 ARG K8S_VERSION=v1.31.2
@@ -24,11 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iproute2 dnsmasq iptables conntrack ethtool socat iputils-ping curl ca-certificates kmod pciutils \
     && rm -rf /var/lib/apt/lists/*
 
-# Pre-bake all 8 Release Lock binaries + static eph-agent/target-agent
-COPY --from=eph-agent-builder /out/eph-agent /bin/eph-agent
-COPY --from=eph-agent-builder /out/eph-agent /usr/local/bin/eph-agent
-COPY --from=eph-agent-builder /out/target-agent /bin/target-agent
-COPY --from=eph-agent-builder /out/target-agent /usr/local/bin/target-agent
+# Pre-bake all 8 Release Lock binaries; Agent workloads run as Python 3.12 containers
 COPY deploy/metal3-offline/k8s-bins/kubeadm /usr/bin/kubeadm
 COPY deploy/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet
 COPY deploy/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl
@@ -57,8 +44,7 @@ RUN mkdir -p /opt/cni/bin /etc/chrony /etc/cluster-api /etc/kubernetes/manifests
     cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
     cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
     cp /opt/metal3-offline/manifests/03-eph-agent-inmem-pod.yaml /etc/kubernetes/manifests/03-eph-agent-inmem-pod.yaml && \
-    chmod +x /bin/eph-agent /usr/local/bin/eph-agent /bin/target-agent /usr/local/bin/target-agent \
-      /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl \
+    chmod +x /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl \
       /usr/local/sbin/eph-live-init.sh /usr/local/sbin/preflight-net-ntp-diag.sh /opt/metal3-offline/scripts/*.sh /opt/metal3-offline/source-build/*.sh && \
     truncate -s 0 /etc/machine-id || true && \
     rm -f /etc/ssh/ssh_host_*
