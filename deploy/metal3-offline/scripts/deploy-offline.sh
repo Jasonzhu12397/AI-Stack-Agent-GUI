@@ -10,14 +10,31 @@ BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${BUNDLE_ROOT}/../.." && pwd)"
 export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
 RELEASE_BUNDLE_ROOT="${RELEASE_BUNDLE_ROOT:-${BUNDLE_ROOT}/staged-releases}"
-ACTIVE_RELEASE_LOCK="${BUNDLE_ROOT}/release-lock.json"
 RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${RELEASE_BUNDLE_ROOT}/release-lock.candidate.json}"
 WITH_HYBRID_PLANES="${WITH_HYBRID_PLANES:-false}"
-CANDIDATE_RELEASE=false
-if [[ -f "${RELEASE_LOCK_FILE}" ]] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("schema_version") == "metal3.release-lock-candidate/v1" else 1)' "${RELEASE_LOCK_FILE}"; then CANDIDATE_RELEASE=true; else RELEASE_LOCK_FILE="${ACTIVE_RELEASE_LOCK}"; fi
-if [[ "${CANDIDATE_RELEASE}" == "true" ]]; then
-  python3 -c 'import json,sys; b=json.load(open(sys.argv[1], encoding="utf-8")).get("offline_bundle", {}); sys.exit(0 if all(b.get(k) for k in ("manifests_staged", "oci_digests_pinned", "kubernetes_binaries_verified")) else 1)' "${RELEASE_LOCK_FILE}" || { echo "[ERROR] Candidate release is not deployable until manifests, OCI digests, and Kubernetes binaries are verified." >&2; exit 1; }
+if [[ ! -f "${RELEASE_LOCK_FILE}" ]]; then
+  echo "[ERROR] No staged candidate Release Lock found: ${RELEASE_LOCK_FILE}" >&2
+  echo "The legacy v1.31.2 / CAPI v1.8.4 bundle is not accepted for new deployments." >&2
+  echo "Run metal3_release_manager.py plan, stage, and verify, then build and attest all offline artifacts." >&2
+  exit 1
 fi
+python3 - "${RELEASE_LOCK_FILE}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+lock = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if lock.get("schema_version") != "metal3.release-lock-candidate/v1":
+    raise SystemExit("[ERROR] Selected Release Lock is not a candidate lock.")
+bundle = lock.get("offline_bundle", {})
+required = ("manifests_staged", "oci_digests_pinned", "kubernetes_binaries_verified")
+missing = [key for key in required if bundle.get(key) is not True]
+if missing:
+    raise SystemExit(
+        "[ERROR] Candidate is not deployable; missing verified artifacts: "
+        + ", ".join(missing)
+    )
+PY
 readarray -t RELEASE_VALUES < <(python3 -c 'import json,sys; l=json.load(open(sys.argv[1], encoding="utf-8")); print(l["cluster_api_version"]); print(l["metal3_capm3_version"]); print(l.get("ipam_version", l["metal3_capm3_version"])); print(l.get("bmo_version", "")); print(l.get("ironic_version", "")); print(l.get("kubernetes_version", "v1.31.2"))' "${RELEASE_LOCK_FILE}")
 CAPI_VERSION="${RELEASE_VALUES[0]}"
 CAPM3_VERSION="${RELEASE_VALUES[1]}"
