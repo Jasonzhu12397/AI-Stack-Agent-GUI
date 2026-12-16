@@ -186,3 +186,30 @@ def test_explicit_capm3_version_selects_matching_provider_train() -> None:
     assert plan["ipam_version"] == "v1.13.8"
     assert plan["cluster_api_version"] == "v1.13.9"
     assert plan["bmo_version"] == "v0.13.7"
+
+
+def test_metal3_support_policy_parser_tracks_published_windows() -> None:
+    document = """
+    <h2>Cluster API Provider Metal3</h2>
+    <table><tr><td>v1.14</td><td>v1beta2</td><td>Supported</td></tr></table>
+    <h2>IP Address Manager</h2>
+    <table><tr><td>v1.14</td><td>v1beta2</td><td>Supported</td></tr></table>
+    <h2>Baremetal Operator</h2>
+    <table><tr><td>v0.14</td><td>Supported</td></tr></table>
+    <h2>Ironic-image</h2>
+    <table><tr><td>v39.0</td><td>Supported</td></tr></table>
+    <h2>Ironic Standalone Operator</h2>
+    """
+    with patch.object(
+        manager.urllib.request,
+        "urlopen",
+        return_value=io.BytesIO(document.encode()),
+    ):
+        windows = manager.get_support_windows()
+
+    assert windows == {
+        "capm3": {"1.14"},
+        "ipam": {"1.14"},
+        "bmo": {"0.14"},
+        "ironic": {"39.0"},
+    }
