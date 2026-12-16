@@ -159,3 +159,24 @@ func TestRateLimitMiddlewareHTTPHeaders429AndAuditTrail(t *testing.T) {
 		t.Fatalf("expected total_throttled=1 in metrics payload, got %s", metricsRes.Body.String())
 	}
 }
+
+
+func TestResolveClientIPIgnoresUntrustedForwardedFor(t *testing.T) {
+	t.Setenv("TRUSTED_PROXY_CIDRS", "")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+	req.RemoteAddr = "198.51.100.20:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.99")
+	if got := resolveClientIP(req); got != "198.51.100.20" {
+		t.Fatalf("untrusted X-Forwarded-For must be ignored, got %q", got)
+	}
+}
+
+func TestResolveClientIPWalksTrustedProxyChain(t *testing.T) {
+	t.Setenv("TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+	req.RemoteAddr = "10.0.0.2:54321"
+	req.Header.Set("X-Forwarded-For", "198.51.100.20, 10.0.0.1")
+	if got := resolveClientIP(req); got != "198.51.100.20" {
+		t.Fatalf("expected first untrusted client in forwarded chain, got %q", got)
+	}
+}
