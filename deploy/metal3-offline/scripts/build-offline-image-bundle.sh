@@ -23,9 +23,11 @@ while IFS='|' read -r name image source tarball; do
   case "${name}" in
     eph-agent)
       docker build -t "${image}" -f "${ROOT}/deploy/offline/Dockerfile.eph-agent" "${ROOT}"
+      docker save -o "${dest}" "${image}"
       ;;
     target-agent)
       docker build -t "${image}" -f "${ROOT}/deploy/offline/Dockerfile.target-agent" "${ROOT}"
+      docker save -o "${dest}" "${image}"
       ;;
     *)
       if [ "${source}" = "-" ] || [ -z "${source}" ]; then
