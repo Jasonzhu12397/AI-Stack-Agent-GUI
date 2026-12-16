@@ -55,6 +55,15 @@ def test_semver_helpers_accept_tags_and_compare_patch_versions() -> None:
 
 def test_plan_selects_latest_supported_stable_metal3_train() -> None:
     with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(
+        manager,
+        "get_support_windows",
+        return_value={
+            "capm3": {"1.14", "1.13"},
+            "ipam": {"1.14", "1.13"},
+            "bmo": {"0.14", "0.13"},
+            "ironic": {"39.0", "38.0", "37.0"},
+        },
+    ), patch.object(
         manager.urllib.request,
         "urlopen",
         return_value=io.BytesIO(b"v1.37.4"),
@@ -75,6 +84,15 @@ def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
     releases = _mock_releases()
     releases["ipam"] = [_release("ipam", "v1.13.8")]
     with patch.object(manager, "list_releases", side_effect=lambda name: releases[name]), patch.object(
+        manager,
+        "get_support_windows",
+        return_value={
+            "capm3": {"1.14", "1.13"},
+            "ipam": {"1.14", "1.13"},
+            "bmo": {"0.14", "0.13"},
+            "ironic": {"39.0", "38.0", "37.0"},
+        },
+    ), patch.object(
         manager.urllib.request,
         "urlopen",
         return_value=io.BytesIO(b"v1.37.4"),
@@ -84,6 +102,15 @@ def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
 
 
 def test_plan_rejects_kubernetes_minor_without_verified_capi_matrix() -> None:
-    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]):
+    with patch.object(manager, "list_releases", side_effect=lambda name: _mock_releases()[name]), patch.object(
+        manager,
+        "get_support_windows",
+        return_value={
+            "capm3": {"1.14", "1.13"},
+            "ipam": {"1.14", "1.13"},
+            "bmo": {"0.14", "0.13"},
+            "ironic": {"39.0", "38.0", "37.0"},
+        },
+    ):
         with pytest.raises(manager.ReleaseError, match="no verified Kubernetes"):
             manager.make_plan(_args(kubernetes="v1.38.0"))
