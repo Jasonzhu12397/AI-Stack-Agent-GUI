@@ -28,7 +28,8 @@ for req_bin in /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin
   if [ -x "${req_bin}" ]; then
     echo "[EPH-Live OS] Verified pre-baked binary: ${req_bin}"
   else
-    echo "[EPH-Live OS][WARN] Pre-baked binary missing: ${req_bin}; ensure pre-baked EPH OS rootfs is mounted."
+    echo "[EPH-Live OS][ERROR] Required pre-baked binary is missing: ${req_bin}" >&2
+    exit 1
   fi
 done
 
