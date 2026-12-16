@@ -3913,6 +3913,19 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 border border-emerald-200 text-[#00875A]">
                       {activeCluster.cni}
                     </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-bold border ${
+                        activeCluster.status === 'READY'
+                          ? 'bg-emerald-50 border-emerald-200 text-[#00875A]'
+                          : activeCluster.status === 'FAILED'
+                            ? 'bg-rose-50 border-rose-200 text-rose-700'
+                            : activeCluster.status === 'CREATING'
+                              ? 'bg-sky-50 border-sky-200 text-[#3B5F82]'
+                              : 'bg-amber-50 border-amber-200 text-amber-700'
+                      }`}
+                    >
+                      {activeCluster.status}
+                    </span>
                     {activeCluster.network_design && (
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border ${

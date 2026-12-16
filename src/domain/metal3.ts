@@ -98,6 +98,7 @@ export type TargetClusterStatus =
   | 'PIVOTING'
   | 'HEALTHY_OPERATIONAL'
   | 'CREATING'
+  | 'LAB_BASELINE'
   | 'READY'
   | 'SCALING_UP'
   | 'SCALING_DOWN'
@@ -247,7 +248,7 @@ export interface BareMetalHost {
 export interface TargetClusterStage {
   id: string;
   name: string;
-  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'BLOCKED' | 'SIMULATED';
   description: string;
 }
 
