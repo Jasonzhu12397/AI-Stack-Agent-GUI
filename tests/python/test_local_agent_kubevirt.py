@@ -38,7 +38,11 @@ def test_target_agent_reports_running_and_stopped_vmi_readiness(monkeypatch) -> 
         "_object_json",
         lambda arguments, timeout=30: {
             "status": {
-                "phase": "Running" if arguments[1] == "vmi" and arguments[2] == "demo" else "Stopped"
+                "phase": (
+                    "Running"
+                    if arguments[1] == "vmi" and arguments[2] == "demo"
+                    else "Stopped"
+                )
             }
         },
     )
