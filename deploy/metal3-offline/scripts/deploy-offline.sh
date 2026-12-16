@@ -60,6 +60,7 @@ fi
 echo "[5/5] Deploying Cluster API (Core/Kubeadm/Metal3/IPAM) & Ironic / Agent manifests onto EPH Node OS..."
 if command -v kubectl >/dev/null 2>&1; then
   kubectl apply -f "${BUNDLE_ROOT}/manifests/00-namespaces-rbac.yaml"
+  AGENT_CONTROL_URL="${AGENT_CONTROL_URL:-}" bash "${SCRIPT_DIR}/configure-agent-control-plane.sh"
   if command -v clusterctl >/dev/null 2>&1; then
     clusterctl init \
       --config=/etc/cluster-api/clusterctl.yaml \
