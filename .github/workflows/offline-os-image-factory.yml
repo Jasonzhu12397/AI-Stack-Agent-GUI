@@ -27,6 +27,8 @@ jobs:
   verify-lock-and-profiles:
     name: Verify Release Lock (8 Binaries), Build 3 OS Profiles & Inspect ISO
     runs-on: ubuntu-24.04
+    env:
+      BUNDLE_ROOT: ${{ github.workspace }}/deploy/metal3-offline
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
