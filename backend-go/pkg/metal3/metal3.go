@@ -1626,39 +1626,6 @@ func (e *Engine) GetAgentStatus() map[string]interface{} {
 	}
 }
 
-// ExecuteAgentCommand simulates running diagnostics or operator commands on Eph-Node agent.
-func (e *Engine) ExecuteAgentCommand(cmd string) map[string]interface{} {
-	timestamp := time.Now().Format(time.RFC3339)
-	var stdout string
-
-	switch {
-	case strings.Contains(cmd, "bmh"):
-		stdout = `NAME                STATUS            POWER   ROLE            CLUSTER
-bmh-master-k8s-01   ActiveInCluster   ON      control-plane   cluster-prod-gpu-k8s
-bmh-master-k8s-02   ActiveInCluster   ON      control-plane   cluster-prod-gpu-k8s
-bmh-master-k8s-03   ActiveInCluster   ON      control-plane   cluster-prod-gpu-k8s
-bmh-worker-k8s-01   ActiveInCluster   ON      worker-gpu      cluster-prod-gpu-k8s
-bmh-worker-k8s-02   ActiveInCluster   ON      worker-gpu      cluster-prod-gpu-k8s`
-	case strings.Contains(cmd, "ironic"):
-		stdout = `+--------------------------------------+---------+---------------+-------------+--------------------+
-| UUID                                 | Name    | Power State   | Prov State  | Maintenance        |
-+--------------------------------------+---------+---------------+-------------+--------------------+
-| a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d | bmh-m01 | power on      | active      | False              |
-| b2c3d4e5-f6a7-8b9c-0d1e-2f3a4b5c6d7e | bmh-w01 | power on      | active      | False              |
-+--------------------------------------+---------+---------------+-------------+--------------------+`
-	default:
-		stdout = fmt.Sprintf("[Eph-Node Agent Console] Command '%s' executed successfully with exit code 0.", cmd)
-	}
-
-	return map[string]interface{}{
-		"command":   cmd,
-		"exit_code": 0,
-		"timestamp": timestamp,
-		"stdout":    stdout,
-		"stderr":    "",
-	}
-}
-
 // ScaleCluster handles autonomous scale-up or scale-down.
 func (e *Engine) ScaleCluster(clusterID string, targetWorkers int) (*models.TargetCluster, error) {
 	e.mu.Lock()

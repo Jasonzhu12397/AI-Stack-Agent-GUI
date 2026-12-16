@@ -1792,7 +1792,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
         setTerminalCommand('');
         fetchMetal3Data();
       }
-    } catch (err) {
+    } catch (err: any) {
+      setAlertFeedback({ message: err?.message || 'Command was rejected by Agent Control', type: 'error' });
       console.error('Failed to dispatch command:', err);
     } finally {
       setExecutingCmd(false);
