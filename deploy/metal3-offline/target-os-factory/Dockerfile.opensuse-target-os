@@ -2,13 +2,6 @@
 # Target OS Image Factory — openSUSE Leap 15.6 (Fallback Free Open-Source Distribution)
 # Supports both OS_PROFILE=KUBEVIRT_WORKLOAD_VNF and OS_PROFILE=KUBEVIRT_TARGET_K8S_NODE
 
-FROM golang:1.22-bookworm AS target-agent-builder
-WORKDIR /src
-COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
-COPY backend-go/ ./backend-go/
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
-    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
-
 FROM opensuse/leap:15.6 AS opensuse-target-os
 ARG OS_PROFILE=KUBEVIRT_WORKLOAD_VNF
 ARG K8S_VERSION=v1.31.2
@@ -39,9 +32,7 @@ RUN mkdir -p /opt/cni/bin /etc/modules-load.d /etc/sysctl.d && \
       if [ -f /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz ]; then tar -xzf /tmp/k8s-bins/cni-plugins-linux-amd64-v1.6.0.tgz -C /opt/cni/bin; fi; \
     fi && rm -rf /tmp/k8s-bins
 
-COPY --from=target-agent-builder /out/target-agent /usr/local/bin/target-agent
 RUN mkdir -p /opt/metal3-offline/node-files /etc/metal3-offline && \
-    chmod +x /usr/local/bin/target-agent && \
     printf '{"distro":"opensuse-leap-15.6","profile":"%s","k8s_version":"%s","eph_secrets_excluded":true,"runtime_package_install_allowed":false,"layer":"build-time-golden-image"}\n' "${OS_PROFILE}" "${K8S_VERSION}" > /etc/metal3-offline/image-build-manifest.json && \
     truncate -s 0 /etc/machine-id || true && \
     rm -f /etc/ssh/ssh_host_* /etc/eph-bootstrap /bin/eph-agent /etc/kubernetes/eph-admin.conf
