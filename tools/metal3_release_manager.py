@@ -534,10 +534,10 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
 
 
 SUPPORT_BINARIES = {
-    "containerd": ("containerd/containerd", "v1.7.23", "containerd-1.7.23-linux-amd64.tar.gz", ".sha256sum"),
-    "runc": ("opencontainers/runc", "v1.1.15", "runc.amd64", ".sha256sum"),
-    "cni-plugins": ("containernetworking/plugins", "v1.6.0", "cni-plugins-linux-amd64-v1.6.0.tgz", ".sha256"),
-    "crictl": ("kubernetes-sigs/cri-tools", "v1.31.1", "crictl-v1.31.1-linux-amd64.tar.gz", ".sha256"),
+    "containerd": ("containerd/containerd", "v1.7.23", "containerd-1.7.23-linux-amd64.tar.gz", "containerd-1.7.23-linux-amd64.tar.gz.sha256sum"),
+    "runc": ("opencontainers/runc", "v1.1.15", "runc.amd64", "runc.sha256sum"),
+    "cni-plugins": ("containernetworking/plugins", "v1.6.0", "cni-plugins-linux-amd64-v1.6.0.tgz", "cni-plugins-linux-amd64-v1.6.0.tgz.sha256"),
+    "crictl": ("kubernetes-sigs/cri-tools", "v1.31.1", "crictl-v1.31.1-linux-amd64.tar.gz", "crictl-v1.31.1-linux-amd64.tar.gz.sha256"),
 }
 
 
@@ -552,12 +552,12 @@ def stage_support_binaries(plan: dict[str, Any], stage_root: Path) -> list[dict[
         repo, tag, asset_name, checksum_suffix = SUPPORT_BINARIES[key]
         release = api_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
         assets = {asset["name"]: asset for asset in release.get("assets", [])}
-        if asset_name not in assets or asset_name + checksum_suffix not in assets:
+        if asset_name not in assets or checksum_suffix not in assets:
             raise ReleaseError(f"{repo} {tag} is missing {asset_name} or its checksum")
         destination = bin_dir / asset_name
         actual = download(assets[asset_name]["browser_download_url"], destination)
-        checksum_text = download(assets[asset_name + checksum_suffix]["browser_download_url"], bin_dir / (asset_name + checksum_suffix))
-        expected = (bin_dir / (asset_name + checksum_suffix)).read_text(encoding="utf-8").split()[0]
+        download(assets[checksum_suffix]["browser_download_url"], bin_dir / checksum_suffix)
+        expected = (bin_dir / checksum_suffix).read_text(encoding="utf-8").split()[0]
         if actual != expected:
             destination.unlink(missing_ok=True)
             raise ReleaseError(f"checksum mismatch for {key}: expected {expected}, got {actual}")
