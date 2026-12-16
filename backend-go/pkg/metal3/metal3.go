@@ -1368,6 +1368,13 @@ func (e *Engine) RegisterHost(input RegisterHostInput) (*models.BareMetalHost, e
 		ramGB = 512
 	}
 
+	e.mu.RLock()
+	_, alreadyExists := e.hosts[name]
+	e.mu.RUnlock()
+	if alreadyExists {
+		return nil, fmt.Errorf("BareMetalHost '%s' already exists in inventory", name)
+	}
+
 	var enrollment *ironicEnrollment
 	if ironicEnabled() {
 		var err error
