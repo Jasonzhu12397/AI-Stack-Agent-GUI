@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metal3-agent-control-plane
+  namespace: metal3-system
+data:
+  AGENT_CONTROL_URL: "https://REPLACE_WITH_SHARED_CONTROL_PLANE_FQDN"
