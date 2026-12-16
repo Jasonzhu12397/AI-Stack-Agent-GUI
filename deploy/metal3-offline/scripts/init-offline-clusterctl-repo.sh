@@ -21,6 +21,17 @@ if [[ ! -f "${RELEASE_LOCK_FILE}" ]] || ! python3 -c 'import json,sys; sys.exit(
   exit 1
 fi
 
+# Derive selected versions from the candidate lock; explicit env still wins.
+if [[ -z "${CAPI_VERSION:-}" || -z "${CAPM3_VERSION:-}" || -z "${IPAM_VERSION:-}" || -z "${BMO_VERSION:-}" ]]; then
+  LOCK_VERSIONS="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["cluster_api_version"], d["metal3_capm3_version"], d["ipam_version"], d["bmo_version"])' "${RELEASE_LOCK_FILE}")"
+  read -r LOCK_CAPI LOCK_CAPM3 LOCK_IPAM LOCK_BMO <<< "${LOCK_VERSIONS}"
+  CAPI_VERSION="${CAPI_VERSION:-${LOCK_CAPI}}"
+  CAPM3_VERSION="${CAPM3_VERSION:-${LOCK_CAPM3}}"
+  IPAM_VERSION="${IPAM_VERSION:-${LOCK_IPAM}}"
+  BMO_VERSION="${BMO_VERSION:-${LOCK_BMO}}"
+fi
+STAGED_PROVIDERS="${STAGED_PROVIDERS:-${RELEASE_BUNDLE_ROOT}/clusterctl-repo/providers}"
+
 CORE_SRC="${STAGED_PROVIDERS}/core-cluster-api/${CAPI_VERSION}"
 BOOTSTRAP_SRC="${STAGED_PROVIDERS}/bootstrap-kubeadm/${CAPI_VERSION}"
 CONTROL_PLANE_SRC="${STAGED_PROVIDERS}/control-plane-kubeadm/${CAPI_VERSION}"
