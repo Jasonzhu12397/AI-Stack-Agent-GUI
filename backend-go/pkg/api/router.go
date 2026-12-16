@@ -2650,6 +2650,13 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": plan})
 	})
 
+	s.Mux.HandleFunc("GET /api/v1/metal3/clusters/{id}/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "Cluster/"+r.PathValue("id")+"/Bootstrap", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.BootstrapSummaries(r.PathValue("id"))})
+	})
+
 	s.Mux.HandleFunc("GET /api/v1/metal3/bootstrap/{token}", func(w http.ResponseWriter, r *http.Request) {
 		plan, ok := s.Metal3.GetBootstrapPlan(r.PathValue("token"))
 		if !ok {

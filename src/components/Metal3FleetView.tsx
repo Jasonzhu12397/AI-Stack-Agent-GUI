@@ -235,6 +235,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const [deployingCluster, setDeployingCluster] = useState<boolean>(false);
   const [deployClusterError, setDeployClusterError] = useState<string>('');
   const [selectedClusterId, setSelectedClusterId] = useState<string>('');
+  const [bootstrapRows, setBootstrapRows] = useState<Array<{ host_name: string; role: string; status: string; message: string; has_join_command: boolean }>>([]);
 
   // Elastic Scaling Modal
   const [showScaleModal, setShowScaleModal] = useState<boolean>(false);
@@ -1888,6 +1889,27 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
     clusters[0];
 
   const isStandaloneImagesView = standaloneImageCenter && activeSubTab === 'images';
+
+  useEffect(() => {
+    const clusterId = activeCluster?.id;
+    if (!clusterId) {
+      setBootstrapRows([]);
+      return;
+    }
+    let cancelled = false;
+    safeJsonFetch(`/api/v1/metal3/clusters/${clusterId}/bootstrap`)
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        setBootstrapRows(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setBootstrapRows([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCluster?.id]);
 
   const openMetal3AutoModal = async () => {
     setShowMetal3AutoModal(true);
@@ -4063,6 +4085,42 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     );
                   })}
                 </div>
+              </div>
+              <div className="mt-6 bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-xs font-semibold text-slate-700">
+                    {language === 'zh' ? '首启引导（Ironic 配置盘 / kubeadm）' : 'First-boot bootstrap (Ironic config drive / kubeadm)'}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-500">{bootstrapRows.length} hosts</span>
+                </div>
+                {bootstrapRows.length === 0 ? (
+                  <div className="text-[11px] text-slate-500">
+                    {language === 'zh'
+                      ? '该集群没有首启引导记录。直接 Metal3 部署会为每台主机生成配置盘；未生成的集群不会进入真机验收。'
+                      : 'No first-boot records. A direct Metal3 deployment generates a config drive per host; without it the cluster never reaches real acceptance.'}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {bootstrapRows.map((row) => (
+                      <div key={row.host_name} className="flex items-center justify-between bg-white border border-slate-200 rounded px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-mono font-semibold text-slate-800 truncate">{row.host_name}</div>
+                          <div className="text-[10px] text-slate-500">{row.role}</div>
+                        </div>
+                        <div className="text-right">
+                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                            row.status === 'joined' || row.status === 'initialized'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : row.status === 'failed'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}>{row.status}</span>
+                          {row.has_join_command && <div className="text-[9px] text-slate-500 mt-0.5">join command published</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ) : (

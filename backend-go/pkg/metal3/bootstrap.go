@@ -289,3 +289,37 @@ func (e *Engine) GetBootstrapPlan(token string) (*BootstrapPlan, bool) {
 	}
 	return e.bootstrap.get(token)
 }
+
+// BootstrapSummary is the secret-free view rendered in the cluster detail UI.
+type BootstrapSummary struct {
+	HostName  string    `json:"host_name"`
+	Role      string    `json:"role"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	HasJoin   bool      `json:"has_join_command"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BootstrapSummaries lists first-boot progress for one cluster without tokens.
+func (e *Engine) BootstrapSummaries(clusterID string) []BootstrapSummary {
+	result := []BootstrapSummary{}
+	if e.bootstrap == nil {
+		return result
+	}
+	e.bootstrap.mu.RLock()
+	defer e.bootstrap.mu.RUnlock()
+	for _, plan := range e.bootstrap.plans {
+		if plan.ClusterID != clusterID {
+			continue
+		}
+		result = append(result, BootstrapSummary{
+			HostName:  plan.HostName,
+			Role:      plan.Role,
+			Status:    plan.Status,
+			Message:   plan.Message,
+			HasJoin:   plan.JoinCommand != "",
+			UpdatedAt: plan.UpdatedAt,
+		})
+	}
+	return result
+}
