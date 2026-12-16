@@ -270,3 +270,46 @@ test('PersonalAgentEngine persists custom profiles, memories, and storage status
   }
 });
 
+
+test('UserAuthService persists password and OTP throttles across WAL reload', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-auth-throttle-'));
+  const walFile = path.join(tmpDir, 'user-auth-wal.json');
+  try {
+    const auth1 = new UserAuthService(walFile);
+    const reg = auth1.registerWithPassword({
+      email: 'throttle.tester@acme-corp.io',
+      password: 'StrongPassword#2026',
+      name: 'Throttle Tester',
+    });
+    assert.equal(reg.ok, true);
+    if (!reg.ok) return;
+
+    for (let i = 0; i < 5; i++) {
+      const failed = auth1.loginWithPassword({
+        identifier: 'throttle.tester@acme-corp.io',
+        password: 'IncorrectPassword#2026',
+      });
+      assert.equal(failed.ok, false);
+    }
+    const otp = await auth1.sendOtp('otp.throttle@acme-corp.io', {
+      env: { NODE_ENV: 'development' },
+    });
+    assert.equal(otp.ok, true);
+
+    const auth2 = new UserAuthService(walFile);
+    const locked = auth2.loginWithPassword({
+      identifier: 'throttle.tester@acme-corp.io',
+      password: 'StrongPassword#2026',
+    });
+    assert.equal(locked.ok, false);
+    if (locked.ok === false) assert.equal(locked.code, 'LOGIN_LOCKED');
+
+    const otpRetry = await auth2.sendOtp('otp.throttle@acme-corp.io', {
+      env: { NODE_ENV: 'development' },
+    });
+    assert.equal(otpRetry.ok, false);
+    if (otpRetry.ok === false) assert.equal(otpRetry.code, 'OTP_RATE_LIMITED');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
