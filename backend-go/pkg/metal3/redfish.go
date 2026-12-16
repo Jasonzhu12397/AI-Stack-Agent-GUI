@@ -3,6 +3,7 @@ package metal3
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ type bmcCredentials struct {
 	Username    string
 	Password    string
 	InsecureTLS bool
+	RootCAs     *x509.CertPool
 	Timeout     time.Duration
 }
 
@@ -49,10 +51,21 @@ func bmcCredentialsFromEnv() (*bmcCredentials, error) {
 	if username == "" || password == "" {
 		return nil, fmt.Errorf("BMC credentials are not configured. Set METAL3_BMC_USERNAME and METAL3_BMC_PASSWORD, or switch METAL3_BMC_EXECUTION=simulation")
 	}
-	insecure := true
+	insecure := false
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("METAL3_BMC_TLS_INSECURE"))) {
-	case "0", "false", "no", "off":
-		insecure = false
+	case "1", "true", "yes", "on":
+		insecure = true
+	}
+	var rootCAs *x509.CertPool
+	if caFile := strings.TrimSpace(os.Getenv("METAL3_BMC_CA_FILE")); caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read METAL3_BMC_CA_FILE: %w", err)
+		}
+		rootCAs = x509.NewCertPool()
+		if !rootCAs.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("METAL3_BMC_CA_FILE contains no valid certificates")
+		}
 	}
 	timeoutMs := 20000
 	if raw := strings.TrimSpace(os.Getenv("METAL3_BMC_TIMEOUT_MS")); raw != "" {
@@ -60,7 +73,7 @@ func bmcCredentialsFromEnv() (*bmcCredentials, error) {
 			timeoutMs = parsed
 		}
 	}
-	return &bmcCredentials{Username: username, Password: password, InsecureTLS: insecure, Timeout: time.Duration(timeoutMs) * time.Millisecond}, nil
+	return &bmcCredentials{Username: username, Password: password, InsecureTLS: insecure, RootCAs: rootCAs, Timeout: time.Duration(timeoutMs) * time.Millisecond}, nil
 }
 
 func normalizeRedfishAddress(address string) (origin string, systemPath string, err error) {
@@ -83,6 +96,12 @@ func normalizeRedfishAddress(address string) (origin string, systemPath string, 
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return "", "", fmt.Errorf("unsupported BMC protocol %q", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", "", fmt.Errorf("BMC address must not contain credentials, query parameters or fragments")
+	}
+	if parsed.Scheme == "http" && parsed.Hostname() != "localhost" && parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "::1" {
+		return "", "", fmt.Errorf("plain HTTP is allowed only for loopback Redfish test endpoints")
 	}
 	if strings.Contains(strings.ToLower(parsed.Path), "/systems") {
 		systemPath = strings.TrimRight(parsed.Path, "/")
@@ -112,9 +131,19 @@ type redfishClient struct {
 
 func newRedfishClient(credentials *bmcCredentials) *redfishClient {
 	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: credentials.InsecureTLS},
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: credentials.InsecureTLS, RootCAs: credentials.RootCAs},
 	}
-	return &redfishClient{credentials: credentials, http: &http.Client{Timeout: credentials.Timeout, Transport: transport}}
+	client := &http.Client{Timeout: credentials.Timeout, Transport: transport}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 || !strings.EqualFold(req.URL.Scheme, via[0].URL.Scheme) || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return fmt.Errorf("Redfish redirect to a different origin is blocked")
+		}
+		if len(via) >= 5 {
+			return fmt.Errorf("too many Redfish redirects")
+		}
+		return nil
+	}
+	return &redfishClient{credentials: credentials, http: client}
 }
 
 func (c *redfishClient) request(method, target string, body interface{}) (int, map[string]interface{}, error) {
@@ -222,6 +251,12 @@ func redfishSetPower(address, action string) (string, string, int, error) {
 		if reset, ok := actions["#ComputerSystem.Reset"].(map[string]interface{}); ok {
 			if target, ok := reset["target"].(string); ok && target != "" {
 				if strings.HasPrefix(target, "http") {
+					origin, _, _ := normalizeRedfishAddress(address)
+					parsedTarget, parseErr := url.Parse(target)
+					parsedOrigin, originErr := url.Parse(origin)
+					if parseErr != nil || originErr != nil || !strings.EqualFold(parsedTarget.Scheme, parsedOrigin.Scheme) || !strings.EqualFold(parsedTarget.Host, parsedOrigin.Host) {
+						return "", "", 0, fmt.Errorf("BMC returned a reset target outside its own origin")
+					}
 					resetTarget = target
 				} else {
 					origin, _, _ := normalizeRedfishAddress(address)
