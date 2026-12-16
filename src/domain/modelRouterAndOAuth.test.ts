@@ -816,3 +816,62 @@ test('PluginOAuthManager: GitHub PAT Server Token Vault RBAC, live verification,
 
 
 
+
+
+test('PluginOAuthManager: Feishu uses app_id authorization and app_access_token exchange', async () => {
+  const mgr = new PluginOAuthManager();
+  const origin = 'https://oauth.example.test';
+  const env = {
+    FEISHU_OAUTH_CLIENT_ID: 'cli_feishu_test',
+    FEISHU_OAUTH_CLIENT_SECRET: 'feishu_secret_test',
+  };
+  const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'feishu_enterprise', origin, env);
+  assert.equal(init.ok, true);
+  if (!init.ok) throw new Error('expected Feishu authorization URL');
+  const authorizeUrl = new URL(init.url);
+  assert.equal(authorizeUrl.searchParams.get('app_id'), 'cli_feishu_test');
+  assert.equal(authorizeUrl.searchParams.has('client_id'), false);
+
+  const requested: string[] = [];
+  const feishuFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url);
+    requested.push(target);
+    if (target.endsWith('/auth/v3/app_access_token/internal')) {
+      const body = JSON.parse(String(init?.body || '{}'));
+      assert.equal(body.app_id, 'cli_feishu_test');
+      assert.equal(body.app_secret, 'feishu_secret_test');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ app_access_token: 'app_access_test_token' }),
+      } as unknown as Response;
+    }
+
+    assert.equal(target, 'https://open.feishu.cn/open-apis/authen/v1/oidc/access_token');
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer app_access_test_token');
+    const body = JSON.parse(String(init?.body || '{}'));
+    assert.equal(body.grant_type, 'authorization_code');
+    assert.equal(body.code, 'feishu_auth_code');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: 0,
+        data: {
+          access_token: 'feishu_user_access_token',
+          refresh_token: 'feishu_user_refresh_token',
+          expires_in: 7200,
+          scope: 'contact:user.base:readonly',
+        },
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  const callback = await mgr.handleCallback(
+    { code: 'feishu_auth_code', state: init.state },
+    { env, fetchImpl: feishuFetch },
+  );
+  assert.equal(callback.ok, true);
+  assert.equal(requested.length, 2);
+  assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'feishu_enterprise'), true);
+});
