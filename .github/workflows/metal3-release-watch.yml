@@ -1,0 +1,95 @@
+name: Metal3 Upstream Release Watch
+
+on:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      kubernetes:
+        description: "Exact Kubernetes tag (blank = latest stable)"
+        required: false
+        type: string
+      capi:
+        description: "Exact Cluster API tag (blank = latest compatible stable)"
+        required: false
+        type: string
+      capm3:
+        description: "Exact CAPM3 tag (blank = latest supported stable)"
+        required: false
+        type: string
+      ipam:
+        description: "Exact IPAM tag (blank = matching supported stable)"
+        required: false
+        type: string
+      bmo:
+        description: "Exact BMO tag (blank = matching supported stable)"
+        required: false
+        type: string
+      ironic:
+        description: "Exact Ironic tag (blank = supported stable)"
+        required: false
+        type: string
+      allow_prerelease:
+        description: "Allow prereleases for lab evaluation only"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover community releases
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Discover upstream release tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python tools/metal3_release_manager.py discover > metal3-release-discovery.json
+          python - <<'PY'
+          import json
+          data = json.load(open("metal3-release-discovery.json", encoding="utf-8"))
+          summary = ["## Metal3 upstream release watch", "", f"Discovered: {data['discovered_at']}", "", "| Component | Latest stable | Latest supported stable |", "|---|---|---|"]
+          for name, component in data["components"].items():
+              summary.append(f"| {name} | {component['latest_stable']} | {component['latest_supported_stable']} |")
+          summary += ["", f"Kubernetes latest stable: **{data['kubernetes']['latest_stable']}**", "", "This job only discovers upstream releases. It never silently changes the active offline release lock."]
+          open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("\n".join(summary) + "\n")
+          PY
+      - name: Plan and stage explicitly selected release bundle
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KUBERNETES: ${{ inputs.kubernetes }}
+          CAPI: ${{ inputs.capi }}
+          CAPM3: ${{ inputs.capm3 }}
+          IPAM: ${{ inputs.ipam }}
+          BMO: ${{ inputs.bmo }}
+          IRONIC: ${{ inputs.ironic }}
+          ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
+        run: |
+          args=()
+          [[ -n "$KUBERNETES" ]] && args+=(--kubernetes "$KUBERNETES")
+          [[ -n "$CAPI" ]] && args+=(--capi "$CAPI")
+          [[ -n "$CAPM3" ]] && args+=(--capm3 "$CAPM3")
+          [[ -n "$IPAM" ]] && args+=(--ipam "$IPAM")
+          [[ -n "$BMO" ]] && args+=(--bmo "$BMO")
+          [[ -n "$IRONIC" ]] && args+=(--ironic "$IRONIC")
+          [[ "$ALLOW_PRERELEASE" == "true" ]] && args+=(--allow-prerelease)
+          python tools/metal3_release_manager.py plan "${args[@]}"
+          python tools/metal3_release_manager.py stage
+          python tools/metal3_release_manager.py verify
+      - name: Upload discovery and candidate bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: metal3-upstream-release-${{ github.run_id }}
+          path: |
+            metal3-release-discovery.json
+            deploy/metal3-offline/staged-releases/
+          if-no-files-found: warn
+          retention-days: 30
