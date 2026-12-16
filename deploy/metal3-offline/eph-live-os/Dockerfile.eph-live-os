@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     systemd systemd-sysv live-boot cloud-init chrony \
-    linux-image-amd64 initramfs-tools grub-common grub-pc-bin grub-efi-amd64-bin xorriso squashfs-tools \
+    linux-image-amd64 initramfs-tools grub-common grub-pc-bin grub-efi-amd64-bin grub2-common xorriso squashfs-tools mtools \
     python3 python3-minimal python3-yaml \
     iproute2 dnsmasq iptables conntrack ethtool socat iputils-ping curl ca-certificates kmod pciutils \
     && rm -rf /var/lib/apt/lists/*
