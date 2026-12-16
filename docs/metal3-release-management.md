@@ -89,7 +89,7 @@ CLUSTERCTL_CONF_DIR=/etc/cluster-api \
 bash deploy/metal3-offline/scripts/init-offline-clusterctl-repo.sh
 ```
 
-The installer uses the exact versions in the candidate lock and does not overwrite the active `deploy/metal3-offline/release-lock.json`. The candidate must be explicitly promoted only after the full offline image bundle, binary checksums, OCI digests, CRDs, webhook readiness, and integration tests pass.
+The installer uses the exact versions in the candidate lock and does not overwrite the active `deploy/metal3-offline/release-lock.json`. `deploy-offline.sh` now reads CAPI/CAPM3/IPAM versions from the selected lock instead of hard-coded v1.8.x flags. It refuses to deploy a candidate until the lock records verified provider manifests, OCI image digests, and Kubernetes binaries. The currently active v2.4.0 lock remains the legacy v1.31.2 / CAPI v1.8.4 / CAPM3 v1.8.0 / BMO v0.7.1 / Ironic 26.1.0-offline bundle; it has not been silently replaced.
 
 ## Automation
 
