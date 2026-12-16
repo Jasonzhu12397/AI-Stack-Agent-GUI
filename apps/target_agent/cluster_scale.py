@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from packages.agent_contracts.cluster_scale import (
+    ACTION,
     ClusterScaleError,
     simulation_plan,
     validate_request,
