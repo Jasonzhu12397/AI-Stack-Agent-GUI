@@ -57,7 +57,10 @@ func (e *Engine) targetKubeAPI(req models.OmniDeployRequest, cpHosts []string) (
 		if err != nil {
 			return nil, fmt.Errorf("read OMNI_KUBE_CA_FILE: %w", err)
 		}
-		pool := x509.NewCertPool()
+		pool, poolErr := x509.SystemCertPool()
+		if poolErr != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("OMNI_KUBE_CA_FILE contains no valid certificates")
 		}
