@@ -50,15 +50,6 @@ if [ -x "${OFFLINE_DIR}/scripts/init-offline-clusterctl-repo.sh" ]; then
   bash "${OFFLINE_DIR}/scripts/init-offline-clusterctl-repo.sh"
 fi
 
-# Import bundled OCI images into the in-memory containerd store.
-if command -v ctr >/dev/null 2>&1 && [ -d "${OFFLINE_DIR}/images" ]; then
-  for tar_file in "${OFFLINE_DIR}"/images/*.tar; do
-    [ -e "${tar_file}" ] || continue
-    echo "[EPH-Live OS] Importing offline OCI image into RAM containerd: ${tar_file}"
-    ctr -n k8s.io images import "${tar_file}"
-  done
-fi
-
 # The deployment orchestrator installs providers, Ironic, BMO, and Agents
 # after namespaces, shared-control configuration, and enrollment Secrets are validated.
 if ! command -v clusterctl >/dev/null 2>&1 || ! command -v kubectl >/dev/null 2>&1; then
