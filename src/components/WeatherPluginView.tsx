@@ -48,6 +48,7 @@ export const WeatherPluginView: React.FC = () => {
       const json = await apiFetch('/weather/query', {
         method: 'POST',
         body: { city, units: unit },
+        timeoutMs: 35_000,
       });
       if (json.data) {
         setWeatherData(json.data);

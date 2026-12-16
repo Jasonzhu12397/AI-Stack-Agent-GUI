@@ -22,6 +22,7 @@ import { globalMCPRegistry } from './telemetryAndMcp';
 import { globalMetal3Engine } from './metal3';
 import { globalPersonalAgentEngine } from './personalAgent';
 import { PluginRegistry } from './plugins';
+import { buildLiveGeoContext } from '../server/workbenchRoutes';
 import {
   deterministicSynthesizeFromPrompt,
   runH2VqeSweep,
@@ -1596,23 +1597,31 @@ export class ChatWorkspaceEngine {
           ? ''
           : [personalCtx.promptBlock, quantumContextNote].filter(Boolean).join('\n'),
       });
-      void this.executeRealLLMRun({
-        state: streamState,
-        assistantMsg,
-        conv,
-        prompt: cleanContent,
-        systemPrompt,
-        history: historyMessages,
-        routeDecision,
-        isInfraDeploy,
-        targetInfo,
-        attachments,
-        knowledgeRefs,
-        skillsUsed,
-        tenantId: principal.tenant_id,
-        toolsUsed: requestedTools,
-        personalAgentId: personalCtx.profile.id,
-      });
+      void (async () => {
+        let liveContext = '';
+        try {
+          liveContext = await buildLiveGeoContext(cleanContent);
+        } catch {
+          liveContext = '';
+        }
+        await this.executeRealLLMRun({
+          state: streamState,
+          assistantMsg,
+          conv,
+          prompt: cleanContent,
+          systemPrompt: liveContext ? `${systemPrompt}\n\n${liveContext}` : systemPrompt,
+          history: historyMessages,
+          routeDecision,
+          isInfraDeploy,
+          targetInfo,
+          attachments,
+          knowledgeRefs,
+          skillsUsed,
+          tenantId: principal.tenant_id,
+          toolsUsed: requestedTools,
+          personalAgentId: personalCtx.profile.id,
+        });
+      })();
     }
 
     this.saveToDisk();

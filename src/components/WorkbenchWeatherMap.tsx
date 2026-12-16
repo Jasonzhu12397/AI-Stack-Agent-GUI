@@ -76,6 +76,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
     try {
       const payload = await apiFetch<WeatherPayload & { success?: boolean }>(
         `/workbench/weather?place=${encodeURIComponent(next)}`,
+        { timeoutMs: 35_000 },
       );
       setWeather(payload);
       setWeatherPlace(next);
@@ -98,6 +99,7 @@ export const WorkbenchWeatherMap: React.FC<WorkbenchWeatherMapProps> = ({ langua
     try {
       const payload = await apiFetch<PlacePayload & { success?: boolean }>(
         `/workbench/place?query=${encodeURIComponent(next)}&city=${encodeURIComponent(weatherPlace)}`,
+        { timeoutMs: 35_000 },
       );
       setMapPlace(payload.place);
       setMapQuery(next);

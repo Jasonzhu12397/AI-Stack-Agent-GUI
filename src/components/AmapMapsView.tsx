@@ -155,7 +155,7 @@ export const AmapMapsView: React.FC = () => {
 
   const fetchWeather = useCallback(async (cityName: string) => {
     try {
-      const json: any = await apiFetch(`/workbench/weather?place=${encodeURIComponent(cityName)}`);
+      const json: any = await apiFetch(`/workbench/weather?place=${encodeURIComponent(cityName)}`, { timeoutMs: 35_000 });
       if (json) setWeather(json);
     } catch {
       setWeather(null);
@@ -168,6 +168,7 @@ export const AmapMapsView: React.FC = () => {
     try {
       const json: any = await apiFetch(
         `/workbench/poi?longitude=${lng}&latitude=${lat}&radius=5000&limit=12&city=${encodeURIComponent(cityName)}`,
+        { timeoutMs: 35_000 },
       );
       const items: AmapPlace[] = Array.isArray(json?.items) ? json.items : [];
       setPoiResults(items);
@@ -237,7 +238,7 @@ export const AmapMapsView: React.FC = () => {
       const { lat, lng } = event.latlng;
       setMarker(lng, lat, pointText(lng, lat));
       try {
-        const json: any = await apiFetch(`/workbench/regeo?longitude=${lng}&latitude=${lat}`);
+        const json: any = await apiFetch(`/workbench/regeo?longitude=${lng}&latitude=${lat}`, { timeoutMs: 35_000 });
         const place = json?.place;
         if (place) {
           setMarkerTitle(place.name || place.address || pointText(lng, lat));
@@ -281,11 +282,12 @@ export const AmapMapsView: React.FC = () => {
     setError(null);
     setDistanceCalc(null);
     try {
-      const geo: any = await apiFetch(`/workbench/geocode?address=${encodeURIComponent(query)}&city=${encodeURIComponent(activeCity)}`);
+      const geo: any = await apiFetch(`/workbench/geocode?address=${encodeURIComponent(query)}&city=${encodeURIComponent(activeCity)}`, { timeoutMs: 35_000 });
       let place: AmapPlace | null = geo?.place || null;
       if (!place) {
         const search: any = await apiFetch(
           `/workbench/poi?query=${encodeURIComponent(query)}&city=${encodeURIComponent(activeCity)}&limit=1`,
+          { timeoutMs: 35_000 },
         );
         place = Array.isArray(search?.items) ? search.items[0] : null;
       }
@@ -324,6 +326,7 @@ export const AmapMapsView: React.FC = () => {
       if (!destination) {
         const airport: any = await apiFetch(
           `/workbench/poi?query=${encodeURIComponent(zh ? '机场' : 'airport')}&city=${encodeURIComponent(activeCity)}&limit=1`,
+          { timeoutMs: 35_000 },
         );
         destination = Array.isArray(airport?.items) ? airport.items[0] : null;
       }
@@ -334,6 +337,7 @@ export const AmapMapsView: React.FC = () => {
       const route: any = await apiFetch(
         `/workbench/route?origin=${pointText(center.lng, center.lat)}&destination=${pointText(destination.longitude, destination.latitude)}` +
           `&mode=${mode}&city=${encodeURIComponent(activeCity)}`,
+        { timeoutMs: 35_000 },
       );
       const r = route?.route;
       if (!r) {

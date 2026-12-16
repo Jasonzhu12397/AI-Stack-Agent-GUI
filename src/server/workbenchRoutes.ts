@@ -66,7 +66,7 @@ export interface AmapPlace {
   level?: string;
 }
 
-async function geocodeAmap(query: string, city?: string): Promise<AmapPlace | null> {
+export async function geocodeAmap(query: string, city?: string): Promise<AmapPlace | null> {
   const key = amapKey();
   if (!key) throw new Error('AMAP_API_KEY is not configured');
   const url =
@@ -131,7 +131,7 @@ function poiToPlace(poi: any): AmapPlace | null {
   };
 }
 
-async function searchPoiAmap(params: {
+export async function searchPoiAmap(params: {
   query?: string;
   city?: string;
   longitude?: number;
@@ -173,7 +173,7 @@ async function searchPoiAmap(params: {
     .filter(Boolean) as Array<AmapPlace & { distance_m?: number; type?: string }>;
 }
 
-async function routeAmap(origin: [number, number], destination: [number, number], mode: string, city?: string) {
+export async function routeAmap(origin: [number, number], destination: [number, number], mode: string, city?: string) {
   const key = amapKey();
   if (!key) throw new Error('AMAP_API_KEY is not configured');
   const type = ['walking', 'bicycling', 'transit'].includes(mode) ? mode : 'driving';
@@ -606,3 +606,148 @@ workbenchRouter.get('/workbench/static-map', async (req: Request, res: Response)
     return fail(res, 502, 'MAP_UNAVAILABLE', error?.message || 'The map provider is unreachable.');
   }
 });
+
+
+// Chat grounding: answer live weather / map questions from the same Amap and
+// Open-Meteo sources used by the workbench, instead of letting a small local
+// model claim it has no real-time data.
+const GEO_CITY_HINTS: Array<[string, string]> = [
+  ['西安', '西安'],
+  ["Xi'an", '西安'],
+  ['Xian', '西安'],
+  ['北京', '北京'],
+  ['Beijing', '北京'],
+  ['上海', '上海'],
+  ['Shanghai', '上海'],
+  ['深圳', '深圳'],
+  ['Shenzhen', '深圳'],
+  ['杭州', '杭州'],
+  ['Hangzhou', '杭州'],
+  ['成都', '成都'],
+  ['Chengdu', '成都'],
+  ['纽约', '纽约'],
+  ['New York', '纽约'],
+  ['东京', '东京'],
+  ['Tokyo', '东京'],
+  ['伦敦', '伦敦'],
+  ['London', '伦敦'],
+  ['巴黎', '巴黎'],
+  ['Paris', '巴黎'],
+  ['新加坡', '新加坡'],
+  ['Singapore', '新加坡'],
+];
+
+function findGeoCity(prompt: string): string | null {
+  const lower = prompt.toLowerCase();
+  for (const [hint, city] of GEO_CITY_HINTS) {
+    if (prompt.includes(hint) || lower.includes(hint.toLowerCase())) return city;
+  }
+  return null;
+}
+
+function isCodeTroubleshooting(prompt: string): boolean {
+  return /bug|报错|错误|异常|接口|代码|开发|修复|部署|超时|timeout|failed|stack trace/i.test(prompt);
+}
+
+function formatWeatherContext(payload: Awaited<ReturnType<typeof weatherForPlace>>): string {
+  const current: any = payload.current || {};
+  const days = Array.isArray(payload.days) ? payload.days.slice(0, 5) : [];
+  const dayLines = days.map((d: any) => {
+    const high = Number.isFinite(Number(d.temperature_max_c)) ? `${Math.round(Number(d.temperature_max_c))}°C` : '—';
+    const low = Number.isFinite(Number(d.temperature_min_c)) ? `${Math.round(Number(d.temperature_min_c))}°C` : '—';
+    return `- ${d.date}: ${d.condition || '未知'}，最高 ${high}，最低 ${low}`;
+  });
+  return [
+    '[实时天气工具结果]',
+    `数据源: ${payload.source}`,
+    `地点: ${payload.place?.name || ''}${payload.place?.admin1 ? `，${payload.place.admin1}` : ''}`,
+    `当前: ${current.temperature_c ?? '—'}°C，${current.condition || '未知'}，湿度 ${current.humidity_percent ?? '—'}%，风 ${current.wind_kmh ?? '—'} km/h${current.wind_direction ? `（${current.wind_direction}）` : ''}，AQI ${current.aqi ?? '—'}（${current.aqi_status || '未知'}）`,
+    `观测时间: ${current.observed_at || '—'}`,
+    dayLines.length ? `未来天气:\n${dayLines.join('\n')}` : '',
+    '请直接依据以上实时数据回答用户，禁止回答“无法获取实时天气”或要求用户自行查询。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function formatPoiContext(city: string, query: string, places: Array<AmapPlace & { distance_m?: number; type?: string }>): string {
+  const lines = places.slice(0, 8).map((p, index) => {
+    const distance = Number.isFinite(Number(p.distance_m)) ? `，距离约 ${Math.round(Number(p.distance_m))} 米` : '';
+    return `${index + 1}. ${p.name}｜${p.address || p.city || city}${distance}${p.type ? `｜${p.type}` : ''}`;
+  });
+  return [
+    '[实时地图工具结果]',
+    `地点: ${city}｜检索: ${query}`,
+    lines.length ? `高德地图返回:\n${lines.join('\n')}` : '高德地图未返回可用地点。',
+    '请直接依据以上高德实时结果回答，不要编造不存在的 POI、距离或地址。',
+  ].join('\n');
+}
+
+export async function buildLiveGeoContext(prompt: string): Promise<string> {
+  const text = String(prompt || '').trim();
+  if (!text || isCodeTroubleshooting(text)) return '';
+  const city = findGeoCity(text);
+
+  const weatherIntent = /天气|气温|温度|下雨|降雨|湿度|空气质量|aqi|weather|forecast|temperature/i.test(text);
+  if (weatherIntent) {
+    const place = city || DEFAULT_PLACE;
+    try {
+      return formatWeatherContext(await weatherForPlace(place));
+    } catch (error: any) {
+      return `[实时天气工具失败]\n地点: ${place}\n错误: ${error?.message || 'unknown'}\n请如实说明实时天气暂不可用。`;
+    }
+  }
+
+  const mapIntent = /地图|附近|周边|路线|导航|怎么走|多远|距离|地点|在哪|poi|map|route|nearby|direction/i.test(text);
+  if (!mapIntent) return '';
+
+  // Route query: 从 A 到 B 怎么走 / 多远
+  const routeMatch = text.match(/从(.{2,40}?)(?:到|去)(.{2,40}?)(?:怎么走|路线|导航|多远|距离|开车|驾车|步行|骑行|公交|地铁|$)/);
+  if (routeMatch) {
+    const originName = routeMatch[1].replace(/[，。！？?]/g, '').trim();
+    const destinationName = routeMatch[2].replace(/[，。！？?]/g, '').trim();
+    try {
+      const [origin, destination] = await Promise.all([
+        geocodeAmap(originName, city || undefined),
+        geocodeAmap(destinationName, city || undefined),
+      ]);
+      if (!origin || !destination) {
+        return `[实时地图工具结果]\n无法在高德地图定位起点或终点（起点: ${originName}，终点: ${destinationName}）。请如实说明未能定位，不要编造路线。`;
+      }
+      const mode = /步行/.test(text) ? 'walking' : /骑行/.test(text) ? 'bicycling' : /公交|地铁/.test(text) ? 'transit' : 'driving';
+      const route = await routeAmap([origin.longitude, origin.latitude], [destination.longitude, destination.latitude], mode, city || undefined);
+      if (!route) {
+        return `[实时地图工具结果]\n高德地图未返回 ${originName} 到 ${destinationName} 的可用路线。请如实说明，不要编造。`;
+      }
+      const distance = route.distance_m >= 1000 ? `${(route.distance_m / 1000).toFixed(1)} km` : `${route.distance_m} m`;
+      const duration = route.duration_s >= 3600 ? `${(route.duration_s / 3600).toFixed(1)} 小时` : `${Math.round(route.duration_s / 60)} 分钟`;
+      return [
+        '[实时地图工具结果]',
+        `路线: ${originName} → ${destinationName}（${route.mode}）`,
+        `距离: ${distance}，预计耗时: ${duration}`,
+        route.steps?.length ? `分段导航:\n${route.steps.slice(0, 10).map((step, i) => `${i + 1}. ${step}`).join('\n')}` : '高德未返回分段导航文本。',
+        '请直接依据以上高德路线回答，不要编造距离或耗时。',
+      ].join('\n');
+    } catch (error: any) {
+      return `[实时地图工具失败]\n路线: ${originName} → ${destinationName}\n错误: ${error?.message || 'unknown'}\n请如实说明路线服务暂不可用。`;
+    }
+  }
+
+  const query = text
+    .replace(/帮我|请|查一下|查询|看看|看一下|搜索|地图|附近|周边|有什么|推荐|在哪里|在哪|路线|导航|怎么走/g, ' ')
+    .replace(/[，。！？?]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const effectiveQuery = query || city;
+  if (!effectiveQuery) return '';
+  try {
+    const places = await searchPoiAmap({
+      query: effectiveQuery,
+      city: city || undefined,
+      limit: 8,
+    });
+    return formatPoiContext(city || '中国', effectiveQuery, places);
+  } catch (error: any) {
+    return `[实时地图工具失败]\n检索: ${effectiveQuery}\n错误: ${error?.message || 'unknown'}\n请如实说明地图服务暂不可用。`;
+  }
+}
