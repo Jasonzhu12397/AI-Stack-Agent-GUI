@@ -4516,7 +4516,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
 
                 <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
                   <span className="w-2 h-2 rounded-full bg-[#00A971]" />
-                  <span className="text-[11px] font-mono font-bold text-[#00875A]">ACTIVE</span>
+                  <span className="text-[11px] font-mono font-bold text-[#00875A]">{dualAgent?.bootstrap_agent?.status || 'OFFLINE'}</span>
                 </div>
               </div>
 
@@ -4527,7 +4527,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   </span>
                   <span className="text-[#00875A] font-bold flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#00A971]" />
-                    {dualAgent?.bootstrap_agent?.metrics?.ironic_state || 'HEALTHY (Port 6385)'}
+                    {dualAgent?.bootstrap_agent?.metrics?.ironic_state || 'UNKNOWN'}
                   </span>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -4535,7 +4535,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     {language === 'zh' ? 'Dnsmasq TFTP 租约' : 'PXE DHCP Leases'}
                   </span>
                   <span className="text-[#3B5F82] font-bold tabular-nums">
-                    {dualAgent?.bootstrap_agent?.metrics?.dhcp_leases_active ?? 15} Hosts Assigned
+                    {dualAgent?.bootstrap_agent?.metrics?.dhcp_leases_active ?? '—'} Hosts Assigned
                   </span>
                 </div>
               </div>
@@ -4545,12 +4545,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   {language === 'zh' ? '正在执行的自主装机任务:' : 'Active Autonomous Provisioning Tasks:'}
                 </span>
                 <div className="space-y-1.5 text-xs text-slate-700 font-mono">
-                  {(dualAgent?.bootstrap_agent?.active_tasks || [
-                    'Ironic Conductor Watchdog',
-                    'Dnsmasq TFTP Lease Monitor',
-                    'BareMetalHost Inventory Inspection',
-                    'Target CP01 VirtualMedia Staging',
-                  ]).map((task: string, idx: number) => (
+                  {(dualAgent?.bootstrap_agent?.active_tasks || []).map((task: string, idx: number) => (
                     <div key={idx} className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
                       <Check className="w-3.5 h-3.5 text-[#00A971] shrink-0" />
                       <span>{task}</span>
@@ -4560,8 +4555,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                <span>Pod: {dualAgent?.bootstrap_agent?.pod_name || 'metal3-eph-agent-daemon-7b89f4'}</span>
-                <span>Namespace: {dualAgent?.bootstrap_agent?.namespace || 'metal3-system'}</span>
+                <span>Pod: {dualAgent?.bootstrap_agent?.pod_name || '—'}</span>
+                <span>Namespace: {dualAgent?.bootstrap_agent?.namespace || '—'}</span>
               </div>
             </div>
 
@@ -4582,14 +4577,14 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                       </span>
                     </div>
                     <span className="text-xs text-slate-500">
-                      {dualAgent?.target_agent?.location || 'cluster-prod-gpu-k8s (Target Production K8s)'}
+                      {dualAgent?.target_agent?.location || '—'}
                     </span>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
                   <span className="w-2 h-2 rounded-full bg-[#00A971]" />
-                  <span className="text-[11px] font-mono font-bold text-[#00875A]">ACTIVE</span>
+                  <span className="text-[11px] font-mono font-bold text-[#00875A]">{dualAgent?.target_agent?.status || 'OFFLINE'}</span>
                 </div>
               </div>
 
@@ -4600,7 +4595,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   </span>
                   <span className="text-[#00875A] font-bold flex items-center gap-1 tabular-nums">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#00A971]" />
-                    {dualAgent?.target_agent?.metrics?.capi_machines_healthy ?? 10} / 10 Nodes Ready
+                    {dualAgent?.target_agent?.metrics?.capi_machines_healthy ?? '—'} Nodes Ready
                   </span>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -4608,7 +4603,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                     {language === 'zh' ? 'etcd 3 节点法定仲裁' : 'etcd Quorum Status'}
                   </span>
                   <span className="text-[#3B5F82] font-bold">
-                    {dualAgent?.target_agent?.metrics?.etcd_quorum_status || 'HEALTHY_3_MEMBERS'}
+                    {dualAgent?.target_agent?.metrics?.etcd_quorum_status || 'UNKNOWN'}
                   </span>
                 </div>
               </div>
@@ -4618,12 +4613,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   {language === 'zh' ? '目标集群生命周期管控与自愈:' : 'Target Cluster Lifecycle & Self-Healing:'}
                 </span>
                 <div className="space-y-1.5 text-xs text-slate-700 font-mono">
-                  {(dualAgent?.target_agent?.active_tasks || [
-                    'CAPI MachinePool Reconciler',
-                    'Pivot CRD Custodian',
-                    'Multus/OVS/Calico/SRIOV Mesh Orchestrator',
-                    'Worker Auto-Join Barrier',
-                  ]).map((task: string, idx: number) => (
+                  {(dualAgent?.target_agent?.active_tasks || []).map((task: string, idx: number) => (
                     <div key={idx} className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
                       <Check className="w-3.5 h-3.5 text-[#3B5F82] shrink-0" />
                       <span>{task}</span>
@@ -4786,7 +4776,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                         </span>
                       </div>
                       <span className="text-[11px] text-slate-500 font-mono">
-                        Pod: {podDaemons?.agent_1_eph_node?.pod_name || 'metal3-eph-agent-daemon-7b89f4'}
+                        Pod: {podDaemons?.agent_1_eph_node?.pod_name || '—'}
                       </span>
                     </div>
                   </div>
