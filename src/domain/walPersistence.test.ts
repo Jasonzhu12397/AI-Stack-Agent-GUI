@@ -313,3 +313,34 @@ test('UserAuthService persists password and OTP throttles across WAL reload', as
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('PluginOAuthManager locks writes and preserves encrypted WAL when the key is wrong', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-oauth-locked-'));
+  const walFile = path.join(tmpDir, 'plugin-oauth-wal.json');
+  const previousEncryptionKey = process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+  try {
+    process.env.OAUTH_TOKEN_ENCRYPTION_KEY = 'correct-test-key-for-oauth-vault-persistence';
+    const original = new PluginOAuthManager(walFile);
+    const connected = await original.connectWithPersonalAccessToken(
+      TEST_ADMIN,
+      'github_repo_connector',
+      { token: 'ghp_locked_vault_test_token_1234567890' },
+      { fetchImpl: async () => new Response(JSON.stringify({ login: 'vault-test' }), { status: 200 }) },
+    );
+    assert.equal(connected.ok, true);
+
+    process.env.OAUTH_TOKEN_ENCRYPTION_KEY = 'wrong-test-key-for-oauth-vault-persistence';
+    const locked = new PluginOAuthManager(walFile);
+    assert.equal(locked.getStorageStatus().token_vault_status, 'LOCKED');
+    assert.equal(locked.getStorageStatus().token_vault_lock_reason, 'KEY_INVALID');
+    locked.saveToDisk();
+
+    process.env.OAUTH_TOKEN_ENCRYPTION_KEY = 'correct-test-key-for-oauth-vault-persistence';
+    const recovered = new PluginOAuthManager(walFile);
+    assert.equal(recovered.hasValidServerToken(TEST_ADMIN, 'github_repo_connector'), true);
+  } finally {
+    if (previousEncryptionKey === undefined) delete process.env.OAUTH_TOKEN_ENCRYPTION_KEY;
+    else process.env.OAUTH_TOKEN_ENCRYPTION_KEY = previousEncryptionKey;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
