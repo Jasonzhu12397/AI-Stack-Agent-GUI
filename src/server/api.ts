@@ -3789,11 +3789,44 @@ apiRouter.post('/metal3/agent/command', (req: Request, res: Response) => {
   res.json({ success: true, data: result });
 });
 
-apiRouter.get('/metal3/agent/status', (req: Request, res: Response) => {
+apiRouter.get('/metal3/agent/status', async (_req: Request, res: Response) => {
+  let snapshot: any = {};
+  try {
+    const response = await fetch('http://127.0.0.1:9090/api/v1/agent-control/snapshot');
+    if (!response.ok) throw new Error(`snapshot HTTP ${response.status}`);
+    snapshot = await response.json();
+  } catch (err: any) {
+    return res.status(503).json({ error: { code: 'AGENT_CONTROL_UNAVAILABLE', message: `Cloud Control Agent snapshot is unavailable: ${err?.message || 'unknown error'}` } });
+  }
+  const agents: any[] = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  const commands: any[] = Array.isArray(snapshot.commands) ? snapshot.commands : [];
+  const eph = agents.find((agent) => String(agent.role || '').toLowerCase() === 'eph');
+  if (!eph) {
+    return res.json({
+      data: {
+        name: 'EPH Agent', version: '', status: 'OFFLINE', uptime_seconds: null,
+        last_heartbeat: '', mtls_state: 'UNKNOWN', cpu_usage_percent: null,
+        memory_used_mb: null, autonomous_decisions_count: 0, active_reconciliations: [],
+        registered: false, eph_node: globalMetal3Engine.ephNode,
+      },
+    });
+  }
+  const own = commands.filter((cmd) => cmd.target_agent_id === eph.agent_id || cmd.required_role === 'eph');
   res.json({
     data: {
-      ...globalMetal3Engine.agentTelemetry,
-      last_heartbeat: new Date().toISOString(),
+      name: eph.instance_id || eph.agent_id,
+      version: '',
+      status: String(eph.readiness || '').toLowerCase() === 'ready' ? 'ONLINE' : 'STALE',
+      uptime_seconds: null,
+      last_heartbeat: eph.last_heartbeat_at || '',
+      mtls_state: 'UNKNOWN',
+      cpu_usage_percent: null,
+      memory_used_mb: null,
+      autonomous_decisions_count: own.filter((cmd) => cmd.status === 'completed').length,
+      active_reconciliations: own.filter((cmd) => ['leased', 'running'].includes(String(cmd.status || '').toLowerCase())).map((cmd) => cmd.action),
+      registered: true,
+      cluster_id: eph.cluster_id || '',
+      capabilities: eph.capabilities || [],
       eph_node: globalMetal3Engine.ephNode,
     },
   });

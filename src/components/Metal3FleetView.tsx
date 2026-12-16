@@ -3511,13 +3511,13 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   <span>
                     mTLS State:{' '}
                     <span className="text-slate-900 font-mono font-medium">
-                      {agentTelemetry?.mtls_state || 'TLS_AES_256_GCM_SHA384_VERIFIED'}
+                      {agentTelemetry?.mtls_state || 'UNKNOWN'}
                     </span>
                   </span>
                   <span>
                     Last Heartbeat:{' '}
                     <span className="text-[#00875A] font-mono font-semibold">
-                      {agentTelemetry?.last_heartbeat ? new Date(agentTelemetry.last_heartbeat).toLocaleTimeString() : 'Just now'}
+                      {agentTelemetry?.last_heartbeat ? new Date(agentTelemetry.last_heartbeat).toLocaleTimeString() : '—'}
                     </span>
                   </span>
                   <span>
@@ -3532,19 +3532,19 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-center">
                   <span className="text-[10px] text-slate-500 block uppercase">CPU Load</span>
                   <span className="text-sm font-bold text-slate-900 tabular-nums">
-                    {agentTelemetry?.cpu_usage_percent || 14.8}%
+                    {agentTelemetry?.cpu_usage_percent ?? '—'}%
                   </span>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-center">
                   <span className="text-[10px] text-slate-500 block uppercase">RAM Usage</span>
                   <span className="text-sm font-bold text-slate-900 tabular-nums">
-                    {((agentTelemetry?.memory_used_mb || 6540) / 1024).toFixed(1)} GB / 128 GB
+                    {agentTelemetry?.memory_used_mb == null ? '—' : ((agentTelemetry.memory_used_mb as number) / 1024).toFixed(1)} GB
                   </span>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-center">
                   <span className="text-[10px] text-slate-500 block uppercase">Autonomous Actions</span>
                   <span className="text-sm font-bold text-[#00875A] tabular-nums">
-                    {agentTelemetry?.autonomous_decisions_count || 59}
+                    {agentTelemetry?.autonomous_decisions_count ?? 0}
                   </span>
                 </div>
               </div>
