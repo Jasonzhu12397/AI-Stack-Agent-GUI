@@ -45,10 +45,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 tools/metal3_release_manager.py plan             --kubernetes "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['kubernetes_version'])")"             --capi "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['cluster_api_version'])")"             --capm3 "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['metal3_capm3_version'])")"             --ipam "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['ipam_version'])")"             --bmo "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['bmo_version'])")"             --ironic "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['ironic_version'])")"             --calico "$(python3 -c "import json;print(json.load(open('deploy/metal3-offline/release-lock.json'))['calico_version'])")"             --output deploy/metal3-offline/staged-releases/release-lock.candidate.json
-          python3 tools/metal3_release_manager.py stage             --plan deploy/metal3-offline/staged-releases/release-lock.candidate.json             --output deploy/metal3-offline/staged-releases
-          python3 tools/metal3_release_manager.py verify             --manifest deploy/metal3-offline/staged-releases/staged-release-manifest.json
-
+          python3 - <<'STAGE'
+          import json, pathlib, subprocess, sys
+          lock = json.loads(pathlib.Path("deploy/metal3-offline/release-lock.json").read_text())
+          stage = pathlib.Path("deploy/metal3-offline/staged-releases")
+          stage.mkdir(parents=True, exist_ok=True)
+          args = [
+              "tools/metal3_release_manager.py", "plan",
+              "--kubernetes", lock["kubernetes_version"],
+              "--capi", lock["cluster_api_version"],
+              "--capm3", lock["metal3_capm3_version"],
+              "--ipam", lock["ipam_version"],
+              "--bmo", lock["bmo_version"],
+              "--ironic", lock["ironic_version"],
+              "--calico", lock["calico_version"],
+              "--output", str(stage / "release-lock.candidate.json"),
+          ]
+          subprocess.run(args, check=True)
+          subprocess.run(["tools/metal3_release_manager.py", "stage", "--plan", str(stage / "release-lock.candidate.json"), "--output", str(stage)], check=True)
+          subprocess.run(["tools/metal3_release_manager.py", "verify", "--manifest", str(stage / "staged-release-manifest.json")], check=True)
+          STAGE
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
         run: |
           bash deploy/metal3-offline/scripts/verify-offline-bundle.sh
