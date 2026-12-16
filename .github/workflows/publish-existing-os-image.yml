@@ -10,7 +10,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   publish:
@@ -26,9 +26,26 @@ jobs:
             --name offline-os-image-factory-release \
             --dir artifact
           ISO=$(find artifact -name 'eph-live-os-*.iso' -size +50M | head -1)
-          test -n "$ISO" || { echo "No ISO in artifact"; exit 1; }
+          test -n "$ISO" || { echo "No EPH live ISO in artifact"; exit 1; }
           echo "ISO=$ISO" >> "$GITHUB_ENV"
-      - name: Publish ISO to Metal3 control plane
+          echo "NAME=$(basename "$ISO")" >> "$GITHUB_ENV"
+      - name: Publish a public release asset
+        env:
+          GH_TOKEN: ${{ secrets.METAL3_GITHUB_TOKEN }}
+        run: |
+          SHA256=$(sha256sum "$ISO" | awk '{print $1}')
+          SIZE=$(stat -c%s "$ISO")
+          TAG="os-run-${{ inputs.run_id }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "${{ github.repository }}" \
+                 --title "OS image $NAME" --notes "Built by image factory run ${{ inputs.run_id }}"
+          gh release upload "$TAG" "$ISO" --repo "${{ github.repository }}" --clobber
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$NAME"
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "SIZE=$SIZE" >> "$GITHUB_ENV"
+          echo "URL=$URL" >> "$GITHUB_ENV"
+          echo "Published $URL ($SIZE bytes, sha256=$SHA256)"
+      - name: Register the release in the Metal3 control plane
         env:
           TENCENT_SSH_KEY: ${{ secrets.TENCENT_SSH_KEY }}
           TENCENT_HOST: ${{ secrets.TENCENT_HOST }}
@@ -38,13 +55,10 @@ jobs:
           printf '%s\n' "$TENCENT_SSH_KEY" > ~/.ssh/publish_rsa
           chmod 600 ~/.ssh/publish_rsa
           ssh-keyscan -H "$TENCENT_HOST" >> ~/.ssh/known_hosts
-          NAME=$(basename "$ISO")
-          SHA256=$(sha256sum "$ISO" | awk '{print $1}')
-          SIZE=$(stat -c%s "$ISO")
-          ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "mkdir -p /opt/aiagent-v2/.data/os-images; rm -f /opt/aiagent-v2/.data/os-images/seed.iso /opt/aiagent-v2/.data/os-images/seed.iso.json"
-          scp -C -i ~/.ssh/publish_rsa -o ConnectTimeout=30 "$ISO" root@"$TENCENT_HOST":"/opt/aiagent-v2/.data/os-images/$NAME"
-          URL="https://www.metal3.top/api/v1/metal3/os-artifacts/$NAME"
+          ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" \
+            "mkdir -p /opt/aiagent-v2/.data/os-images; rm -f /opt/aiagent-v2/.data/os-images/$NAME /opt/aiagent-v2/.data/os-images/$NAME.part /opt/aiagent-v2/.data/os-images/seed.iso /opt/aiagent-v2/.data/os-images/seed.iso.json"
           printf '{"name":"%s","url":"%s","sha256":"%s","size_bytes":%s,"run_id":%s,"artifact":"offline-os-image-factory-release","published_at":"%s"}\n' \
             "$NAME" "$URL" "$SHA256" "$SIZE" "${{ inputs.run_id }}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            | ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "cat > /opt/aiagent-v2/.data/os-images/$NAME.json"
-          echo "Published $NAME ($SIZE bytes, sha256=$SHA256)"
+            | ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" \
+              "cat > /opt/aiagent-v2/.data/os-images/$NAME.json"
+          echo "Registered $NAME in the control plane"
