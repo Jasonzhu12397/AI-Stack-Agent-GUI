@@ -22,6 +22,7 @@ import yaml
 
 from packages.agent_contracts.network_upgrade import (
     REVISIONS_ACTION,
+    UPGRADE_ACTION,
     NetworkUpgradeError,
     rollback_plan,
     upgrade_plan,
