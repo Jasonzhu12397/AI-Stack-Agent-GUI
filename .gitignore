@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+deploy/offline/assets/
+deploy/offline/output/
+deploy/agents/dist/

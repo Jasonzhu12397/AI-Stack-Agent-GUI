@@ -1,0 +1,75 @@
+name: Build Agent Images
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "apps/cloud_control_agent/**"
+      - "apps/dev_agent/**"
+      - "apps/eph_agent/**"
+      - "apps/target_agent/**"
+      - "packages/**"
+      - "deploy/agents/build_agents.py"
+      - "deploy/agents/fetch_agent_assets.py"
+      - "deploy/offline/Dockerfile.*"
+      - "deploy/offline/images.json"
+      - ".github/workflows/build-agents.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build offline Agent image archives
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Docker buildx
+        run: docker buildx version
+      - name: Fetch locked Agent assets
+        run: python deploy/agents/fetch_agent_assets.py
+      - name: Verify locked Agent assets
+        run: python deploy/agents/fetch_agent_assets.py --verify-only
+      - name: Read locked versions
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import json
+          from pathlib import Path
+
+          manifest = json.loads(Path("deploy/offline/images.json").read_text())
+          binaries = manifest["binaries"]
+          print(f"CLUSTERCTL_VERSION={binaries['clusterctl']['version']}")
+          print(f"CLUSTERCTL_SHA256_AMD64={binaries['clusterctl']['sha256']}")
+          print(f"KUBECTL_VERSION={binaries['kubectl']['version']}")
+          print(f"KUBECTL_SHA256_AMD64={binaries['kubectl']['sha256']}")
+          print(f"IMAGE_TAG=ci-{__import__('os').environ['GITHUB_SHA'][:12]}")
+          print("CLOUD_CONTROL_IMAGE_REPOSITORY=local/ai-agent-cloud-control-agent")
+          print("EPH_AGENT_IMAGE_REPOSITORY=local/ai-agent-eph-agent")
+          print("TARGET_AGENT_IMAGE_REPOSITORY=local/ai-agent-target-agent")
+          PY
+      - name: Build Agent images
+        run: |
+          mkdir -p deploy/agents/dist
+          python deploy/agents/build_agents.py | tee deploy/agents/dist/image-refs.txt
+      - name: Inspect image archives
+        run: |
+          set -euo pipefail
+          for archive in deploy/agents/dist/*.tar; do
+            docker load --input "$archive"
+          done
+          docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' | grep '^local/'
+      - name: Upload image archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-images-${{ github.sha }}
+          path: |
+            deploy/agents/dist/*.tar
+            deploy/agents/dist/*.json
+            deploy/agents/dist/image-refs.txt
+          if-no-files-found: error
+          retention-days: 14
