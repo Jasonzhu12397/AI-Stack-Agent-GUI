@@ -635,6 +635,8 @@ export function getFallbackCandidateDecisions(
     'openai_gpt4o_mini',
     'qwen_max',
     'doubao_pro_32k',
+    'model_ollama_qwen25_1_5b',
+    'model_vllm_qwen25_7b',
   ];
   const out: ModelRouteDecision[] = [];
   for (const id of preferredOrder) {
@@ -764,10 +766,15 @@ export async function callOpenAICompatibleChatCompletion(params: {
           const okToContinue = await sleepWithAbort(750 * attempt, params.signal);
           if (okToContinue) continue;
         }
+        const modelUnavailable =
+          resp.status === 404 ||
+          /not activated|model.*not found|does not exist/i.test(cleanErr.message);
         return {
           ok: false,
-          code: `UPSTREAM_HTTP_${resp.status}`,
-          reason: `模型服务 ${model.name} 返回 HTTP ${resp.status}${cleanErr.message ? `: ${cleanErr.message}` : ''}`,
+          code: modelUnavailable ? 'MODEL_NOT_FOUND' : `UPSTREAM_HTTP_${resp.status}`,
+          reason: modelUnavailable
+            ? `模型 ${model.name} (${endpointModel}) 未开通或不存在（HTTP 404）。请在 Ark 控制台开通该模型，或切换到 Auto / 本地 Ollama。`
+            : `模型服务 ${model.name} 返回 HTTP ${resp.status}${cleanErr.message ? `: ${cleanErr.message}` : ''}`,
           retryable,
         };
       }
