@@ -20,10 +20,16 @@ spec:
   restartPolicy: Always
   serviceAccountName: metal3-eph-agent-sa
   nodeSelector:
-    node-role.kubernetes.io/bootstrap: "true"
+    node-role.kubernetes.io/control-plane: ""
   tolerations:
     - operator: Exists
       effect: NoSchedule
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
   containers:
     - name: eph-agent
       image: registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0
@@ -102,9 +108,6 @@ spec:
       securityContext:
         privileged: true
         readOnlyRootFilesystem: true
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
         capabilities:
           add: ["NET_ADMIN", "SYS_ADMIN"]
       volumeMounts:
@@ -128,7 +131,7 @@ spec:
     - name: agent-mtls
       secret:
         secretName: eph-agent-mtls
-        defaultMode: 0400
+        defaultMode: 0440
     - name: eph-agent-identity
       secret:
         secretName: eph-agent-kubeconfig
