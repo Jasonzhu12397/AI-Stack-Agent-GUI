@@ -74,17 +74,26 @@ if [ ! -s /etc/kubernetes/admin.conf ]; then
 fi
 
 LOCK_FILE="${OFFLINE_DIR}/release-lock.json"
-readarray -t RELEASE_VALUES < <(python3 - "${LOCK_FILE}" <<'PY'
+RELEASE_JSON="$(python3 - "${LOCK_FILE}" <<'PY'
 import json
 import sys
 with open(sys.argv[1], encoding="utf-8") as stream:
     lock = json.load(stream)
-for key in ("cluster_api_version", "metal3_capm3_version"):
-    print(lock[key])
+for value in (
+    lock["cluster_api_version"],
+    lock["metal3_capm3_version"],
+    lock.get("ipam_version", lock["metal3_capm3_version"]),
+):
+    print(value)
 PY
-)
+)" || {
+  echo "[EPH-Live OS][ERROR] Release Lock is invalid." >&2
+  exit 1
+}
+mapfile -t RELEASE_VALUES <<< "${RELEASE_JSON}"
 CAPI_VERSION="${RELEASE_VALUES[0]}"
 CAPM3_VERSION="${RELEASE_VALUES[1]}"
+IPAM_VERSION="${RELEASE_VALUES[2]}"
 
 echo "[EPH-Live OS] Initializing Cluster API + Metal3 providers from the selected offline Release Lock..."
 clusterctl init \
@@ -94,7 +103,7 @@ clusterctl init \
   --bootstrap "kubeadm:${CAPI_VERSION}" \
   --control-plane "kubeadm:${CAPI_VERSION}" \
   --infrastructure "metal3:${CAPM3_VERSION}" \
-  --ipam "metal3:${CAPM3_VERSION}"
+  --ipam "metal3:${IPAM_VERSION}"
 
 kubectl --kubeconfig=/etc/kubernetes/admin.conf get --raw=/readyz >/dev/null
 kubectl --kubeconfig=/etc/kubernetes/admin.conf apply -f "${OFFLINE_DIR}/manifests/02-agent-control-plane-config.yaml"
