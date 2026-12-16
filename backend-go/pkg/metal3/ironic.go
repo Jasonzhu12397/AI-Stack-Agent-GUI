@@ -140,29 +140,47 @@ func (c *ironicClient) findNode(hostName, bmcAddress string) (map[string]interfa
 	return nil, fmt.Errorf("Ironic node for BareMetalHost '%s' (BMC %s) was not found", hostName, bmcIP)
 }
 
-func ironicInspectHost(hostName, bmcAddress string) (string, error) {
+func ironicInspectHost(hostName, bmcAddress string) (string, map[string]interface{}, error) {
 	client, err := newIronicClient()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	node, err := client.findNode(hostName, bmcAddress)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	uuidValue, _ := node["uuid"].(string)
-	if uuidValue == "" {
-		return "", fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	uuidValue, err := ironicNodeUUID(node)
+	if err != nil {
+		return "", nil, err
 	}
-	state, _ := node["provision_state"].(string)
-	if strings.EqualFold(state, "enroll") || strings.EqualFold(state, "verifying") {
+	state := strings.ToLower(strings.TrimSpace(fmt.Sprint(node["provision_state"])))
+	if state == "active" {
+		return "", nil, fmt.Errorf("Ironic node %s is already active; retire or reprovision it before inspect", uuidValue)
+	}
+	if state == "enroll" || state == "verifying" {
 		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/manage", nil); err != nil {
-			return "", fmt.Errorf("Ironic manage transition failed: %w", err)
+			return "", nil, fmt.Errorf("Ironic manage transition failed: %w", err)
+		}
+		node, err = waitIronicProvisionState(client, uuidValue, []string{"manageable"}, ironicStateTimeout("inspect"))
+		if err != nil {
+			return "", nil, err
+		}
+		state = "manageable"
+	}
+	if state != "manageable" && state != "inspect wait" && state != "inspecting" {
+		return "", nil, fmt.Errorf("Ironic node %s is %s; inspect requires manageable", uuidValue, state)
+	}
+	if state == "manageable" {
+		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/inspect", nil); err != nil {
+			return "", nil, fmt.Errorf("Ironic inspect transition failed: %w", err)
 		}
 	}
-	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/inspect", nil); err != nil {
-		return "", fmt.Errorf("Ironic inspect transition failed: %w", err)
+	node, err = waitIronicProvisionState(client, uuidValue, []string{"manageable"}, ironicStateTimeout("inspect"))
+	if err != nil {
+		return "", nil, err
 	}
-	return fmt.Sprintf("Ironic node %s (%s) accepted inspect; provision_state=%s", uuidValue, hostName, state), nil
+	summary := ironicInventorySummary(node)
+	return fmt.Sprintf("Ironic node %s (%s) inspection completed; provision_state=manageable, inventory=%v", uuidValue, hostName, summary), summary, nil
 }
 
 func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) {
@@ -177,31 +195,65 @@ func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	uuidValue, _ := node["uuid"].(string)
-	if uuidValue == "" {
-		return "", fmt.Errorf("Ironic node for '%s' has no uuid", hostName)
+	uuidValue, err := ironicNodeUUID(node)
+	if err != nil {
+		return "", err
 	}
-	state, _ := node["provision_state"].(string)
-	if strings.EqualFold(state, "enroll") {
+	state := strings.ToLower(strings.TrimSpace(fmt.Sprint(node["provision_state"])))
+	if state == "active" {
+		instanceInfo, _ := node["instance_info"].(map[string]interface{})
+		activeImage, _ := instanceInfo["image_source"].(string)
+		if strings.TrimSpace(activeImage) != "" && activeImage != imageURL {
+			return "", fmt.Errorf("Ironic node %s is already active with a different image (%s); retire it before reprovisioning", uuidValue, activeImage)
+		}
+		return fmt.Sprintf("Ironic node %s (%s) is already active with the requested image; no transition issued", uuidValue, hostName), nil
+	}
+	if state == "enroll" || state == "verifying" {
 		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/manage", nil); err != nil {
 			return "", fmt.Errorf("Ironic manage transition failed: %w", err)
 		}
+		node, err = waitIronicProvisionState(client, uuidValue, []string{"manageable"}, ironicStateTimeout("inspect"))
+		if err != nil {
+			return "", err
+		}
+		state = "manageable"
 	}
-	if strings.EqualFold(state, "manageable") || strings.EqualFold(state, "enroll") {
+	if state == "manageable" {
 		if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provide", nil); err != nil {
 			return "", fmt.Errorf("Ironic provide transition failed: %w", err)
 		}
+		node, err = waitIronicProvisionState(client, uuidValue, []string{"available"}, ironicStateTimeout("inspect"))
+		if err != nil {
+			return "", err
+		}
+		state = "available"
 	}
-	_, _, err = client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provision", map[string]interface{}{
-		"instance_info": map[string]interface{}{
-			"image_source":      imageURL,
-			"image_disk_format": "qcow2",
-		},
-	})
-	if err != nil {
+	if state != "available" {
+		return "", fmt.Errorf("Ironic node %s is %s; provision requires available", uuidValue, state)
+	}
+
+	instanceInfo := map[string]interface{}{
+		"image_source":      imageURL,
+		"image_disk_format": "qcow2",
+	}
+	if checksum := strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_SHA256")); checksum != "" {
+		instanceInfo["image_checksum"] = checksum
+	}
+	if _, _, err := client.request(http.MethodPatch, "/nodes/"+url.PathEscape(uuidValue), map[string]interface{}{
+		"instance_info": instanceInfo,
+	}); err != nil {
+		return "", fmt.Errorf("Ironic instance_info update failed: %w", err)
+	}
+	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provision", map[string]interface{}{
+		"instance_info": instanceInfo,
+	}); err != nil {
 		return "", fmt.Errorf("Ironic provision failed: %w", err)
 	}
-	return fmt.Sprintf("Ironic node %s (%s) accepted image %s", uuidValue, hostName, imageURL), nil
+	node, err = waitIronicProvisionState(client, uuidValue, []string{"active"}, ironicStateTimeout("provision"))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Ironic node %s (%s) is active with image %s (power_state=%v)", uuidValue, hostName, imageURL, node["power_state"]), nil
 }
 
 // ironicPowerAction executes out-of-band power through Ironic, so deployments

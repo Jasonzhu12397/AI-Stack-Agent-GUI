@@ -310,6 +310,9 @@ func (e *Engine) executeOmniStep(index int, request models.OmniDeployRequest, ho
 		}
 		return fmt.Sprintf("Multi-CNI daemons Running on target: Calico %d pod(s), Multus %d pod(s).", calico, multus), nil
 	case 7:
+		if err := e.verifyIronicHostsActive(hosts); err != nil {
+			return "", err
+		}
 		ready, total, err := e.verifyTargetNodesReady(request, cpHosts)
 		if err != nil {
 			return "", err
@@ -321,4 +324,48 @@ func (e *Engine) executeOmniStep(index int, request models.OmniDeployRequest, ho
 	default:
 		return "", fmt.Errorf("unknown deployment step %d", index)
 	}
+}
+
+// verifyIronicHostsActive is the final physical evidence gate. A Kubernetes node
+// being Ready is not enough: every selected BareMetalHost must still be active in
+// Ironic with no last_error, otherwise the run cannot be called hardware-ready.
+func (e *Engine) verifyIronicHostsActive(hosts []string) error {
+	client, err := newIronicClient()
+	if err != nil {
+		return fmt.Errorf("final acceptance requires a live Ironic API: %w", err)
+	}
+	e.mu.RLock()
+	type hostRef struct{ name, bmc string }
+	refs := make([]hostRef, 0, len(hosts))
+	for _, name := range hosts {
+		if host, ok := e.hosts[name]; ok {
+			refs = append(refs, hostRef{name: name, bmc: host.BMCAddress})
+		} else {
+			e.mu.RUnlock()
+			return fmt.Errorf("selected host %s disappeared from inventory", name)
+		}
+	}
+	e.mu.RUnlock()
+	for _, ref := range refs {
+		node, err := client.findNode(ref.name, ref.bmc)
+		if err != nil {
+			return fmt.Errorf("Ironic inventory lookup failed for %s: %w", ref.name, err)
+		}
+		uuidValue, err := ironicNodeUUID(node)
+		if err != nil {
+			return fmt.Errorf("Ironic node for %s: %w", ref.name, err)
+		}
+		live, err := ironicNodeByUUID(client, uuidValue)
+		if err != nil {
+			return err
+		}
+		state := strings.ToLower(strings.TrimSpace(fmt.Sprint(live["provision_state"])))
+		if state != "active" {
+			return fmt.Errorf("BareMetalHost %s is %s in Ironic, not active", ref.name, state)
+		}
+		if msg := ironicLastError(live); msg != "" {
+			return fmt.Errorf("BareMetalHost %s is active but Ironic reports last_error: %s", ref.name, msg)
+		}
+	}
+	return nil
 }

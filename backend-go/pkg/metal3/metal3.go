@@ -1194,7 +1194,7 @@ func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
 	e.mu.Unlock()
 
 	if ironicEnabled() {
-		message, err := ironicInspectHost(name, bmcAddress)
+		message, inventory, err := ironicInspectHost(name, bmcAddress)
 		if err != nil {
 			e.mu.Lock()
 			if current, ok := e.hosts[name]; ok {
@@ -1211,6 +1211,24 @@ func (e *Engine) InspectHost(name string) (*models.BareMetalHost, error) {
 		}
 		h.ProvisioningStatus = "Available"
 		h.UpdatedAt = time.Now()
+		if inventory != nil {
+			if cpus := numericInt(inventory["cpus"]); cpus > 0 {
+				h.Hardware["cores"] = cpus
+				h.Hardware["cpu_cores"] = cpus
+			}
+			if arch, ok := inventory["cpu_arch"].(string); ok && arch != "" {
+				h.Hardware["cpu_arch"] = arch
+			}
+			if mem := numericInt(inventory["memory_mb"]); mem > 0 {
+				h.Hardware["memory_mb"] = mem
+			}
+			if disk := numericInt(inventory["local_gb"]); disk > 0 {
+				h.Hardware["local_gb"] = disk
+			}
+			if state, ok := inventory["provision_state"].(string); ok {
+				h.IronicProvisionState = state
+			}
+		}
 		e.controllerLogs = append([]map[string]interface{}{{
 			"id":         fmt.Sprintf("log_ironic_inspect_%d", time.Now().UnixNano()),
 			"timestamp":  time.Now().Format(time.RFC3339),
@@ -2832,9 +2850,10 @@ func (e *Engine) ReprovisionHost(hostName string) (*models.BareMetalHost, error)
 	if !exists {
 		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
 	}
-	host.ProvisioningStatus = "Provisioning"
-	host.PowerStatus = "REBOOTING"
-	host.ProvisioningProgressPercent = 10
+	host.ProvisioningStatus = "Provisioned"
+	host.PowerStatus = "ON"
+	host.ProvisioningProgressPercent = 100
+	host.IronicProvisionState = "active"
 	host.UpdatedAt = time.Now()
 	if liveMessage != "" {
 		host.SerialConsoleRecent = append([]string{fmt.Sprintf("[BMC] %s", liveMessage)}, host.SerialConsoleRecent...)

@@ -137,7 +137,52 @@ func (e *Engine) verifyTargetKubernetesAPI(req models.OmniDeployRequest, cpHosts
 			}
 		}
 	}
-	return gitVersion, nil
+	// A reachable API server alone does not prove that this run bootstrapped a
+	// cluster. Require kubeadm's own cluster configuration and the requested
+	// number of Ready control-plane nodes before treating step 4 as complete.
+	if _, configMap, err := client.get("/api/v1/namespaces/kube-system/configmaps/kubeadm-config"); err != nil {
+		return "", fmt.Errorf("target API is reachable but is not a kubeadm-bootstrapped cluster: %w", err)
+	} else if configMap == nil || configMap["data"] == nil {
+		return "", fmt.Errorf("target API has no kubeadm-config data; cluster bootstrap cannot be verified")
+	}
+	readyCP, totalCP, err := countReadyNodesByLabel(client, "node-role.kubernetes.io/control-plane")
+	if err != nil {
+		return "", err
+	}
+	requiredCP := req.ControlPlaneNodes
+	if requiredCP <= 0 {
+		requiredCP = 3
+	}
+	if readyCP < requiredCP {
+		return "", fmt.Errorf("only %d/%d control-plane nodes are Ready (of %d control-plane nodes); cluster bootstrap is incomplete", readyCP, requiredCP, totalCP)
+	}
+	return fmt.Sprintf("%s (%d/%d control-plane Ready)", gitVersion, readyCP, requiredCP), nil
+}
+
+func countReadyNodesByLabel(client *targetKubeAPI, label string) (int, int, error) {
+	_, payload, err := client.get("/api/v1/nodes?labelSelector=" + url.QueryEscape(label))
+	if err != nil {
+		return 0, 0, fmt.Errorf("control-plane node check failed: %w", err)
+	}
+	items, _ := payload["items"].([]interface{})
+	total := len(items)
+	ready := 0
+	for _, item := range items {
+		node, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		status, _ := node["status"].(map[string]interface{})
+		conditions, _ := status["conditions"].([]interface{})
+		for _, condition := range conditions {
+			cond, ok := condition.(map[string]interface{})
+			if ok && cond["type"] == "Ready" && cond["status"] == "True" {
+				ready++
+				break
+			}
+		}
+	}
+	return ready, total, nil
 }
 
 func minorVersionPrefix(version string) string {

@@ -3,9 +3,9 @@ package metal3
 import (
 	"encoding/json"
 	"encoding/pem"
-	"os"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,7 +59,9 @@ func TestVerifyTargetKubernetesUsesLiveAPI(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/version":
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{"gitVersion": "v1.31.2"})
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"gitVersion": "v1.35.0"})
+		case "/api/v1/namespaces/kube-system/configmaps/kubeadm-config":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"data": map[string]interface{}{"ClusterConfiguration": "apiServer: {}"}})
 		case "/apis/cluster.x-k8s.io/v1beta1/namespaces/default/clusters":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []interface{}{map[string]interface{}{"metadata": map[string]interface{}{"name": "cluster-real-check"}}}})
 		case "/api/v1/pods":
@@ -82,8 +84,8 @@ func TestVerifyTargetKubernetesUsesLiveAPI(t *testing.T) {
 	t.Setenv("OMNI_KUBE_INSECURE", "")
 	t.Setenv("OMNI_KUBE_TOKEN", "test-token")
 	engine := NewEngine()
-	version, err := engine.verifyTargetKubernetesAPI(models.OmniDeployRequest{K8sVersion: "v1.31.2"}, nil)
-	if err != nil || version != "v1.31.2" {
+	version, err := engine.verifyTargetKubernetesAPI(models.OmniDeployRequest{K8sVersion: "v1.35.0", ControlPlaneNodes: 1}, nil)
+	if err != nil || !strings.HasPrefix(version, "v1.35.0") {
 		t.Fatalf("verify target Kubernetes: %s %v", version, err)
 	}
 	count, err := engine.verifyTargetCAPIClusters(models.OmniDeployRequest{ClusterName: "cluster-real-check"}, nil)
