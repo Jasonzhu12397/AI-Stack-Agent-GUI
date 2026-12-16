@@ -5,13 +5,6 @@
 #   OS_PROFILE=KUBEVIRT_TARGET_K8S_NODE  -> KubeVirt VM acting as Target K8s CP/Worker (+ 8 Release-Lock binaries & target-agent)
 # NOTE: Build-time ONLY installs base OS & runtime tools. Zero EPH identity/secrets or runtime kubeconfig are baked.
 
-FROM golang:1.22-bookworm AS target-agent-builder
-WORKDIR /src
-COPY backend-go/go.mod backend-go/go.sum* ./backend-go/
-COPY backend-go/ ./backend-go/
-RUN cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent || \
-    (cd backend-go && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /out/target-agent ./cmd/target-agent)
-
 FROM ubuntu:24.04 AS ubuntu-target-os
 ARG OS_PROFILE=KUBEVIRT_WORKLOAD_VNF
 ARG K8S_VERSION=v1.31.2
@@ -49,10 +42,8 @@ RUN mkdir -p /opt/cni/bin /etc/containerd /etc/modules-load.d /etc/sysctl.d && \
     fi && rm -rf /tmp/k8s-bins
 
 # Stage 3: Bake Target Agent (never EPH-Agent) and audited offline node-files
-COPY --from=target-agent-builder /out/target-agent /usr/local/bin/target-agent
 COPY deploy/metal3-offline/clusterctl-repo /opt/metal3-offline/node-files/clusterctl-repo
 RUN mkdir -p /opt/metal3-offline/node-files /etc/metal3-offline && \
-    chmod +x /usr/local/bin/target-agent && \
     printf '{"distro":"ubuntu-24.04","profile":"%s","k8s_version":"%s","eph_secrets_excluded":true,"runtime_package_install_allowed":false,"layer":"build-time-golden-image"}\n' "${OS_PROFILE}" "${K8S_VERSION}" > /etc/metal3-offline/image-build-manifest.json && \
     truncate -s 0 /etc/machine-id || true && \
     rm -f /etc/ssh/ssh_host_* /etc/eph-bootstrap /bin/eph-agent /etc/kubernetes/eph-admin.conf
