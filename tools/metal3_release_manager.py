@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Discover, validate, stage, and lock upstream Metal3/CAPI releases.
+
+The active offline release lock is never modified by discovery or planning.
+A candidate bundle must be staged and verified before an operator promotes it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = ROOT / "deploy" / "metal3-offline"
+CATALOG = BUNDLE / "release-catalog.json"
+DEFAULT_STAGE = BUNDLE / "staged-releases"
+
+REPOSITORIES = {
+    "capi": "kubernetes-sigs/cluster-api",
+    "capm3": "metal3-io/cluster-api-provider-metal3",
+    "ipam": "metal3-io/ip-address-manager",
+    "bmo": "metal3-io/baremetal-operator",
+    "ironic": "metal3-io/ironic-image",
+}
+ASSETS = {
+    "capi": {
+        "core-components.yaml": "core-components.yaml",
+        "bootstrap-components.yaml": "bootstrap-components.yaml",
+        "control-plane-components.yaml": "control-plane-components.yaml",
+        "metadata.yaml": "metadata.yaml",
+        "clusterctl-linux-amd64": "clusterctl-linux-amd64",
+    },
+    "capm3": {
+        "infrastructure-components.yaml": "infrastructure-components.yaml",
+        "metadata.yaml": "metadata.yaml",
+    },
+    "ipam": {
+        "ipam-components.yaml": "ipam-components.yaml",
+        "metadata.yaml": "metadata.yaml",
+    },
+    "bmo": {"baremetal-operator.yaml": "baremetal-operator.yaml"},
+}
+SUPPORTED_MINOR = {
+    "capm3": {"1.14", "1.13"},
+    "ipam": {"1.14", "1.13"},
+    "bmo": {"0.14", "0.13"},
+}
+IRONIC_BY_BMO_MINOR = {
+    "0.14": {"39", "38", "37"},
+    "0.13": {"38", "37", "35"},
+}
+K8S_CAPI_MINIMUM = {
+    "1.37": {"1.14": "1.14.1", "1.15": "1.15.0"},
+    "1.36": {"1.13": "1.13.6", "1.14": "1.14.1", "1.15": "1.15.0"},
+    "1.35": {"1.12": "1.12.1", "1.13": "1.13.0", "1.14": "1.14.0", "1.15": "1.15.0"},
+}
+SEMVER = re.compile(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$")
+
+
+class ReleaseError(RuntimeError):
+    pass
+
+
+def version_tuple(value: str) -> tuple[int, int, int]:
+    match = SEMVER.fullmatch(value.strip())
+    if not match:
+        raise ReleaseError(f"invalid semantic version: {value}")
+    return tuple(int(match.group(i)) for i in (1, 2, 3))
+
+
+def version_minor(value: str) -> str:
+    major, minor, _ = version_tuple(value)
+    return f"{major}.{minor}"
+
+
+def version_at_least(value: str, minimum: str) -> bool:
+    return version_tuple(value) >= version_tuple(minimum)
+
+
+def api_json(url: str) -> Any:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "AI-Agent-Stack-Metal3-Release-Manager",
+    }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"GitHub API request failed for {url}: {exc}") from exc
+
+
+def download(url: str, destination: Path) -> str:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    headers = {"User-Agent": "AI-Agent-Stack-Metal3-Release-Manager"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and "api.github.com" in url:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as output:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                output.write(chunk)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        destination.unlink(missing_ok=True)
+        raise ReleaseError(f"download failed for {url}: {exc}") from exc
+    if destination.stat().st_size == 0:
+        destination.unlink(missing_ok=True)
+        raise ReleaseError(f"upstream asset is empty: {url}")
+    return digest.hexdigest()
+
+
+def list_releases(component: str) -> list[dict[str, Any]]:
+    repo = REPOSITORIES[component]
+    data = api_json(f"https://api.github.com/repos/{repo}/releases?per_page=100")
+    releases = []
+    for item in data:
+        tag = item.get("tag_name", "")
+        if not SEMVER.fullmatch(tag):
+            continue
+        releases.append({
+            "component": component,
+            "repository": repo,
+            "tag": tag,
+            "stable": not item.get("prerelease", False) and not item.get("draft", False),
+            "published_at": item.get("published_at"),
+            "html_url": item.get("html_url"),
+            "assets": {asset["name"]: asset["browser_download_url"] for asset in item.get("assets", [])},
+            "target_commitish": item.get("target_commitish"),
+        })
+    return releases
+
+
+def latest_stable(releases: list[dict[str, Any]], minor: str | None = None) -> dict[str, Any]:
+    candidates = [r for r in releases if r["stable"] and (minor is None or version_minor(r["tag"]) == minor)]
+    if not candidates:
+        raise ReleaseError(f"no stable release found for minor {minor or 'any'}")
+    return max(candidates, key=lambda item: version_tuple(item["tag"]))
+
+
+def find_release(releases: list[dict[str, Any]], tag: str, allow_prerelease: bool) -> dict[str, Any]:
+    for release in releases:
+        if release["tag"] == tag:
+            if not release["stable"] and not allow_prerelease:
+                raise ReleaseError(f"{tag} is a prerelease/draft; pass --allow-prerelease for evaluation only")
+            return release
+    raise ReleaseError(f"release {tag} was not found in upstream GitHub Releases")
+
+
+def discover() -> dict[str, Any]:
+    result = {
+        "schema_version": "metal3.release-catalog/v1",
+        "discovered_at": datetime.now(timezone.utc).isoformat(),
+        "policy_source": "https://book.metal3.io/version_support.html",
+        "components": {},
+    }
+    for component in REPOSITORIES:
+        releases = list_releases(component)
+        stable = [item for item in releases if item["stable"]]
+        supported_minor = SUPPORTED_MINOR.get(component)
+        supported = [item for item in stable if supported_minor is None or version_minor(item["tag"]) in supported_minor]
+        result["components"][component] = {
+            "repository": REPOSITORIES[component],
+            "latest_stable": max(stable, key=lambda x: version_tuple(x["tag"]))["tag"] if stable else None,
+            "latest_supported_stable": max(supported, key=lambda x: version_tuple(x["tag"]))["tag"] if supported else None,
+            "releases": [
+                {k: item[k] for k in ("tag", "stable", "published_at", "html_url", "assets")}
+                for item in sorted(releases, key=lambda x: version_tuple(x["tag"]), reverse=True)
+            ],
+        }
+    stable_k8s = urllib.request.urlopen("https://dl.k8s.io/release/stable.txt", timeout=20).read().decode().strip()
+    result["kubernetes"] = {"latest_stable": stable_k8s, "source": "https://dl.k8s.io/release/stable.txt"}
+    return result
+
+
+def make_plan(args: argparse.Namespace) -> dict[str, Any]:
+    all_releases = {component: list_releases(component) for component in REPOSITORIES}
+    capm3_default = latest_stable(all_releases["capm3"])
+    capm3_minor = version_minor(capm3_default["tag"])
+    defaults = {
+        "capm3": capm3_default["tag"],
+        "ipam": latest_stable(all_releases["ipam"], capm3_minor)["tag"],
+        "bmo": latest_stable(all_releases["bmo"], f"0.{capm3_minor.split('.')[1]}")["tag"],
+        "capi": latest_stable(all_releases["capi"], capm3_minor)["tag"],
+        "ironic": latest_stable(all_releases["ironic"], "39")["tag"],
+    }
+    selected = {key: getattr(args, key) or value for key, value in defaults.items()}
+    releases = {
+        key: find_release(all_releases[key], tag, args.allow_prerelease)
+        for key, tag in selected.items()
+    }
+    k8s = args.kubernetes
+    if not k8s:
+        with urllib.request.urlopen("https://dl.k8s.io/release/stable.txt", timeout=20) as response:
+            k8s = response.read().decode().strip()
+    k8s_minor = version_minor(k8s)
+    capm3_minor = version_minor(selected["capm3"])
+    if capm3_minor not in SUPPORTED_MINOR["capm3"] and not args.allow_unsupported:
+        raise ReleaseError(f"CAPM3 {capm3_minor} is not in the upstream supported release window")
+    if version_minor(selected["ipam"]) != capm3_minor:
+        raise ReleaseError("CAPM3 and IPAM must use the same release minor (upstream compatibility contract)")
+    if version_minor(selected["capi"]) != capm3_minor:
+        raise ReleaseError("CAPI and CAPM3 must use the matching release minor for the documented Metal3 integration")
+    expected_bmo_minor = f"0.{version_tuple(selected['capm3'])[1]}"
+    if version_minor(selected["bmo"]) != expected_bmo_minor:
+        raise ReleaseError(f"CAPM3 {capm3_minor} requires the matching BMO release line {expected_bmo_minor}")
+    ironic_major = version_minor(selected["ironic"]).split(".")[0]
+    allowed_ironic = IRONIC_BY_BMO_MINOR.get(expected_bmo_minor, set())
+    if allowed_ironic and ironic_major not in allowed_ironic:
+        raise ReleaseError(f"Ironic {selected['ironic']} is not in the documented BMO {expected_bmo_minor} compatibility set")
+    capi_minor = version_minor(selected["capi"])
+    minimum = K8S_CAPI_MINIMUM.get(k8s_minor, {}).get(capi_minor)
+    if minimum is None or not version_at_least(selected["capi"], minimum):
+        raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")
+    if not args.allow_unsupported:
+        for component in ("ipam", "bmo"):
+            if version_minor(selected[component]) not in SUPPORTED_MINOR[component]:
+                raise ReleaseError(f"{component.upper()} {selected[component]} is outside the upstream supported window")
+    return {
+        "schema_version": "metal3.release-lock-candidate/v1",
+        "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "state": "CANDIDATE_NOT_STAGED",
+        "kubernetes_version": k8s,
+        "cluster_api_version": selected["capi"],
+        "clusterctl_version": selected["capi"],
+        "metal3_capm3_version": selected["capm3"],
+        "ipam_version": selected["ipam"],
+        "bmo_version": selected["bmo"],
+        "ironic_version": selected["ironic"],
+        "compatibility": {
+            "status": "POLICY_VALIDATED_NOT_E2E_TESTED",
+            "kubernetes_minor": k8s_minor,
+            "capi_minimum_for_kubernetes": minimum,
+            "capm3_ipam_release_minor_match": True,
+            "capi_capm3_release_minor_match": True,
+            "bmo_capm3_release_line_match": True,
+            "ironic_bmo_compatibility_match": True,
+        },
+        "upstream": {
+            component: {
+                "repository": release["repository"],
+                "tag": release["tag"],
+                "published_at": release["published_at"],
+                "release_url": release["html_url"],
+                "target_commitish": release["target_commitish"],
+            }
+            for component, release in releases.items()
+        },
+        "offline_bundle": {
+            "manifests_staged": False,
+            "oci_digests_pinned": False,
+            "kubernetes_binaries_verified": False,
+            "hardware_e2e_passed": False,
+        },
+    }
+
+
+def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    component_paths = {
+        "capi": f"clusterctl-repo/providers/core-cluster-api/{plan['cluster_api_version']}",
+        "capm3": f"clusterctl-repo/providers/infrastructure-metal3/{plan['metal3_capm3_version']}",
+        "ipam": f"clusterctl-repo/providers/ipam-metal3/{plan['ipam_version']}",
+        "bmo": f"manifests/releases/bmo-{plan['bmo_version']}",
+    }
+    files: list[dict[str, str]] = []
+    for component, relative_dir in component_paths.items():
+        release = api_json(f"https://api.github.com/repos/{REPOSITORIES[component]}/releases/tags/{plan['upstream'][component]['tag']}")
+        assets = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}
+        for asset_name, output_name in ASSETS[component].items():
+            if asset_name not in assets:
+                raise ReleaseError(f"{component} {release['tag_name']} has no required release asset {asset_name}")
+            target = stage_root / relative_dir / output_name
+            digest = download(assets[asset_name], target)
+            files.append({"path": str(target.relative_to(stage_root)), "sha256": digest, "source": assets[asset_name]})
+        if component == "capi":
+            for provider, source_name, target_name in (
+                ("bootstrap-kubeadm", "bootstrap-components.yaml", "bootstrap-components.yaml"),
+                ("control-plane-kubeadm", "control-plane-components.yaml", "control-plane-components.yaml"),
+            ):
+                source = stage_root / relative_dir / source_name
+                destination = stage_root / "clusterctl-repo" / "providers" / provider / plan["cluster_api_version"] / target_name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(source.read_bytes())
+                files.append({"path": str(destination.relative_to(stage_root)), "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "source": "copied from CAPI release asset"})
+    ironic = plan["upstream"]["ironic"]
+    manifest = {
+        "schema_version": "metal3.staged-release-bundle/v1",
+        "release_id": plan["release_id"],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "selected_versions": {key: plan[key] for key in ("kubernetes_version", "cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version", "ironic_version")},
+        "files": files,
+        "oci_images_pending": [
+            f"quay.io/metal3-io/cluster-api-provider-metal3:{plan['metal3_capm3_version']}",
+            f"quay.io/metal3-io/ip-address-manager:{plan['ipam_version']}",
+            f"quay.io/metal3-io/baremetal-operator:{plan['bmo_version']}",
+            f"quay.io/metal3-io/ironic:{plan['ironic_version']}",
+        ],
+        "ironic_upstream": ironic,
+    }
+    (stage_root / "staged-release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")
+    return manifest
+
+
+def verify_stage(manifest_path: Path) -> None:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    root = manifest_path.parent
+    failures = []
+    for item in manifest.get("files", []):
+        path = root / item["path"]
+        if not path.is_file() or path.stat().st_size == 0:
+            failures.append(f"missing/empty: {item['path']}")
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != item["sha256"]:
+            failures.append(f"checksum mismatch: {item['path']}")
+    if failures:
+        raise ReleaseError("staged bundle verification failed: " + "; ".join(failures))
+    print(f"Verified {len(manifest.get('files', []))} upstream release assets for {manifest['release_id']}")
+    print("NOTE: OCI image digests, Kubernetes binary checksums, and hardware E2E are separate mandatory gates.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("discover", help="list latest upstream stable, supported, and prerelease tags")
+    plan_parser = sub.add_parser("plan", help="validate a selectable version combination and write a candidate lock")
+    for option in ("kubernetes", "capi", "capm3", "ipam", "bmo", "ironic"):
+        plan_parser.add_argument(f"--{option}", help=f"select exact {option} release tag")
+    plan_parser.add_argument("--allow-prerelease", action="store_true")
+    plan_parser.add_argument("--allow-unsupported", action="store_true")
+    plan_parser.add_argument("--output", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")
+    stage_parser = sub.add_parser("stage", help="download versioned upstream manifests for a candidate lock")
+    stage_parser.add_argument("--plan", type=Path, default=DEFAULT_STAGE / "release-lock.candidate.json")
+    stage_parser.add_argument("--output", type=Path, default=DEFAULT_STAGE)
+    verify_parser = sub.add_parser("verify", help="verify staged manifest SHA256 checksums")
+    verify_parser.add_argument("--manifest", type=Path, default=DEFAULT_STAGE / "staged-release-manifest.json")
+    args = parser.parse_args()
+    try:
+        if args.command == "discover":
+            result = discover()
+            print(json.dumps(result, indent=2))
+        elif args.command == "plan":
+            result = make_plan(args)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
+            print(json.dumps(result, indent=2))
+        elif args.command == "stage":
+            result = stage_plan(args.plan, args.output)
+            print(json.dumps(result, indent=2))
+        elif args.command == "verify":
+            verify_stage(args.manifest)
+        return 0
+    except (ReleaseError, OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
