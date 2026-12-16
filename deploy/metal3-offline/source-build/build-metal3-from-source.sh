@@ -71,25 +71,40 @@ build_go_metal3_component() {
   fi
 }
 
-# 1. 编译并打包本仓库内 Go AI Agents (EPH-Agent Pod & Target-Agent Pod)
-if command -v go >/dev/null 2>&1 && [ -d "${REPO_ROOT}/backend-go" ]; then
-  echo "[Build] Compiling in-repo Go AI Agents (eph-agent & target-agent) with GOPROXY=off..."
-  (
-    cd "${REPO_ROOT}/backend-go"
-    # 注：backend-go 仅依赖 Go 标准库，GOPROXY=off 下可直接静态编译
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off GOFLAGS="" go build -trimpath -ldflags="-s -w" -o "${OUT_DIR}/bin/eph-agent" ./cmd/eph-agent
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off GOFLAGS="" go build -trimpath -ldflags="-s -w" -o "${OUT_DIR}/bin/target-agent" ./cmd/target-agent
-  )
-
-  if command -v docker >/dev/null 2>&1; then
-    cp "${OUT_DIR}/bin/eph-agent" "${OUT_DIR}/agent-ctx/eph-agent"
-    cp "${OUT_DIR}/bin/target-agent" "${OUT_DIR}/agent-ctx/target-agent"
-    docker build --network=none -t "${LOCAL_REGISTRY}/ai-agent-stack/eph-ai-agent:v2.4.0" -f "${SCRIPT_DIR}/Dockerfile.eph-agent" "${OUT_DIR}/agent-ctx"
-    docker save -o "${OUT_DIR}/images/eph-agent-v2.4.0-go.tar" "${LOCAL_REGISTRY}/ai-agent-stack/eph-ai-agent:v2.4.0"
-    docker build --network=none -t "${LOCAL_REGISTRY}/ai-agent-stack/target-ai-agent:v2.4.0" -f "${SCRIPT_DIR}/Dockerfile.target-agent" "${OUT_DIR}/agent-ctx"
-    docker save -o "${OUT_DIR}/images/target-agent-v2.4.0-go.tar" "${LOCAL_REGISTRY}/ai-agent-stack/target-ai-agent:v2.4.0"
-  fi
-fi
+# 1. Build the Python EPH/Target Agents that use the shared Control Plane inference gateway.
+# Model-provider API keys remain exclusively in the Control Plane. Agent pods receive
+# only their own mTLS identity and short-lived work leases.
+AGENT_ASSET_DIR="${REPO_ROOT}/deploy/offline/assets"
+test -s "${AGENT_ASSET_DIR}/SHA256SUMS" || {
+  echo "[ERROR] Offline Python Agent assets are missing. Run prepare-python-agent-image-inputs.sh on the transit build host." >&2
+  exit 1
+}
+(
+  cd "${AGENT_ASSET_DIR}"
+  sha256sum -c SHA256SUMS
+)
+for binary in kubectl clusterctl; do
+  test -x "${AGENT_ASSET_DIR}/bin/${binary}" || {
+    echo "[ERROR] Missing offline Agent runtime binary: ${AGENT_ASSET_DIR}/bin/${binary}" >&2
+    exit 1
+  }
+done
+command -v docker >/dev/null 2>&1 || {
+  echo "[ERROR] Docker is required to build the Python EPH/Target Agent images." >&2
+  exit 1
+}
+docker image inspect python:3.12-slim >/dev/null 2>&1 || {
+  echo "[ERROR] python:3.12-slim base image must be preloaded before the air-gapped build." >&2
+  exit 1
+}
+EPH_AGENT_IMAGE="${LOCAL_REGISTRY}/ai-agent-stack/eph-ai-agent-python:v2.5.0"
+TARGET_AGENT_IMAGE="${LOCAL_REGISTRY}/ai-agent-stack/target-ai-agent-python:v2.5.0"
+echo "[Image] Building shared-inference Python EPH Agent: ${EPH_AGENT_IMAGE}"
+docker build --network=none -t "${EPH_AGENT_IMAGE}" -f "${REPO_ROOT}/deploy/offline/Dockerfile.eph-agent" "${REPO_ROOT}"
+docker save -o "${OUT_DIR}/images/eph-agent-v2.5.0-python.tar" "${EPH_AGENT_IMAGE}"
+echo "[Image] Building shared-inference Python Target Agent: ${TARGET_AGENT_IMAGE}"
+docker build --network=none -t "${TARGET_AGENT_IMAGE}" -f "${REPO_ROOT}/deploy/offline/Dockerfile.target-agent" "${REPO_ROOT}"
+docker save -o "${OUT_DIR}/images/target-agent-v2.5.0-python.tar" "${TARGET_AGENT_IMAGE}"
 
 # 2. 编译 Metal3 核心控制器源码 (BMO + CAPM3 + IPAM)
 build_go_metal3_component "baremetal-operator" "./main.go" "${LOCAL_REGISTRY}/metal3-io/baremetal-operator:v0.7.1" "baremetal-operator-v0.7.1.tar"
