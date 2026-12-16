@@ -10,6 +10,7 @@ import { HybridPoolCnfSection } from './metal3/HybridPoolCnfSection';
 import { AirgapAgentCephSection } from './metal3/AirgapAgentCephSection';
 import { ImageCenterSection } from './metal3/ImageCenterSection';
 import ReleaseManagerPanel from './metal3/ReleaseManagerPanel';
+import ImageFactoryCiPanel from './metal3/ImageFactoryCiPanel';
 import { SiteNetworkLldPanel, type SiteNetworkLldPayload } from './metal3/SiteNetworkLldPanel';
 import { Day2ResiliencePanel } from './metal3/Day2ResiliencePanel';
 import { AgentMemoryAndAcceptancePanel } from './metal3/AgentMemoryAndAcceptancePanel';
@@ -6476,6 +6477,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       {activeSubTab === 'images' && (
         <div className="space-y-4">
         <ReleaseManagerPanel language={language} safeJsonFetch={safeJsonFetch} />
+        <ImageFactoryCiPanel language={language} safeJsonFetch={safeJsonFetch} />
         <ImageCenterSection
           language={language}
           overview={imagesOverview}

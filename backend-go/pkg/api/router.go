@@ -2634,6 +2634,42 @@ func (s *Server) registerRoutes() {
 
 	// Metal3 Release Manager API. All operations are available from the UI;
 	// no shell or CLI step is required.
+	s.Mux.HandleFunc("GET /api/v1/metal3/image-factory/status", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "ImageFactory/Status", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		state, err := s.Metal3.ImageFactoryStatus()
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"success": false, "error": err.Error(), "data": state})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": state})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/image-factory/dispatch", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "ImageFactory/Dispatch", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		state, err := s.Metal3.DispatchImageFactory()
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]interface{}{"success": false, "error": err.Error(), "data": state})
+			return
+		}
+		s.Store.RecordAudit(&models.AuditEvent{
+			TenantID:       actor.TenantID,
+			ProjectID:      actor.ActiveProjectID,
+			ActorID:        actor.ActorID,
+			ActorName:      actor.ActorName,
+			ActorRole:      actor.Role,
+			EventType:      "CONFIG_UPDATED",
+			TargetResource: "ImageFactory/Dispatch",
+			Summary:        "Dispatched the versioned offline OS image factory from the GUI",
+			Status:         "SUCCESS",
+		})
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": state})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/releases/discover", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "Release/Discover", "CLUSTER_MANAGE"); !ok {
 			return
