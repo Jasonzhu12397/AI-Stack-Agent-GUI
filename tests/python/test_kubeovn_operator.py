@@ -304,7 +304,7 @@ def test_vxlan_is_selected_consistently_across_the_data_plane() -> None:
 
 def test_vendored_manifest_defaults_to_vxlan() -> None:
     path = (
-        Path(__file__).resolve().parent.parent
+        Path(__file__).resolve().parents[2]
         / "deploy"
         / "offline"
         / "addons"
