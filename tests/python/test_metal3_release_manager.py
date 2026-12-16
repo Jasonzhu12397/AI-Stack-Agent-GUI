@@ -106,7 +106,7 @@ def test_plan_rejects_mismatched_capm3_and_ipam_minor() -> None:
         return_value=io.BytesIO(b"v1.37.4"),
     ):
         with pytest.raises(manager.ReleaseError, match="same release minor"):
-            manager.make_plan(_args())
+            manager.make_plan(_args(ipam="v1.13.8"))
 
 
 def test_plan_rejects_kubernetes_minor_without_verified_capi_matrix() -> None:
