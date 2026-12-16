@@ -875,3 +875,42 @@ test('PluginOAuthManager: Feishu uses app_id authorization and app_access_token 
   assert.equal(requested.length, 2);
   assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'feishu_enterprise'), true);
 });
+
+
+test('PluginOAuthManager: DingTalk accepts authCode callback and JSON token response', async () => {
+  const mgr = new PluginOAuthManager();
+  const origin = 'https://oauth.example.test';
+  const env = {
+    DINGTALK_OAUTH_CLIENT_ID: 'ding_client_test',
+    DINGTALK_OAUTH_CLIENT_SECRET: 'ding_secret_test',
+  };
+  const init = mgr.createAuthorizationUrl(DEV_PRINCIPAL, 'dingtalk_enterprise', origin, env);
+  assert.equal(init.ok, true);
+  if (!init.ok) throw new Error('expected DingTalk authorization URL');
+
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    assert.equal(String(url), 'https://api.dingtalk.com/v1.0/oauth2/userAccessToken');
+    assert.equal((init?.headers as Record<string, string>)['Content-Type'], 'application/json');
+    const body = JSON.parse(String(init?.body || '{}'));
+    assert.equal(body.clientId, 'ding_client_test');
+    assert.equal(body.clientSecret, 'ding_secret_test');
+    assert.equal(body.code, 'ding_auth_code');
+    assert.equal(body.grantType, 'authorization_code');
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        accessToken: 'ding_user_access_token',
+        refreshToken: 'ding_user_refresh_token',
+        expireIn: 7200,
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  const callback = await mgr.handleCallback(
+    { authCode: 'ding_auth_code', state: init.state },
+    { env, fetchImpl: mockFetch },
+  );
+  assert.equal(callback.ok, true);
+  assert.equal(mgr.hasValidServerToken(DEV_PRINCIPAL, 'dingtalk_enterprise'), true);
+});
