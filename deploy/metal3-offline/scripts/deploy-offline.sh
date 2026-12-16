@@ -18,12 +18,13 @@ if [[ -f "${RELEASE_LOCK_FILE}" ]] && python3 -c 'import json,sys; sys.exit(0 if
 if [[ "${CANDIDATE_RELEASE}" == "true" ]]; then
   python3 -c 'import json,sys; b=json.load(open(sys.argv[1], encoding="utf-8")).get("offline_bundle", {}); sys.exit(0 if all(b.get(k) for k in ("manifests_staged", "oci_digests_pinned", "kubernetes_binaries_verified")) else 1)' "${RELEASE_LOCK_FILE}" || { echo "[ERROR] Candidate release is not deployable until manifests, OCI digests, and Kubernetes binaries are verified." >&2; exit 1; }
 fi
-readarray -t RELEASE_VALUES < <(python3 -c 'import json,sys; l=json.load(open(sys.argv[1], encoding="utf-8")); print(l["cluster_api_version"]); print(l["metal3_capm3_version"]); print(l.get("ipam_version", l["metal3_capm3_version"])); print(l.get("bmo_version", "")); print(l.get("ironic_version", ""))' "${RELEASE_LOCK_FILE}")
+readarray -t RELEASE_VALUES < <(python3 -c 'import json,sys; l=json.load(open(sys.argv[1], encoding="utf-8")); print(l["cluster_api_version"]); print(l["metal3_capm3_version"]); print(l.get("ipam_version", l["metal3_capm3_version"])); print(l.get("bmo_version", "")); print(l.get("ironic_version", "")); print(l.get("kubernetes_version", "v1.31.2"))' "${RELEASE_LOCK_FILE}")
 CAPI_VERSION="${RELEASE_VALUES[0]}"
 CAPM3_VERSION="${RELEASE_VALUES[1]}"
 IPAM_VERSION="${RELEASE_VALUES[2]}"
 BMO_VERSION="${RELEASE_VALUES[3]}"
 IRONIC_VERSION="${RELEASE_VALUES[4]}"
+KUBERNETES_VERSION="${RELEASE_VALUES[5]}"
 export RELEASE_BUNDLE_ROOT RELEASE_LOCK_FILE
 
 echo "================================================================="
@@ -84,7 +85,7 @@ if command -v kubectl >/dev/null 2>&1; then
   done
   RENDERED_MANIFEST_DIR="$(mktemp -d)"
   trap 'rm -rf "${RENDERED_MANIFEST_DIR}"' EXIT
-  for version in "${IRONIC_VERSION}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}"; do
+  for version in "${IRONIC_VERSION}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${KUBERNETES_VERSION}"; do
     [[ "${version}" =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]] || { echo "[ERROR] Invalid component version in release lock: ${version}" >&2; exit 1; }
   done
   sed -e "s/__IRONIC_VERSION__/${IRONIC_VERSION}/g" \
@@ -113,7 +114,14 @@ if command -v kubectl >/dev/null 2>&1; then
   kubectl apply -f "${BUNDLE_ROOT}/manifests/04-target-agent-offline-ds.yaml"
   kubectl -n capi-system rollout status daemonset/capm3-target-agent-offline --timeout=180s
   if [ "${WITH_HYBRID_PLANES}" = "true" ]; then
-    kubectl apply -f "${BUNDLE_ROOT}/manifests/05-capi-hybrid-pools-cluster.yaml"
+    sed -e "s/__KUBERNETES_VERSION__/${KUBERNETES_VERSION}/g" \
+      "${BUNDLE_ROOT}/manifests/05-capi-hybrid-pools-cluster.yaml" \
+      > "${RENDERED_MANIFEST_DIR}/05-capi-hybrid-pools-cluster.yaml"
+    if grep -n "__KUBERNETES_VERSION__" "${RENDERED_MANIFEST_DIR}/05-capi-hybrid-pools-cluster.yaml"; then
+      echo "[ERROR] Kubernetes version placeholder was not rendered." >&2
+      exit 1
+    fi
+    kubectl apply -f "${RENDERED_MANIFEST_DIR}/05-capi-hybrid-pools-cluster.yaml"
     kubectl apply -f "${BUNDLE_ROOT}/manifests/06-kubevirt-kubeovn-rookceph-planes.yaml"
   fi
   echo "[DONE] Offline Cluster API + Metal3 & in-memory EPH AI Agent Pod deployed cleanly on EPH Node OS."
