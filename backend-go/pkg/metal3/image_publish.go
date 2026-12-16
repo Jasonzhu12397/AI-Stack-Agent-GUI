@@ -390,3 +390,15 @@ func (e *Engine) PublishedImages() []PublishedImage {
 	}
 	return result
 }
+
+// LatestPublishedImage returns the most recently registered deployable ISO.
+func (e *Engine) LatestPublishedImage() *PublishedImage {
+	images := e.PublishedImages()
+	var latest *PublishedImage
+	for i := range images {
+		if latest == nil || images[i].PublishedAt > latest.PublishedAt {
+			latest = &images[i]
+		}
+	}
+	return latest
+}

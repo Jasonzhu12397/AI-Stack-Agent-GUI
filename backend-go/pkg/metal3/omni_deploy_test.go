@@ -21,6 +21,7 @@ func TestOmniDeployFailsWithoutLiveIronic(t *testing.T) {
 		ClusterName:       "cluster-real-check",
 		K8sVersion:        "v1.31.2",
 		ControlPlaneNodes: 3,
+		ImageURL:          "https://images.metal3.local/eph-live-os-test.iso",
 		SelectedHostNames: []string{"bmh-master-k8s-01", "bmh-master-k8s-02", "bmh-master-k8s-03"},
 	})
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,12 @@ func bootstrapToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+func (s *bootstrapStore) deleteCredentialsLocked(token string) {
+	if s.credentials != nil {
+		delete(s.credentials, token)
+	}
+}
+
 func (s *bootstrapStore) create(clusterID, hostName, role, version, apiEndpoint, cni, podCIDR string) (*BootstrapPlan, error) {
 	token, err := bootstrapToken()
 	if err != nil {
@@ -91,6 +98,14 @@ func (s *bootstrapStore) create(clusterID, hostName, role, version, apiEndpoint,
 		UpdatedAt:   time.Now(),
 	}
 	s.mu.Lock()
+	// A redeploy of the same cluster/host must not accumulate stale plans;
+	// otherwise planFor can return a random old token after a restart.
+	for existingToken, existing := range s.plans {
+		if existing.ClusterID == clusterID && existing.HostName == hostName {
+			s.deleteCredentialsLocked(existingToken)
+			delete(s.plans, existingToken)
+		}
+	}
 	s.plans[token] = plan
 	s.mu.Unlock()
 	return plan, nil
@@ -232,6 +247,9 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 		builder.WriteString("      apiVersion: kubeadm.k8s.io/v1beta4\n")
 		builder.WriteString("      kind: ClusterConfiguration\n")
 		builder.WriteString("      kubernetesVersion: \"" + p.Version + "\"\n")
+		if repo := offlineKubernetesImageRepository(); repo != "" {
+			builder.WriteString("      imageRepository: \"" + repo + "\"\n")
+		}
 		builder.WriteString("      networking:\n")
 		builder.WriteString("        podSubnet: \"" + p.PodCIDR + "\"\n")
 		if strings.TrimSpace(p.APIEndpoint) != "" {
@@ -240,15 +258,26 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	}
 	builder.WriteString("runcmd:\n")
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; modprobe br_netfilter || true; sysctl -w net.ipv4.ip_forward=1; sysctl -w net.bridge.bridge-nf-call-iptables=1\" ]\n")
-	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubeadm >/dev/null || { curl -sSL -o /tmp/kubeadm https://dl.k8s.io/release/" + p.Version + "/bin/linux/amd64/kubeadm && install -m 0755 /tmp/kubeadm /usr/bin/kubeadm; }\" ]\n")
-	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubelet >/dev/null || { curl -sSL -o /tmp/kubelet https://dl.k8s.io/release/" + p.Version + "/bin/linux/amd64/kubelet && install -m 0755 /tmp/kubelet /usr/bin/kubelet; }\" ]\n")
+	// The OS image is built offline and already ships these binaries. Falling
+	// back to dl.k8s.io here silently breaks air-gapped deployments and can
+	// install a version that does not match the release lock.
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubeadm >/dev/null || { echo 'offline OS image is missing prebaked kubeadm' >&2; exit 1; }\" ]\n")
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubelet >/dev/null || { echo 'offline OS image is missing prebaked kubelet' >&2; exit 1; }\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now containerd\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report booting\" ]\n")
 	if p.Role == "control-plane-primary" {
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; if [ ! -f /etc/kubernetes/admin.conf ]; then kubeadm init --config /etc/metal3/kubeadm-init.yaml --upload-certs | tee /var/log/kubeadm-init.log; fi\" ]\n")
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; mkdir -p /root/.kube; cp -f /etc/kubernetes/admin.conf /root/.kube/config\" ]\n")
-		if cniManifest != "" && strings.Contains(strings.ToLower(p.CNI), "calico") {
-			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; kubectl apply -f " + cniManifest + "\" ]\n")
+		if strings.Contains(strings.ToLower(p.CNI), "calico") {
+			// The bundled eph-cni ConfigMap is only a bridge placeholder for the
+			// EPH bootstrap pod. A real target cluster needs the Tigera operator
+			// and its Calico CRs, otherwise "Calico Running" can never pass.
+			apply := "if [ -s /opt/metal3-offline/manifests/calico/tigera-operator-v3.33.1.yaml ] && [ -s /opt/metal3-offline/manifests/calico/custom-resources-v3.33.1.yaml ]; then kubectl apply -f /opt/metal3-offline/manifests/calico/tigera-operator-v3.33.1.yaml && kubectl apply -f /opt/metal3-offline/manifests/calico/custom-resources-v3.33.1.yaml; "
+			if cniManifest != "" {
+				apply += "elif [ -n '" + shellSingleQuote(cniManifest) + "' ]; then curl -fsSL '" + shellSingleQuote(cniManifest) + "' | kubectl apply -f -; "
+			}
+			apply += "else echo 'offline Calico manifests are missing from the OS image' >&2; exit 1; fi"
+			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; " + apply + "\" ]\n")
 		}
 		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); KEY=$(grep -o 'certificate-key [a-f0-9]*' /var/log/kubeadm-init.log | tail -n 1 | awk '{print $2}'); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki \\\"$KEY\\\"\" ]\n")
 	} else {
@@ -403,4 +432,45 @@ func (e *Engine) ClusterCredentials(clusterID string) (*BootstrapCredentials, bo
 	}
 	copyValue := *creds
 	return &copyValue, true
+}
+
+func bootstrapWaitTimeout() time.Duration {
+	seconds := 900
+	if raw := strings.TrimSpace(os.Getenv("METAL3_BOOTSTRAP_WAIT_SEC")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			seconds = parsed
+		}
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// waitForBootstrapReady blocks until the booted host reports the expected
+// cloud-init milestone through its bootstrap token. It never treats an Ironic
+// "active" state as Kubernetes readiness.
+func (e *Engine) waitForBootstrapReady(clusterID, hostName, expected string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		plan, ok := e.bootstrap.planFor(clusterID, hostName)
+		if ok {
+			status := strings.ToLower(strings.TrimSpace(plan.Status))
+			if status == expected || (expected == "initialized" && status == "joined") {
+				return nil
+			}
+			if status == "failed" {
+				return fmt.Errorf("bootstrap reported failed: %s", plan.Message)
+			}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return fmt.Errorf("timed out after %s waiting for bootstrap status %q", timeout, expected)
+}
+
+func offlineKubernetesImageRepository() string {
+	if raw := strings.TrimSpace(os.Getenv("METAL3_K8S_IMAGE_REPOSITORY")); raw != "" {
+		return raw
+	}
+	if strings.TrimSpace(os.Getenv("METAL3_OFFLINE_MODE")) == "false" {
+		return ""
+	}
+	return "registry.metal3.local:5000/k8s"
 }

@@ -22,10 +22,13 @@ func TestBootstrapPlanProducesKubeadmUserData(t *testing.T) {
 		CNI:         "Calico BGP Overlay",
 	}
 	userData := plan.cloudInitYAML("https://www.metal3.top/api/v1/metal3/bootstrap/")
-	for _, want := range []string{"kubeadm init", "kubeadm token create --print-join-command", "https://10.0.0.5:6443", "v1.35.0"} {
+	for _, want := range []string{"kubeadm init", "kubeadm token create --print-join-command", "https://10.0.0.5:6443", "v1.35.0", "/opt/metal3-offline/manifests/calico/tigera-operator-v3.33.1.yaml", "missing prebaked kubeadm", "imageRepository: \"registry.metal3.local:5000/k8s\""} {
 		if !strings.Contains(userData, want) {
 			t.Fatalf("control-plane user-data missing %q:\n%s", want, userData)
 		}
+	}
+	if strings.Contains(userData, "dl.k8s.io") {
+		t.Fatalf("offline bootstrap must not download Kubernetes binaries at boot:\n%s", userData)
 	}
 
 	worker := &BootstrapPlan{HostName: "worker-01", Role: "worker", Version: "v1.35.0", JoinCommand: "kubeadm join 10.0.0.5:6443 --token abc"}

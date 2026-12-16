@@ -67,6 +67,22 @@ jobs:
           subprocess.run([sys.executable, "tools/metal3_release_manager.py", "stage", "--plan", str(stage / "release-lock.candidate.json"), "--output", str(stage)], check=True)
           subprocess.run([sys.executable, "tools/metal3_release_manager.py", "verify", "--manifest", str(stage / "staged-release-manifest.json")], check=True)
           STAGE
+      - name: Materialize selected clusterctl file:// repository (no stale v1.8 provider tree)
+        run: |
+          RELEASE_BUNDLE_ROOT=deploy/metal3-offline/staged-releases \
+          OFFLINE_REPO_ROOT=deploy/metal3-offline/clusterctl-repo \
+          CLUSTERCTL_CONF_DIR=deploy/metal3-offline/clusterctl-repo \
+            bash deploy/metal3-offline/scripts/init-offline-clusterctl-repo.sh
+          python3 - <<'CHECK'
+          import json, pathlib
+          lock = json.loads(pathlib.Path("deploy/metal3-offline/release-lock.json").read_text())
+          conf = pathlib.Path("deploy/metal3-offline/clusterctl-repo/clusterctl.yaml").read_text()
+          for name, key in (("cluster-api","cluster_api_version"),("bootstrap-kubeadm","cluster_api_version"),("control-plane-kubeadm","cluster_api_version"),("infrastructure-metal3","metal3_capm3_version"),("ipam-metal3","metal3_ipam_version")):
+              ref = f"{name}/{lock[key]}/"
+              if ref not in conf:
+                  raise SystemExit(f"clusterctl.yaml is not pinned to {ref}")
+          print("clusterctl repo matches active Release Lock")
+          CHECK
       - name: Build Offline Agent OCI Archive
         run: |
           mkdir -p deploy/metal3-offline/images deploy/offline/assets/bin deploy/offline/assets/wheels

@@ -2,19 +2,19 @@
 # 所有 CAPI 与 Metal3 Provider 清单均指向本地 file:// 离线仓库，禁止访问 github.com
 providers:
   - name: "cluster-api"
-    url: "file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.8.4/core-components.yaml"
+    url: "file:///opt/metal3/offline-repo/cluster-api/core-cluster-api/v1.14.5/core-components.yaml"
     type: "CoreProvider"
   - name: "kubeadm"
-    url: "file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml"
+    url: "file:///opt/metal3/offline-repo/cluster-api/bootstrap-kubeadm/v1.14.5/bootstrap-components.yaml"
     type: "BootstrapProvider"
   - name: "kubeadm"
-    url: "file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.8.4/control-plane-components.yaml"
+    url: "file:///opt/metal3/offline-repo/cluster-api/control-plane-kubeadm/v1.14.5/control-plane-components.yaml"
     type: "ControlPlaneProvider"
   - name: "metal3"
-    url: "file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.8.0/infrastructure-components.yaml"
+    url: "file:///opt/metal3/offline-repo/cluster-api/infrastructure-metal3/v1.14.3/infrastructure-components.yaml"
     type: "InfrastructureProvider"
   - name: "metal3"
-    url: "file:///opt/metal3/offline-repo/cluster-api/ipam-metal3/v1.8.0/ipam-components.yaml"
+    url: "file:///opt/metal3/offline-repo/cluster-api/ipam-metal3/v1.14.3/ipam-components.yaml"
     type: "IPAMProvider"
 
 images:

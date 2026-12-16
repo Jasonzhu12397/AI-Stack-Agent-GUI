@@ -1036,7 +1036,8 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
   const handleInstantOmniDeploy = async () => {
     try {
       setOmniDeploying(true);
-      const hostNames = hosts.slice(0, 11).map(h => h.name);
+      const requiredHosts = Math.max(0, omniControlPlanes) + Math.max(0, omniGPUWorkers);
+      const hostNames = hosts.slice(0, requiredHosts).map(h => h.name);
       const res = await safeJsonFetch('/api/v1/metal3/omni/deploy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -6506,7 +6507,17 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
       {activeSubTab === 'images' && (
         <div className="space-y-4">
         <ReleaseManagerPanel language={language} safeJsonFetch={safeJsonFetch} />
-        <ImageFactoryCiPanel language={language} safeJsonFetch={safeJsonFetch} />
+        <ImageFactoryCiPanel
+          language={language}
+          safeJsonFetch={safeJsonFetch}
+          onUseForDeploy={(url, sha256) => {
+            setNewClusterBootImage(url);
+            setNewClusterImageSHA(sha256);
+            setReadinessReport(null);
+            setDeployClusterError('');
+            setShowDeployModal(true);
+          }}
+        />
         <ImageCenterSection
           language={language}
           overview={imagesOverview}

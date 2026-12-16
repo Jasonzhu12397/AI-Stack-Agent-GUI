@@ -18,7 +18,7 @@ import json
 import sys
 lock = json.load(open(sys.argv[1], encoding="utf-8"))
 print(lock["kubernetes_version"])
-print(lock["calico_version"])
+print(lock.get("calico_version") or next(c["version"] for c in lock["components"] if c["name"] == "calico"))
 PY
 )
 KUBERNETES_VERSION="${RELEASE_VALUES[0]}"

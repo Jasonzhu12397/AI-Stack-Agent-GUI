@@ -3375,40 +3375,13 @@ func (s *Server) registerRoutes() {
 	// Metal3 Air-Gapped Source-Build, Local clusterctl file:// Repo & 4-Plane Verification Parity
 	s.Mux.HandleFunc("GET /api/v1/metal3/deploy/source-build", func(w http.ResponseWriter, r *http.Request) {
 		parsed := loadMetal3SourceBuildPlan()
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "simulation_baseline": true, "data": parsed})
+		parsed["verification"] = verifyOfflineReleaseBundle()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": parsed})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/deploy/verify-offline", func(w http.ResponseWriter, r *http.Request) {
-		requiredFiles := []string{
-			"deploy/metal3-offline/source-build/metal3-sources-lock.json",
-			"deploy/metal3-offline/source-build/build-metal3-from-source.sh",
-			"deploy/metal3-offline/source-build/Dockerfile.eph-agent",
-			"deploy/metal3-offline/source-build/Dockerfile.target-agent",
-			"deploy/metal3-offline/clusterctl-repo/clusterctl.yaml",
-			"deploy/metal3-offline/clusterctl-repo/providers/core-cluster-api/v1.8.4/core-components.yaml",
-			"deploy/metal3-offline/clusterctl-repo/providers/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml",
-			"deploy/metal3-offline/clusterctl-repo/providers/control-plane-kubeadm/v1.8.4/control-plane-components.yaml",
-			"deploy/metal3-offline/clusterctl-repo/providers/ipam-metal3/v1.8.0/ipam-components.yaml",
-			"deploy/metal3-offline/manifests/05-capi-hybrid-pools-cluster.yaml",
-			"deploy/metal3-offline/manifests/06-kubevirt-kubeovn-rookceph-planes.yaml",
-		}
-		missing := make([]string, 0)
-		for _, rel := range requiredFiles {
-			if _, err := os.Stat(rel); err != nil {
-				missing = append(missing, rel)
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"success":             true,
-			"simulation_baseline": true,
-			"data": map[string]interface{}{
-				"verified":            len(missing) == 0,
-				"simulation_baseline": true,
-				"total_checked":       len(requiredFiles),
-				"missing_files":       missing,
-				"repo_root_mode":      "SELF_CONTAINED_REPO",
-			},
-		})
+		report := verifyOfflineReleaseBundle()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": report["verified"] == true, "data": report})
 	})
 
 	// -------------------------------------------------------------
@@ -3603,6 +3576,75 @@ func (s *Server) registerRoutes() {
 // Metal3OfflineRepoPanel. The lock file intentionally stores only build pins, so the
 // local clusterctl provider matrix and the deployment phases are derived from the
 // vendored clusterctl.yaml here instead of leaving required arrays undefined.
+// verifyOfflineReleaseBundle cross-checks the selected Release Lock against the
+// actual clusterctl file:// repository. A stale provider tree cannot be hidden
+// behind a "simulation_baseline" flag: if the ISO would ship v1.8.4 manifests
+// while the lock pins v1.14.x, verification fails.
+func verifyOfflineReleaseBundle() map[string]interface{} {
+	const bundle = "deploy/metal3-offline"
+	lockRaw, err := os.ReadFile(filepath.Join(bundle, "release-lock.json"))
+	if err != nil {
+		return map[string]interface{}{"verified": false, "error": "release lock is missing: " + err.Error(), "missing_files": []string{}}
+	}
+	var lock map[string]interface{}
+	if err := json.Unmarshal(lockRaw, &lock); err != nil {
+		return map[string]interface{}{"verified": false, "error": "release lock is invalid: " + err.Error(), "missing_files": []string{}}
+	}
+	value := func(key string) string { return strings.TrimSpace(fmt.Sprint(lock[key])) }
+	capi := value("cluster_api_version")
+	capm3 := value("metal3_capm3_version")
+	ipam := value("metal3_ipam_version")
+	bmo := value("bmo_version")
+	if capi == "" || capm3 == "" || ipam == "" {
+		return map[string]interface{}{"verified": false, "error": "release lock does not pin CAPI/CAPM3/IPAM versions"}
+	}
+	required := []string{
+		filepath.Join(bundle, "source-build", "metal3-sources-lock.json"),
+		filepath.Join(bundle, "source-build", "build-metal3-from-source.sh"),
+		filepath.Join(bundle, "source-build", "Dockerfile.eph-agent"),
+		filepath.Join(bundle, "source-build", "Dockerfile.target-agent"),
+		filepath.Join(bundle, "clusterctl-repo", "clusterctl.yaml"),
+		filepath.Join(bundle, "clusterctl-repo", "providers", "core-cluster-api", capi, "core-components.yaml"),
+		filepath.Join(bundle, "clusterctl-repo", "providers", "bootstrap-kubeadm", capi, "bootstrap-components.yaml"),
+		filepath.Join(bundle, "clusterctl-repo", "providers", "control-plane-kubeadm", capi, "control-plane-components.yaml"),
+		filepath.Join(bundle, "clusterctl-repo", "providers", "infrastructure-metal3", capm3, "infrastructure-components.yaml"),
+		filepath.Join(bundle, "clusterctl-repo", "providers", "ipam-metal3", ipam, "ipam-components.yaml"),
+		filepath.Join(bundle, "manifests", "05-capi-hybrid-pools-cluster.yaml"),
+		filepath.Join(bundle, "manifests", "06-kubevirt-kubeovn-rookceph-planes.yaml"),
+	}
+	missing := make([]string, 0)
+	for _, rel := range required {
+		if _, err := os.Stat(rel); err != nil {
+			missing = append(missing, rel)
+		}
+	}
+	configRaw, _ := os.ReadFile(filepath.Join(bundle, "clusterctl-repo", "clusterctl.yaml"))
+	config := string(configRaw)
+	drift := make([]string, 0)
+	for _, expect := range []struct{ label, version string }{
+		{"cluster-api", capi}, {"bootstrap-kubeadm", capi}, {"control-plane-kubeadm", capi},
+		{"infrastructure-metal3", capm3}, {"ipam-metal3", ipam},
+	} {
+		if !strings.Contains(config, expect.label+"/"+expect.version+"/") {
+			drift = append(drift, fmt.Sprintf("clusterctl.yaml does not reference %s %s", expect.label, expect.version))
+		}
+	}
+	if bmo != "" {
+		if _, err := os.Stat(filepath.Join(bundle, "manifests", "02-bmo-capm3-offline.yaml")); err != nil {
+			missing = append(missing, filepath.Join(bundle, "manifests", "02-bmo-capm3-offline.yaml"))
+		}
+	}
+	verified := len(missing) == 0 && len(drift) == 0
+	return map[string]interface{}{
+		"verified": verified,
+		"release_lock": map[string]string{
+			"cluster_api": capi, "capm3": capm3, "ipam": ipam, "bmo": bmo,
+		},
+		"missing_files": missing,
+		"version_drift": drift,
+	}
+}
+
 func loadMetal3SourceBuildPlan() map[string]interface{} {
 	lockPath := filepath.Join("deploy", "metal3-offline", "source-build", "metal3-sources-lock.json")
 	raw, err := os.ReadFile(lockPath)
@@ -3647,8 +3689,7 @@ func loadMetal3SourceBuildPlan() map[string]interface{} {
 
 	parsed["clusterctl_providers"] = parseClusterctlProviders(filepath.Join("deploy", "metal3-offline", "clusterctl-repo", "clusterctl.yaml"))
 	parsed["deployment_phases"] = metal3DeploymentPhases()
-	parsed["simulation_baseline"] = true
-	parsed["baseline_note"] = "控制面展示源码构建锁定与两阶段离线脚本矩阵；实际 Go 控制器编译需先在构建机预同步 vendor-src/metal3 源码包，真实裸机部署需物理 IPMI/KVM/Ceph 实验室。"
+	parsed["baseline_note"] = "源码构建锁定与两阶段离线脚本矩阵；verifyOfflineReleaseBundle 会按 Release Lock 校验实际 provider 仓库，任何版本漂移都会失败。"
 	return parsed
 }
 

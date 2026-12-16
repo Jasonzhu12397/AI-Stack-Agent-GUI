@@ -585,6 +585,8 @@ type OmniDeployRequest struct {
 	EnableDualNetwork  bool     `json:"enable_dual_network"`
 	EnableMultiCNI     bool     `json:"enable_multi_cni"`
 	AutoPivot          bool     `json:"auto_pivot"`
+	ImageURL           string   `json:"image_url,omitempty"`
+	ImageSHA256        string   `json:"image_sha256,omitempty"`
 }
 
 type OmniDeployProgress struct {

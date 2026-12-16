@@ -36,9 +36,11 @@ const formatBytes = (bytes: number) => {
 export default function ImageFactoryCiPanel({
   language,
   safeJsonFetch,
+  onUseForDeploy,
 }: {
   language: 'zh' | 'en';
   safeJsonFetch: (url: string, options?: RequestInit) => Promise<any>;
+  onUseForDeploy?: (url: string, sha256: string) => void;
 }) {
   const zh = language === 'zh';
   const [state, setState] = useState<State | null>(null);
@@ -201,7 +203,18 @@ export default function ImageFactoryCiPanel({
                   {image.url}
                 </a>
               </div>
-              <div className="font-mono text-slate-600 break-all">SHA256 {image.sha256}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-slate-600 break-all">SHA256 {image.sha256}</span>
+                {onUseForDeploy && (
+                  <button
+                    type="button"
+                    onClick={() => onUseForDeploy(image.url, image.sha256)}
+                    className="rounded border border-emerald-300 bg-white px-2 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    {zh ? '用于部署' : 'Use for deploy'}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>

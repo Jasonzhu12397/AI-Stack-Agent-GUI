@@ -21,8 +21,8 @@ COPY deploy/metal3-offline/k8s-bins/kubelet /usr/bin/kubelet
 COPY deploy/metal3-offline/k8s-bins/kubectl /usr/bin/kubectl
 COPY deploy/metal3-offline/k8s-bins/crictl /usr/local/bin/crictl
 COPY deploy/metal3-offline/k8s-bins/clusterctl /usr/local/bin/clusterctl
-COPY deploy/metal3-offline/k8s-bins/containerd /usr/local/bin/containerd
-COPY deploy/metal3-offline/k8s-bins/runc /usr/local/sbin/runc
+COPY deploy/metal3-offline/k8s-bins/containerd /usr/bin/containerd
+COPY deploy/metal3-offline/k8s-bins/runc /usr/sbin/runc
 COPY deploy/metal3-offline/k8s-bins/ /opt/metal3-offline/k8s-bins/
 
 # 2. Embed Release Lock, audited /node_files, Cluster API local file:// repo & Metal3 manifests
@@ -40,6 +40,10 @@ RUN mkdir -p /opt/cni/bin /etc/cluster-api /opt/metal3/offline-repo/cluster-api 
     cp /opt/metal3-offline/node-files/preflight-net-ntp-diag.sh /usr/local/sbin/preflight-net-ntp-diag.sh && \
     cp -r /opt/metal3-offline/clusterctl-repo/providers/* /opt/metal3/offline-repo/cluster-api/ && \
     cp /opt/metal3-offline/clusterctl-repo/clusterctl.yaml /etc/cluster-api/clusterctl.yaml && \
+    containerd config default > /etc/containerd/config.toml && \
+    sed -i 's/SystemdCgroup = false/SystemdCgroup = true/; s#sandbox_image = .*#sandbox_image = "registry.metal3.local:5000/k8s/pause:3.9"#' /etc/containerd/config.toml && \
+    printf '\n[plugins."io.containerd.grpc.v1.cri".registry.configs."registry.metal3.local:5000".tls]\n  insecure_skip_verify = true\n' >> /etc/containerd/config.toml && \
+    systemctl enable containerd && \
     chmod +x /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /usr/local/bin/crictl /usr/local/bin/clusterctl /usr/local/sbin/preflight-net-ntp-diag.sh && \
     if [ "${TARGET_ROLE}" = "control-plane" ]; then \
       printf "server ntp1.upstream.corp iburst\nserver ntp2.upstream.corp iburst\nallow 10.240.10.0/24\nbindaddress 10.240.10.20\nlocal stratum 3\nmakestep 1.0 3\nrtcsync\n" > /etc/chrony/chrony.conf; \

@@ -3,6 +3,7 @@ package metal3
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -64,10 +65,62 @@ func (e *Engine) StartOmniDeployV2(req *models.OmniDeployRequest) (models.OmniDe
 	if len(hosts) < request.ControlPlaneNodes {
 		return models.OmniDeployProgress{}, fmt.Errorf("selected %d hosts but %d control-plane nodes are required", len(hosts), request.ControlPlaneNodes)
 	}
+	request.ImageURL = strings.TrimSpace(request.ImageURL)
+	request.ImageSHA256 = normalizeImageChecksum(request.ImageSHA256)
+	if request.ImageURL == "" {
+		request.ImageURL = strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
+	}
+	if request.ImageURL == "" {
+		if latest := e.LatestPublishedImage(); latest != nil {
+			request.ImageURL = latest.URL
+			if request.ImageSHA256 == "" {
+				request.ImageSHA256 = latest.SHA256
+			}
+		}
+	}
+	if request.ImageSHA256 == "" {
+		request.ImageSHA256 = normalizeImageChecksum(os.Getenv("METAL3_DEFAULT_IMAGE_SHA256"))
+	}
+	if !strings.HasPrefix(strings.ToLower(request.ImageURL), "http://") && !strings.HasPrefix(strings.ToLower(request.ImageURL), "https://") {
+		return models.OmniDeployProgress{}, fmt.Errorf("Omni deployment requires a published HTTP(S) OS image; open the image factory and publish the ISO first")
+	}
+	clusterID := fmt.Sprintf("cluster-%s", request.ClusterName)
+	e.mu.Lock()
+	if e.bootstrap == nil {
+		e.bootstrap = newBootstrapStore()
+	}
+	e.mu.Unlock()
+	podCIDR := strings.TrimSpace(os.Getenv("METAL3_POD_CIDR"))
+	if podCIDR == "" {
+		podCIDR = "10.244.0.0/16"
+	}
+	apiEndpoint := ""
+	for _, name := range hosts[:request.ControlPlaneNodes] {
+		e.mu.RLock()
+		host := e.hosts[name]
+		e.mu.RUnlock()
+		if host != nil {
+			if ip := strings.TrimSpace(host.IPAddresses["target_ip"]); ip != "" {
+				apiEndpoint = "https://" + ip + ":6443"
+				break
+			}
+		}
+	}
+	for idx, hostName := range hosts {
+		role := "worker"
+		if idx == 0 {
+			role = "control-plane-primary"
+		} else if idx < request.ControlPlaneNodes {
+			role = "control-plane-secondary"
+		}
+		if _, err := e.bootstrap.create(clusterID, hostName, role, request.K8sVersion, apiEndpoint, "Calico BGP Overlay", podCIDR); err != nil {
+			return models.OmniDeployProgress{}, err
+		}
+	}
 	steps := omniStepDefinitions(request)
 	steps[0].Status = "RUNNING"
 	progress := models.OmniDeployProgress{
-		ClusterID:        fmt.Sprintf("cluster-%s", request.ClusterName),
+		ClusterID:        clusterID,
 		ClusterName:      request.ClusterName,
 		Status:           "RUNNING",
 		Mode:             executionMode(),
@@ -285,12 +338,43 @@ func (e *Engine) executeOmniStep(index int, request models.OmniDeployRequest, ho
 		if len(cpHosts) == 0 {
 			return "", fmt.Errorf("no control-plane hosts selected")
 		}
-		for _, name := range cpHosts {
-			if _, err := e.ReprovisionHost(name); err != nil {
-				return "", fmt.Errorf("Ironic provision failed for %s: %w", name, err)
+		if request.ImageURL == "" {
+			return "", fmt.Errorf("no published OS image is available for provisioning")
+		}
+		clusterID := fmt.Sprintf("cluster-%s", request.ClusterName)
+		provision := func(name string) error {
+			plan, ok := e.bootstrap.planFor(clusterID, name)
+			if !ok {
+				return fmt.Errorf("bootstrap plan for %s is missing", name)
+			}
+			if _, err := e.ReprovisionHostWithBootstrap(name, plan.Token, request.ImageURL, request.ImageSHA256); err != nil {
+				return fmt.Errorf("Ironic provision failed for %s: %w", name, err)
+			}
+			return nil
+		}
+		// The primary must finish kubeadm init and publish the join contract
+		// before any secondary control plane or worker boots with stale user-data.
+		if err := provision(cpHosts[0]); err != nil {
+			return "", err
+		}
+		if err := e.waitForBootstrapReady(clusterID, cpHosts[0], "initialized", bootstrapWaitTimeout()); err != nil {
+			return "", fmt.Errorf("control-plane primary did not initialize: %w", err)
+		}
+		for _, name := range cpHosts[1:] {
+			if err := provision(name); err != nil {
+				return "", err
 			}
 		}
-		return fmt.Sprintf("Ironic provision accepted for %d control-plane hosts: %s", len(cpHosts), strings.Join(cpHosts, ", ")), nil
+		workers := hosts
+		if len(cpHosts) <= len(hosts) {
+			workers = hosts[len(cpHosts):]
+		}
+		for _, name := range workers {
+			if err := provision(name); err != nil {
+				return "", err
+			}
+		}
+		return fmt.Sprintf("Control plane and %d worker(s) provisioned with first-boot bootstrap: %s", len(workers), strings.Join(hosts, ", ")), nil
 	case 4:
 		version, err := e.verifyTargetKubernetesAPI(request, cpHosts)
 		if err != nil {
