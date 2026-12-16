@@ -89,11 +89,29 @@ func TestBootstrapJoinCommandPropagatesToWorkers(t *testing.T) {
 		t.Fatalf("create worker plan: %v", err)
 	}
 	engine := &Engine{bootstrap: store}
-	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc", "", "", "", "", ""); !ok {
+	if _, ok := engine.ReportBootstrapStatus(cp.Token, "initialized", "", "kubeadm join 10.0.0.5:6443 --token abc", "", "", "", "", "", "10.0.0.5"); !ok {
 		t.Fatalf("control plane status was rejected")
 	}
 	updated, ok := store.get(worker.Token)
 	if !ok || updated.JoinCommand == "" {
 		t.Fatalf("worker plan did not receive the join command")
+	}
+	if updated.RegistryIP != "10.0.0.5" {
+		t.Fatalf("worker plan did not receive the registry IP: %q", updated.RegistryIP)
+	}
+}
+
+func TestWorkerCloudInitResolvesRegistryHost(t *testing.T) {
+	plan := &BootstrapPlan{
+		Token: "worker-token", ClusterID: "cluster-demo", HostName: "worker-01",
+		Role: "worker", Version: "v1.37.4", PodCIDR: "10.244.0.0/16",
+		CNI: "Calico", RegistryIP: "10.0.0.5",
+	}
+	yaml := plan.cloudInitYAML("https://www.metal3.top/api/v1/metal3/bootstrap/")
+	if !strings.Contains(yaml, "10.0.0.5 registry.metal3.local") {
+		t.Fatalf("worker cloud-init does not pin registry.metal3.local to the primary IP")
+	}
+	if strings.Contains(yaml, "metal3-registry-bootstrap.sh") {
+		t.Fatalf("worker cloud-init must not start a second registry")
 	}
 }

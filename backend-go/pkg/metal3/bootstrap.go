@@ -39,6 +39,7 @@ type BootstrapPlan struct {
 	PodCIDR        string    `json:"pod_cidr"`
 	CNI            string    `json:"cni"`
 	JoinCommand    string    `json:"join_command"`
+	RegistryIP     string    `json:"registry_ip"`
 	Status         string    `json:"status"` // pending | booting | initialized | joined | failed
 	Message        string    `json:"message"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -229,6 +230,7 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("      if len(sys.argv)>2 and sys.argv[2]: payload[\"join_command\"]=sys.argv[2]\n")
 	builder.WriteString("      pki=sys.argv[3] if len(sys.argv)>3 else ''\n")
 	builder.WriteString("      if len(sys.argv)>4 and sys.argv[4]: payload[\"certificate_key\"]=sys.argv[4]\n")
+	builder.WriteString("      if len(sys.argv)>5 and sys.argv[5]: payload[\"registry_ip\"]=sys.argv[5]\n")
 	builder.WriteString("      if pki and os.path.isdir(pki):\n")
 	builder.WriteString("          for key,name in (('ca_pem','ca.crt'),('client_cert_pem','admin.crt'),('client_key_pem','admin.key')):\n")
 	builder.WriteString("              path=os.path.join(pki,name)\n")
@@ -264,6 +266,9 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubeadm >/dev/null || { echo 'offline OS image is missing prebaked kubeadm' >&2; exit 1; }\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubelet >/dev/null || { echo 'offline OS image is missing prebaked kubelet' >&2; exit 1; }\" ]\n")
 	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now containerd\" ]\n")
+	if p.RegistryIP != "" {
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; grep -q ' registry.metal3.local$' /etc/hosts || echo '" + p.RegistryIP + " registry.metal3.local' >> /etc/hosts\" ]\n")
+	}
 	builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report booting\" ]\n")
 	if p.Role == "control-plane-primary" {
 		// kubeadm pulls every control-plane image from the local registry. The
@@ -282,7 +287,7 @@ func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
 			apply += "else echo 'offline Calico manifests are missing from the OS image' >&2; exit 1; fi"
 			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; " + apply + "\" ]\n")
 		}
-		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); KEY=$(grep -o 'certificate-key [a-f0-9]*' /var/log/kubeadm-init.log | tail -n 1 | awk '{print $2}'); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki \\\"$KEY\\\"\" ]\n")
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); KEY=$(grep -o 'certificate-key [a-f0-9]*' /var/log/kubeadm-init.log | tail -n 1 | awk '{print $2}'); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\" /etc/kubernetes/pki \\\"$KEY\\\" $(hostname -I | awk '{print $1}')\" ]\n")
 	} else {
 		if p.Role == "control-plane-secondary" {
 			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; KEY='" + shellSingleQuote(p.CertificateKey) + "'; if [ -z \\\"$JOIN\\\" ] || [ -z \\\"$KEY\\\" ]; then echo 'control-plane join command or certificate key is missing' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN --control-plane --certificate-key $KEY; fi\" ]\n")
@@ -347,7 +352,7 @@ func bootstrapCallbackBase() string {
 }
 
 // ReportBootstrapStatus is called by booted hosts through the token endpoint.
-func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPEM, clientCertPEM, clientKeyPEM, apiEndpoint, certificateKey string) (*BootstrapPlan, bool) {
+func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPEM, clientCertPEM, clientKeyPEM, apiEndpoint, certificateKey, registryIP string) (*BootstrapPlan, bool) {
 	if e.bootstrap == nil {
 		return nil, false
 	}
@@ -365,6 +370,9 @@ func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPE
 	if existing.Role == "control-plane-primary" && strings.TrimSpace(certificateKey) != "" {
 		e.bootstrap.setCertificateKey(existing.ClusterID, certificateKey)
 	}
+	if existing.Role == "control-plane-primary" && strings.TrimSpace(registryIP) != "" {
+		e.bootstrap.setRegistryIP(existing.ClusterID, registryIP)
+	}
 	if existing.Role == "control-plane-primary" && caPEM != "" && clientCertPEM != "" && clientKeyPEM != "" {
 		e.bootstrap.mu.Lock()
 		e.bootstrap.credentials[existing.ClusterID] = &BootstrapCredentials{
@@ -378,6 +386,31 @@ func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand, caPE
 		e.bootstrap.mu.Unlock()
 	}
 	return plan, true
+}
+
+func (bs *bootstrapStore) setRegistryIP(clusterID, registryIP string) {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	for _, plan := range bs.plans {
+		if plan.ClusterID == clusterID {
+			plan.RegistryIP = strings.TrimSpace(registryIP)
+			plan.UpdatedAt = time.Now()
+		}
+	}
+}
+
+func (e *Engine) registryIPForCluster(clusterID string) string {
+	if e.bootstrap == nil {
+		return ""
+	}
+	e.bootstrap.mu.RLock()
+	defer e.bootstrap.mu.RUnlock()
+	for _, plan := range e.bootstrap.plans {
+		if plan.ClusterID == clusterID && plan.Role == "control-plane-primary" {
+			return strings.TrimSpace(plan.RegistryIP)
+		}
+	}
+	return ""
 }
 
 // GetBootstrapPlan returns one plan; the token is the capability secret.

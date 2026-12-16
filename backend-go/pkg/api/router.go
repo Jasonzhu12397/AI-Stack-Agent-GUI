@@ -2846,9 +2846,10 @@ func (s *Server) registerRoutes() {
 			ClientKeyPEM   string `json:"client_key_pem"`
 			APIEndpoint    string `json:"api_endpoint"`
 			CertificateKey string `json:"certificate_key"`
+			RegistryIP     string `json:"registry_ip"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		plan, ok := s.Metal3.ReportBootstrapStatus(token, req.Status, req.Message, req.JoinCommand, req.CAPEM, req.ClientCertPEM, req.ClientKeyPEM, req.APIEndpoint, req.CertificateKey)
+		plan, ok := s.Metal3.ReportBootstrapStatus(token, req.Status, req.Message, req.JoinCommand, req.CAPEM, req.ClientCertPEM, req.ClientKeyPEM, req.APIEndpoint, req.CertificateKey, req.RegistryIP)
 		if !ok {
 			writeError(w, http.StatusNotFound, "bootstrap token is unknown")
 			return

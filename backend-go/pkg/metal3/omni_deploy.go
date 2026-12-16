@@ -360,6 +360,10 @@ func (e *Engine) executeOmniStep(index int, request models.OmniDeployRequest, ho
 		if err := e.waitForBootstrapReady(clusterID, cpHosts[0], "initialized", bootstrapWaitTimeout()); err != nil {
 			return "", fmt.Errorf("control-plane primary did not initialize: %w", err)
 		}
+		registryIP := e.registryIPForCluster(clusterID)
+		if registryIP == "" {
+			return "", fmt.Errorf("control-plane primary did not report the local registry IP; refuse to boot joins that cannot resolve registry.metal3.local")
+		}
 		for _, name := range cpHosts[1:] {
 			if err := provision(name); err != nil {
 				return "", err
