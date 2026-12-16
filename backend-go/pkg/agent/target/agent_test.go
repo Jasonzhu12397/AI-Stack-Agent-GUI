@@ -28,13 +28,21 @@ func TestTargetClusterAgentLifecycle(t *testing.T) {
 
 	agent.Start(ctx)
 
-	// Verify telemetry
-	telem := agent.GetTelemetry()
-	if telem["role"] != "TARGET_CLUSTER_LIFECYCLE_AGENT" {
-		t.Errorf("unexpected role: %v", telem["role"])
+		// Start is asynchronous; wait for the daemon lifecycle state.
+	deadline := time.Now().Add(2 * time.Second)
+	var telem map[string]interface{}
+	for {
+		telem = agent.GetTelemetry()
+		if telem["status"] == "ACTIVE" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected status ACTIVE, got: %v", telem["status"])
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if telem["status"] != "ACTIVE" {
-		t.Errorf("expected status ACTIVE, got: %v", telem["status"])
+	if telem["role"] != 	if telem["role"] != "TARGET_CLUSTER_LIFECYCLE_AGENT" {
+		t.Errorf("unexpected role: %v", telem["role"])
 	}
 
 	// Dispatch commands
