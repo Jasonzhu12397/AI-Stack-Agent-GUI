@@ -1,68 +1,132 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Initialize Local Air-Gapped clusterctl Provider Repository (/opt/metal3/offline-repo/cluster-api)
-# 将仓库内置 5 大 CAPI/Metal3 Provider 组件清单、CRD 与 metadata.yaml 安装为本地 file:// 源，彻底隔离 github.com
+# Install an explicitly selected and checksum-verified Metal3/CAPI release bundle.
+# Discovery and staging are handled by tools/metal3_release_manager.py.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUNDLE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${BUNDLE_ROOT}/../.." && pwd)"
+RELEASE_MANAGER="${REPO_ROOT}/tools/metal3_release_manager.py"
+RELEASE_BUNDLE_ROOT="${RELEASE_BUNDLE_ROOT:-${BUNDLE_ROOT}/staged-releases}"
+RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${RELEASE_BUNDLE_ROOT}/release-lock.candidate.json}"
+STAGED_MANIFEST="${STAGED_MANIFEST:-${RELEASE_BUNDLE_ROOT}/staged-release-manifest.json}"
 OFFLINE_REPO_ROOT="${OFFLINE_REPO_ROOT:-/opt/metal3/offline-repo/cluster-api}"
 CLUSTERCTL_CONF_DIR="${CLUSTERCTL_CONF_DIR:-/etc/cluster-api}"
-PROVIDERS_SRC="${BUNDLE_ROOT}/clusterctl-repo/providers"
 
-echo "[clusterctl-offline] Staging air-gapped CAPI / Metal3 providers into ${OFFLINE_REPO_ROOT}..."
-
-mkdir -p \
-  "${OFFLINE_REPO_ROOT}/core-cluster-api/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/infrastructure-metal3/v1.8.0" \
-  "${OFFLINE_REPO_ROOT}/ipam-metal3/v1.8.0" \
-  "${CLUSTERCTL_CONF_DIR}"
-
-# 渲染 clusterctl.yaml 到目标配置目录（支持自定义 OFFLINE_REPO_ROOT 前缀替换）
-sed "s|file:///opt/metal3/offline-repo/cluster-api|file://${OFFLINE_REPO_ROOT}|g" \
-  "${BUNDLE_ROOT}/clusterctl-repo/clusterctl.yaml" > "${CLUSTERCTL_CONF_DIR}/clusterctl.yaml"
-
-# 安装 5 个离线 Provider 组件清单
-cp "${PROVIDERS_SRC}/core-cluster-api/v1.8.4/core-components.yaml" \
-   "${OFFLINE_REPO_ROOT}/core-cluster-api/v1.8.4/core-components.yaml"
-cp "${PROVIDERS_SRC}/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml" \
-   "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/v1.8.4/bootstrap-components.yaml"
-cp "${PROVIDERS_SRC}/control-plane-kubeadm/v1.8.4/control-plane-components.yaml" \
-   "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/v1.8.4/control-plane-components.yaml"
-cp "${BUNDLE_ROOT}/manifests/02-bmo-capm3-offline.yaml" \
-   "${OFFLINE_REPO_ROOT}/infrastructure-metal3/v1.8.0/infrastructure-components.yaml"
-cp "${PROVIDERS_SRC}/ipam-metal3/v1.8.0/ipam-components.yaml" \
-   "${OFFLINE_REPO_ROOT}/ipam-metal3/v1.8.0/ipam-components.yaml"
-
-if [ -d "${BUNDLE_ROOT}/crds" ]; then
-  cat "${BUNDLE_ROOT}/crds"/*.yaml > "${OFFLINE_REPO_ROOT}/infrastructure-metal3/v1.8.0/crds-bundle.yaml" 2>/dev/null || true
+if [[ ! -f "${RELEASE_LOCK_FILE}" ]]; then
+  echo "[ERROR] Candidate release lock not found: ${RELEASE_LOCK_FILE}" >&2
+  echo "Run: python3 tools/metal3_release_manager.py plan" >&2
+  exit 1
+fi
+if [[ ! -f "${STAGED_MANIFEST}" ]]; then
+  echo "[ERROR] Staged release manifest not found: ${STAGED_MANIFEST}" >&2
+  echo "Run: python3 tools/metal3_release_manager.py stage" >&2
+  exit 1
+fi
+if [[ "${OFFLINE_REPO_ROOT}" == *" "* ]]; then
+  echo "[ERROR] OFFLINE_REPO_ROOT must not contain spaces for clusterctl file:// URLs" >&2
+  exit 1
 fi
 
-# 写入本地 metadata.yaml 供 clusterctl 离线解析契约版本（无任何外网请求）
-for pdir in \
-  "${OFFLINE_REPO_ROOT}/core-cluster-api/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/v1.8.4" \
-  "${OFFLINE_REPO_ROOT}/infrastructure-metal3/v1.8.0" \
-  "${OFFLINE_REPO_ROOT}/ipam-metal3/v1.8.0"; do
-  cat > "${pdir}/metadata.yaml" <<'EOF'
-apiVersion: clusterctl.cluster.x-k8s.io/v1alpha3
-kind: Metadata
-releaseSeries:
-  - major: 1
-    minor: 8
-    contract: v1beta1
-EOF
-done
+python3 "${RELEASE_MANAGER}" verify --manifest "${STAGED_MANIFEST}"
 
-# 强校验：clusterctl.yaml 中的每个 file:// URL 均在本地存在
-for url in $(grep -E '^[[:space:]]*url:[[:space:]]*"file://' "${CLUSTERCTL_CONF_DIR}/clusterctl.yaml" | sed -E 's/.*"file:\/\/([^"]+)".*/\1/'); do
-  if [ ! -s "${url}" ]; then
-    echo "[ERROR] Missing staged clusterctl provider manifest: ${url}" >&2
+readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" "${STAGED_MANIFEST}" <<'PY'
+import json
+import sys
+
+lock = json.load(open(sys.argv[1], encoding="utf-8"))
+manifest = json.load(open(sys.argv[2], encoding="utf-8"))
+expected = {
+    "kubernetes_version": lock["kubernetes_version"],
+    "cluster_api_version": lock["cluster_api_version"],
+    "metal3_capm3_version": lock["metal3_capm3_version"],
+    "ipam_version": lock["ipam_version"],
+    "bmo_version": lock["bmo_version"],
+    "ironic_version": lock["ironic_version"],
+}
+if manifest.get("selected_versions") != expected:
+    raise SystemExit("staged bundle versions do not match candidate release lock")
+for key in ("cluster_api_version", "metal3_capm3_version", "ipam_version", "bmo_version"):
+    print(lock[key])
+PY
+)
+
+CAPI_VERSION="${RELEASE_VALUES[0]}"
+CAPM3_VERSION="${RELEASE_VALUES[1]}"
+IPAM_VERSION="${RELEASE_VALUES[2]}"
+BMO_VERSION="${RELEASE_VALUES[3]}"
+
+STAGED_PROVIDERS="${RELEASE_BUNDLE_ROOT}/clusterctl-repo/providers"
+CORE_SRC="${STAGED_PROVIDERS}/core-cluster-api/${CAPI_VERSION}"
+BOOTSTRAP_SRC="${STAGED_PROVIDERS}/bootstrap-kubeadm/${CAPI_VERSION}"
+CONTROL_PLANE_SRC="${STAGED_PROVIDERS}/control-plane-kubeadm/${CAPI_VERSION}"
+CAPM3_SRC="${STAGED_PROVIDERS}/infrastructure-metal3/${CAPM3_VERSION}"
+IPAM_SRC="${STAGED_PROVIDERS}/ipam-metal3/${IPAM_VERSION}"
+BMO_SRC="${RELEASE_BUNDLE_ROOT}/manifests/releases/bmo-${BMO_VERSION}/baremetal-operator.yaml"
+
+for required in \
+  "${CORE_SRC}/core-components.yaml" "${CORE_SRC}/metadata.yaml" \
+  "${BOOTSTRAP_SRC}/bootstrap-components.yaml" "${BOOTSTRAP_SRC}/metadata.yaml" \
+  "${CONTROL_PLANE_SRC}/control-plane-components.yaml" "${CONTROL_PLANE_SRC}/metadata.yaml" \
+  "${CAPM3_SRC}/infrastructure-components.yaml" "${CAPM3_SRC}/metadata.yaml" \
+  "${IPAM_SRC}/ipam-components.yaml" "${IPAM_SRC}/metadata.yaml" \
+  "${BMO_SRC}"; do
+  if [[ ! -s "${required}" ]]; then
+    echo "[ERROR] Missing selected upstream release asset: ${required}" >&2
     exit 1
   fi
 done
 
-echo "[clusterctl-offline] Verified all 5 file:// providers in ${CLUSTERCTL_CONF_DIR}/clusterctl.yaml (Zero GitHub Access)"
+mkdir -p \
+  "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}" \
+  "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}" \
+  "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}" \
+  "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}" \
+  "${OFFLINE_REPO_ROOT}/ipam-metal3/${IPAM_VERSION}" \
+  "${OFFLINE_REPO_ROOT}/baremetal-operator/${BMO_VERSION}" \
+  "${CLUSTERCTL_CONF_DIR}"
+
+cp "${CORE_SRC}/core-components.yaml" "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}/"
+cp "${CORE_SRC}/metadata.yaml" "${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}/"
+cp "${BOOTSTRAP_SRC}/bootstrap-components.yaml" "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}/"
+cp "${BOOTSTRAP_SRC}/metadata.yaml" "${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}/"
+cp "${CONTROL_PLANE_SRC}/control-plane-components.yaml" "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}/"
+cp "${CONTROL_PLANE_SRC}/metadata.yaml" "${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}/"
+cp "${CAPM3_SRC}/infrastructure-components.yaml" "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}/"
+cp "${CAPM3_SRC}/metadata.yaml" "${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}/"
+cp "${IPAM_SRC}/ipam-components.yaml" "${OFFLINE_REPO_ROOT}/ipam-metal3/${IPAM_VERSION}/"
+cp "${IPAM_SRC}/metadata.yaml" "${OFFLINE_REPO_ROOT}/ipam-metal3/${IPAM_VERSION}/"
+cp "${BMO_SRC}" "${OFFLINE_REPO_ROOT}/baremetal-operator/${BMO_VERSION}/"
+
+cat > "${CLUSTERCTL_CONF_DIR}/clusterctl.yaml" <<EOF
+providers:
+  - name: "cluster-api"
+    url: "file://${OFFLINE_REPO_ROOT}/core-cluster-api/${CAPI_VERSION}/core-components.yaml"
+    type: "CoreProvider"
+  - name: "kubeadm"
+    url: "file://${OFFLINE_REPO_ROOT}/bootstrap-kubeadm/${CAPI_VERSION}/bootstrap-components.yaml"
+    type: "BootstrapProvider"
+  - name: "kubeadm"
+    url: "file://${OFFLINE_REPO_ROOT}/control-plane-kubeadm/${CAPI_VERSION}/control-plane-components.yaml"
+    type: "ControlPlaneProvider"
+  - name: "metal3"
+    url: "file://${OFFLINE_REPO_ROOT}/infrastructure-metal3/${CAPM3_VERSION}/infrastructure-components.yaml"
+    type: "InfrastructureProvider"
+  - name: "metal3"
+    url: "file://${OFFLINE_REPO_ROOT}/ipam-metal3/${IPAM_VERSION}/ipam-components.yaml"
+    type: "IPAMProvider"
+images:
+  all:
+    repository: "registry.metal3.local:5000"
+  cert-manager:
+    repository: "registry.metal3.local:5000/cert-manager"
+IRONIC_HOST: "10.240.10.20"
+IRONIC_K8S_INIT_IP: "10.240.10.20"
+GITHUB_ACCESS: "false"
+OFFLINE_AIRGAP: "true"
+EOF
+
+echo "[clusterctl-offline] Installed CAPI ${CAPI_VERSION}, CAPM3 ${CAPM3_VERSION}, IPAM ${IPAM_VERSION}, BMO ${BMO_VERSION}."
+echo "[clusterctl-offline] BMO manifest staged at ${OFFLINE_REPO_ROOT}/baremetal-operator/${BMO_VERSION}/."
+echo "[clusterctl-offline] Ironic image version is pinned separately by the candidate release lock; OCI digest verification remains a required promotion gate."
