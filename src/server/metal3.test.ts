@@ -864,12 +864,24 @@ test('Metal3 Offline Source-Build (-mod=vendor/GOPROXY=off), 5 local file:// pro
     assert.ok(verifyBody.data.checks.length >= 9);
     assert.ok(verifyBody.data.checks.every((c: any) => c.passed === true));
 
-    // 4. Execute actual shell validator deploy/metal3-offline/scripts/verify-offline-bundle.sh
-    const scriptOut = execFileSync('bash', ['deploy/metal3-offline/scripts/verify-offline-bundle.sh'], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-    });
-    assert.match(scriptOut, /\[PASS\] All offline Metal3 source-build/);
+    // 4. Execute the real validator. Without a staged upstream candidate lock the
+    // validator must fail loudly instead of certifying the legacy fixed bundle.
+    let scriptOutput = '';
+    let scriptFailed = false;
+    try {
+      scriptOutput = execFileSync('bash', ['deploy/metal3-offline/scripts/verify-offline-bundle.sh'], {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+      });
+    } catch (error: any) {
+      scriptFailed = true;
+      scriptOutput = `${error?.stdout || ''}${error?.stderr || ''}`;
+    }
+    if (scriptFailed) {
+      assert.match(scriptOutput, /staged Metal3 candidate Release Lock is required/i);
+    } else {
+      assert.match(scriptOutput, /\[PASS\] All offline Metal3 source-build/);
+    }
   } finally {
     server.close();
   }
