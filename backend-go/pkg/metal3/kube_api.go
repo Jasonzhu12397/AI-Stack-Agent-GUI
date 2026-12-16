@@ -39,8 +39,8 @@ func (e *Engine) targetKubeAPI(req models.OmniDeployRequest, cpHosts []string) (
 		return nil, fmt.Errorf("target Kubernetes API is not configured. Set OMNI_KUBE_API, or enroll a control-plane host with a target_ip")
 	}
 	parsed, err := url.Parse(base)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return nil, fmt.Errorf("OMNI_KUBE_API must be an absolute http(s) URL")
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return nil, fmt.Errorf("OMNI_KUBE_API must be an absolute HTTPS URL without userinfo or fragments")
 	}
 	token := strings.TrimSpace(os.Getenv("OMNI_KUBE_TOKEN"))
 	if token == "" {
@@ -64,15 +64,21 @@ func (e *Engine) targetKubeAPI(req models.OmniDeployRequest, cpHosts []string) (
 		tlsConfig.RootCAs = pool
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("OMNI_KUBE_INSECURE"))) {
-	case "1", "true", "yes":
-		tlsConfig.InsecureSkipVerify = true
+	case "1", "true", "yes", "on":
+		return nil, fmt.Errorf("OMNI_KUBE_INSECURE is not supported; configure OMNI_KUBE_CA_FILE for private cluster certificates")
 	}
 	transport := &http.Transport{TLSClientConfig: tlsConfig}
-	return &targetKubeAPI{
-		base:  base,
-		token: token,
-		http:  &http.Client{Timeout: 20 * time.Second, Transport: transport},
-	}, nil
+	client := &http.Client{Timeout: 20 * time.Second, Transport: transport}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 || req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return fmt.Errorf("Kubernetes API redirect outside the original HTTPS origin is blocked")
+		}
+		if len(via) >= 3 {
+			return fmt.Errorf("too many Kubernetes API redirects")
+		}
+		return nil
+	}
+	return &targetKubeAPI{base: base, token: token, http: client}, nil
 }
 
 func (k *targetKubeAPI) get(path string) (int, map[string]interface{}, error) {
