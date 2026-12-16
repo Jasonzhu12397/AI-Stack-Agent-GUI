@@ -111,7 +111,7 @@ if command -v kubectl >/dev/null 2>&1; then
   kubectl apply -f "${BUNDLE_ROOT}/manifests/03-eph-agent-inmem-pod.yaml"
   kubectl -n metal3-system wait --for=condition=Ready pod/metal3-eph-agent-inmem --timeout=180s
   kubectl apply -f "${BUNDLE_ROOT}/manifests/04-target-agent-offline-ds.yaml"
-  kubectl -n capi-system rollout status daemonset/metal3-target-agent --timeout=180s
+  kubectl -n capi-system rollout status daemonset/capm3-target-agent-offline --timeout=180s
   if [ "${WITH_HYBRID_PLANES}" = "true" ]; then
     kubectl apply -f "${BUNDLE_ROOT}/manifests/05-capi-hybrid-pools-cluster.yaml"
     kubectl apply -f "${BUNDLE_ROOT}/manifests/06-kubevirt-kubeovn-rookceph-planes.yaml"
