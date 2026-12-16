@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import net from 'node:net';
 import { Principal } from '../contracts/types';
 import { PluginRegistry } from './plugins';
 import { globalUserAuthService } from './userAuth';
@@ -241,6 +244,113 @@ export function validateExternalHttpsUrl(raw: string): { valid: true; url: URL }
   } catch {
     return { valid: false, reason: 'Invalid URL format.' };
   }
+}
+
+function isPublicOAuthAddress(address: string): boolean {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const [a, b] = address.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && (b === 0 || b === 168)) return false;
+    if (a === 198 && (b === 18 || b === 19 || b === 51)) return false;
+    if (a === 203 && b === 0) return false;
+    return true;
+  }
+  if (family === 6) {
+    const normalized = address.toLowerCase();
+    if (normalized.startsWith('::ffff:')) {
+      const mapped = normalized.slice('::ffff:'.length);
+      return net.isIP(mapped) === 4 && isPublicOAuthAddress(mapped);
+    }
+    const first = Number.parseInt(normalized.split(':')[0] || '0', 16);
+    return first >= 0x2000 && first <= 0x3fff && normalized !== '2001:db8::';
+  }
+  return false;
+}
+
+export async function safeExternalFetch(
+  rawUrl: string | URL | Request,
+  init: RequestInit = {},
+  fetchImpl?: typeof fetch,
+): Promise<Response> {
+  const raw = rawUrl instanceof Request ? rawUrl.url : String(rawUrl);
+  const validation = validateExternalHttpsUrl(raw);
+  if (!validation.valid) throw new Error(validation.reason);
+  const hostname = validation.url.hostname.replace(/^\\[|\\]$/g, '');
+  const resolved = net.isIP(hostname)
+    ? [{ address: hostname, family: net.isIP(hostname) }]
+    : await dns.lookup(hostname, { all: true, verbatim: true });
+  if (!resolved.length || resolved.some((entry) => !isPublicOAuthAddress(entry.address))) {
+    throw new Error('OAuth provider hostname resolves to a non-public network address.');
+  }
+
+  if (fetchImpl) {
+    return fetchImpl(validation.url, { ...init, redirect: 'error' });
+  }
+
+  const pinned = resolved[0];
+  const headers = new Headers(init.headers);
+  const requestHeaders: Record<string, string> = {};
+  headers.forEach((value, key) => { requestHeaders[key] = value; });
+  const method = init.method || 'GET';
+  const body = init.body;
+  return new Promise<Response>((resolve, reject) => {
+    const request = https.request({
+      protocol: 'https:',
+      hostname,
+      port: validation.url.port || 443,
+      path: validation.url.pathname + validation.url.search,
+      method,
+      headers: requestHeaders,
+      servername: net.isIP(hostname) ? undefined : hostname,
+      lookup: ((_: string, options: any, callback: (...args: any[]) => void) => {
+        if (options?.all) callback(null, [pinned]);
+        else callback(null, pinned.address, pinned.family);
+      }) as any,
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const maxResponseBytes = 2 * 1024 * 1024;
+      response.on('data', (chunk: Buffer | string) => {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buffer.length;
+        if (total > maxResponseBytes) {
+          request.destroy(new Error('OAuth provider response exceeds the 2 MiB limit.'));
+          return;
+        }
+        chunks.push(buffer);
+      });
+      response.on('end', () => {
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (Array.isArray(value)) value.forEach((item) => responseHeaders.append(key, item));
+          else if (typeof value === 'string') responseHeaders.set(key, value);
+        }
+        resolve(new Response(Buffer.concat(chunks), {
+          status: response.statusCode || 502,
+          statusText: response.statusMessage,
+          headers: responseHeaders,
+        }));
+      });
+      response.on('error', reject);
+    });
+    request.setTimeout(15_000, () => request.destroy(new Error('OAuth provider request timed out.')));
+    request.on('error', reject);
+    if (init.signal) {
+      if (init.signal.aborted) request.destroy(new Error('OAuth provider request aborted.'));
+      else init.signal.addEventListener('abort', () => request.destroy(new Error('OAuth provider request aborted.')), { once: true });
+    }
+    if (typeof body === 'string' || body instanceof URLSearchParams || Buffer.isBuffer(body)) request.write(body);
+    else if (body instanceof Uint8Array) request.write(Buffer.from(body));
+    else if (body !== undefined && body !== null) {
+      request.destroy(new Error('Unsupported OAuth request body type.'));
+      return;
+    }
+    request.end();
+  });
 }
 
 export function escapeHtml(input: string): string {
@@ -930,7 +1040,7 @@ export class PluginOAuthManager {
       };
     }
 
-    const doFetch = opts.fetchImpl || fetch;
+    const doFetch = (url: string | URL | Request, init?: RequestInit) => safeExternalFetch(url, init, opts.fetchImpl);
     const formBody = new URLSearchParams({
       grant_type: 'authorization_code',
       [effective.spec.token_client_id_param || 'client_id']: effective.clientId,
