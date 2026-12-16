@@ -69,7 +69,9 @@ jobs:
           STAGE
       - name: Build Offline Agent OCI Archive
         run: |
-          mkdir -p deploy/metal3-offline/images
+          mkdir -p deploy/metal3-offline/images deploy/offline/assets/bin
+          cp deploy/metal3-offline/k8s-bins/clusterctl deploy/offline/assets/bin/clusterctl
+          cp deploy/metal3-offline/k8s-bins/kubectl deploy/offline/assets/bin/kubectl
           docker build -t registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0             -f deploy/offline/Dockerfile.eph-agent .
           docker save -o deploy/metal3-offline/images/eph-agent-v2.5.0-python.tar             registry.metal3.local:5000/ai-agent-stack/eph-ai-agent-python:v2.5.0
 
