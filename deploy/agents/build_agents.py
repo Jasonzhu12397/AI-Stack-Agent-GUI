@@ -129,6 +129,14 @@ def main() -> None:
     require(bool(SHA256_PATTERN.match(clusterctl_sha256)), "CLUSTERCTL_SHA256_AMD64_INVALID")
     require(bool(SHA256_PATTERN.match(kubectl_sha256)), "KUBECTL_SHA256_AMD64_INVALID")
 
+    wheelhouse = ROOT_DIR / "deploy" / "offline" / "assets" / "wheels"
+    require(wheelhouse.is_dir(), "AGENT_BUILD_WHEELHOUSE_MISSING")
+    for binary in ("kubectl", "clusterctl"):
+        require(
+            (ROOT_DIR / "deploy" / "offline" / "assets" / "bin" / binary).is_file(),
+            f"AGENT_BUILD_{binary.upper()}_MISSING",
+        )
+
     run(["docker", "buildx", "version"])
     image_output_dir.mkdir(parents=True, exist_ok=True)
 

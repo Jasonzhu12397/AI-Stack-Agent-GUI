@@ -1,0 +1,16 @@
+# Agent image build context: repository-owned Python sources and offline assets only.
+.git
+node_modules
+dist
+.data
+deploy/agents/dist
+deploy/offline/output
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+backend-go
+src
+tests
+docs
