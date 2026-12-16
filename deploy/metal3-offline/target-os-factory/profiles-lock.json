@@ -81,7 +81,6 @@
         "conntrack",
         "iptables",
         "ethtool",
-        "target-agent",
         "sriov-dpdk-by-hardware-role"
       ],
       "k8s_node_components_included": true,
