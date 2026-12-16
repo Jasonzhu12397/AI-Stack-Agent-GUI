@@ -2,7 +2,7 @@
 
 ## Selected target release
 
-The selected target for the next OS image factory release is **Kubernetes v1.37.4** (latest stable upstream release identified on 2026-12-16). Do not select Kubernetes v1.38 release candidates as production defaults.
+The selected target for the next OS image factory release is **Kubernetes v1.37.4** (latest stable upstream release identified on 2026-12-16). Do not select Kubernetes v1.38 release candidates as production defaults. The Metal3 provider versions are managed independently by `tools/metal3_release_manager.py`; see `docs/metal3-release-management.md` for current supported releases and exact-version selection.
 
 The current repository does not yet have a consistent, production-ready v1.37.4 offline release bundle. In particular, the UI defaults, TypeScript release-lock model, offline release-lock JSON, pre-baked OS profiles, offline image manifest, and local CAPI/Metal3 provider repository are not aligned. The current image-factory path also advertises a simulation baseline. Therefore v1.37.4 is the selected target, not a claim that a v1.37.4 OS artifact has already been built or boot-tested.
 
@@ -13,13 +13,13 @@ Kubernetes v1.37 requires a compatible Cluster API release. The upstream CAPI co
 The candidate provider baseline to validate is:
 
 - Kubernetes: v1.37.4
-- Cluster API core, kubeadm bootstrap, kubeadm control plane, and clusterctl: v1.14.4 or a later compatible patch
-- CAPM3: v1.14.2
-- IP Address Manager: v1.14.2
-- Bare Metal Operator: v0.14.0
-- Ironic: v39.0.0
+- Cluster API core, kubeadm bootstrap, kubeadm control plane, and clusterctl: v1.14.5
+- CAPM3: v1.14.3
+- IP Address Manager: v1.14.3
+- Bare Metal Operator: v0.14.3
+- Ironic: v39.0.1
 
-These are upgrade targets to validate against the actual upstream release manifests and the repository's source-build patches. They must not be represented as already installed or tested in this repository.
+These are the latest compatible stable candidates observed from upstream release APIs on 2026-12-16. They are not yet staged into the active offline bundle and must not be represented as already installed or hardware-tested. Use the release manager to rediscover and select exact versions; do not hard-code these patch numbers into future build logic.
 
 ## Mandatory image build checks
 
