@@ -61,19 +61,58 @@ if command -v ctr >/dev/null 2>&1 && [ -d "${OFFLINE_DIR}/images" ]; then
 fi
 
 # 投放内存态 AI Agent Static Pod 清单（Kubelet 自动在内存中拉起 eph-agent Pod）
-cp "${OFFLINE_DIR}/manifests/03-eph-agent-inmem-pod.yaml" "${MANIFEST_DST}/03-eph-agent-inmem-pod.yaml"
+# The static Pod is started only after the control-plane ConfigMap and agent identity Secrets exist.
 
 # 在 EPH-Live OS 控制面节点离线初始化 Cluster API (Zero GitHub, file:// local repo)
-if command -v clusterctl >/dev/null 2>&1 && command -v kubectl >/dev/null 2>&1 && [ -f /etc/kubernetes/admin.conf ]; then
-  echo "[EPH-Live OS] Initializing Cluster API + Metal3 providers onto EPH Node OS via local file:// repo..."
-  clusterctl init \
-    --kubeconfig=/etc/kubernetes/admin.conf \
-    --config=/etc/cluster-api/clusterctl.yaml \
-    --core cluster-api:v1.8.4 \
-    --bootstrap kubeadm:v1.8.4 \
-    --control-plane kubeadm:v1.8.4 \
-    --infrastructure metal3:v1.8.0 \
-    --ipam metal3:v1.8.0 || true
+if ! command -v clusterctl >/dev/null 2>&1 || ! command -v kubectl >/dev/null 2>&1; then
+  echo "[EPH-Live OS][ERROR] kubectl and clusterctl are required." >&2
+  exit 1
+fi
+if [ ! -s /etc/kubernetes/admin.conf ]; then
+  echo "[EPH-Live OS][ERROR] EPH kubeadm admin kubeconfig is missing; bootstrap is incomplete." >&2
+  exit 1
 fi
 
-echo "[EPH-Live OS] Ready: OS, pre-baked kubeadm/kubelet, chronyd(upstream NTP), Cluster API & metal3-eph-agent-inmem Pod active 100% in RAM tmpfs."
+LOCK_FILE="${OFFLINE_DIR}/release-lock.json"
+readarray -t RELEASE_VALUES < <(python3 - "${LOCK_FILE}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    lock = json.load(stream)
+for key in ("cluster_api_version", "metal3_capm3_version"):
+    print(lock[key])
+PY
+)
+CAPI_VERSION="${RELEASE_VALUES[0]}"
+CAPM3_VERSION="${RELEASE_VALUES[1]}"
+
+echo "[EPH-Live OS] Initializing Cluster API + Metal3 providers from the selected offline Release Lock..."
+clusterctl init \
+  --kubeconfig=/etc/kubernetes/admin.conf \
+  --config=/etc/cluster-api/clusterctl.yaml \
+  --core "cluster-api:${CAPI_VERSION}" \
+  --bootstrap "kubeadm:${CAPI_VERSION}" \
+  --control-plane "kubeadm:${CAPI_VERSION}" \
+  --infrastructure "metal3:${CAPM3_VERSION}" \
+  --ipam "metal3:${CAPM3_VERSION}"
+
+kubectl --kubeconfig=/etc/kubernetes/admin.conf get --raw=/readyz >/dev/null
+kubectl --kubeconfig=/etc/kubernetes/admin.conf apply -f "${OFFLINE_DIR}/manifests/02-agent-control-plane-config.yaml"
+for secret in eph-agent-identity eph-agent-mtls eph-agent-kubeconfig; do
+  kubectl --kubeconfig=/etc/kubernetes/admin.conf -n metal3-system get secret "${secret}" >/dev/null || {
+    echo "[EPH-Live OS][ERROR] Required enrollment Secret metal3-system/${secret} is missing; refusing to start an unauthenticated Agent." >&2
+    exit 1
+  }
+done
+
+cp "${OFFLINE_DIR}/manifests/03-eph-agent-inmem-pod.yaml" "${MANIFEST_DST}/03-eph-agent-inmem-pod.yaml"
+echo "[EPH-Live OS] Waiting for EPH Agent readiness through the shared Control Plane..."
+for attempt in $(seq 1 30); do
+  if kubectl --kubeconfig=/etc/kubernetes/admin.conf -n metal3-system get pod metal3-eph-agent-inmem -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null | grep -q true; then
+    echo "[EPH-Live OS][READY] EPH Agent authenticated to the shared Control Plane."
+    exit 0
+  fi
+  sleep 5
+done
+echo "[EPH-Live OS][ERROR] EPH Agent did not become Ready; inspect pod events and mTLS enrollment." >&2
+exit 1
