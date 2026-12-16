@@ -3170,10 +3170,42 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		var req struct {
-			Phase string `json:"phase"`
+			ClusterID string                 `json:"cluster_id"`
+			Spec      map[string]interface{} `json:"spec"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": s.Metal3.TriggerDualAgentRun(req.Phase)})
+		if s.AgentControl == nil {
+			http.Error(w, "agent control store is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		clusterID := strings.TrimSpace(req.ClusterID)
+		if clusterID == "" {
+			clusterID = "cluster-prod-gpu-k8s"
+		}
+		deploymentID := fmt.Sprintf("metal3-%s-%d", clusterID, time.Now().UTC().UnixNano())
+		deployment, err := s.AgentControl.CreateDeployment(deploymentID, clusterID, "", "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		spec := req.Spec
+		if spec == nil {
+			spec = map[string]interface{}{}
+		}
+		if _, ok := spec["cluster_id"]; !ok {
+			spec["cluster_id"] = clusterID
+		}
+		if deployment, err = s.AgentControl.SetSpec(deploymentID, spec); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true, "data": s.liveDualAgentStatus(),
+			"deployment": map[string]interface{}{
+				"id": deployment.ID, "cluster_id": deployment.ClusterID,
+				"phase": deployment.Phase, "sequence": deployment.Sequence, "state": deployment.State,
+			},
+		})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/dual-agent/sync", func(w http.ResponseWriter, r *http.Request) {
