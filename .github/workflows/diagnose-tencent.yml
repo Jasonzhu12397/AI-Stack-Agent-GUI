@@ -31,4 +31,7 @@ jobs:
             echo
             echo "== disk =="
             df -h /opt /tmp
+            echo "== publish temp =="
+            ls -lh /tmp/metal3-image-*.zip /tmp/metal3-os-*.iso 2>/dev/null || true
+            ls -lh /opt/aiagent-v2/.data/os-images 2>/dev/null || true
           '
