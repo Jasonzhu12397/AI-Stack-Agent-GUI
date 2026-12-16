@@ -2632,6 +2632,33 @@ func (s *Server) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": cl})
 	})
 
+	// First-boot bootstrap callback API. The per-host token is the capability;
+	// booted bare-metal hosts cannot present a browser session.
+	s.Mux.HandleFunc("POST /api/v1/metal3/bootstrap/{token}/status", func(w http.ResponseWriter, r *http.Request) {
+		token := r.PathValue("token")
+		var req struct {
+			Status      string `json:"status"`
+			Message     string `json:"message"`
+			JoinCommand string `json:"join_command"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		plan, ok := s.Metal3.ReportBootstrapStatus(token, req.Status, req.Message, req.JoinCommand)
+		if !ok {
+			writeError(w, http.StatusNotFound, "bootstrap token is unknown")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": plan})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/bootstrap/{token}", func(w http.ResponseWriter, r *http.Request) {
+		plan, ok := s.Metal3.GetBootstrapPlan(r.PathValue("token"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "bootstrap token is unknown")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": plan})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/clusters/{id}/pivot", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if _, ok := s.authorize(w, r, "Cluster/"+id+"/Pivot", "CLUSTER_MANAGE"); !ok {

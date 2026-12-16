@@ -1,0 +1,291 @@
+package metal3
+
+// First-boot bootstrap for the direct Metal3 provisioning path.
+//
+// The direct path does not use Cluster API. Ironic boots the selected disk
+// image, and this module supplies the missing link that used to be assumed:
+// a per-host cloud-init payload delivered as an Ironic config drive. The
+// control-plane host runs `kubeadm init`, publishes the join command back to
+// this API, and worker hosts consume that join command at first boot. Without
+// a real config drive the image would boot into an unknown state and the old
+// pipeline could only wait forever for evidence that never appeared.
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+const bootstrapJoinTokenTTL = 24 * time.Hour
+
+// BootstrapPlan describes the first-boot contract for one BareMetalHost.
+type BootstrapPlan struct {
+	Token       string    `json:"token"`
+	ClusterID   string    `json:"cluster_id"`
+	HostName    string    `json:"host_name"`
+	Role        string    `json:"role"` // control-plane | worker
+	Version     string    `json:"k8s_version"`
+	APIEndpoint string    `json:"api_endpoint"`
+	PodCIDR     string    `json:"pod_cidr"`
+	CNI         string    `json:"cni"`
+	JoinCommand string    `json:"join_command"`
+	Status      string    `json:"status"` // pending | booting | initialized | joined | failed
+	Message     string    `json:"message"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type bootstrapStore struct {
+	mu    sync.RWMutex
+	plans map[string]*BootstrapPlan
+}
+
+func newBootstrapStore() *bootstrapStore {
+	return &bootstrapStore{plans: make(map[string]*BootstrapPlan)}
+}
+
+func bootstrapToken() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func (s *bootstrapStore) create(clusterID, hostName, role, version, apiEndpoint, cni, podCIDR string) (*BootstrapPlan, error) {
+	token, err := bootstrapToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate bootstrap token: %w", err)
+	}
+	plan := &BootstrapPlan{
+		Token:       token,
+		ClusterID:   clusterID,
+		HostName:    hostName,
+		Role:        role,
+		Version:     version,
+		APIEndpoint: apiEndpoint,
+		PodCIDR:     podCIDR,
+		CNI:         cni,
+		Status:      "pending",
+		UpdatedAt:   time.Now(),
+	}
+	s.mu.Lock()
+	s.plans[token] = plan
+	s.mu.Unlock()
+	return plan, nil
+}
+
+func (s *bootstrapStore) get(token string) (*BootstrapPlan, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	plan, ok := s.plans[strings.TrimSpace(token)]
+	if !ok {
+		return nil, false
+	}
+	copyValue := *plan
+	return &copyValue, true
+}
+
+func (s *bootstrapStore) update(token, status, message, joinCommand string) (*BootstrapPlan, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	plan, ok := s.plans[strings.TrimSpace(token)]
+	if !ok {
+		return nil, false
+	}
+	if status != "" {
+		plan.Status = status
+	}
+	if message != "" {
+		plan.Message = message
+	}
+	if joinCommand != "" {
+		plan.JoinCommand = strings.TrimSpace(joinCommand)
+	}
+	plan.UpdatedAt = time.Now()
+	copyValue := *plan
+	return &copyValue, true
+}
+
+// setJoinCommand publishes the control-plane join command to every worker plan
+// of the same cluster. Workers are provisioned only after the control plane has
+// reported readiness, so this is the normal ordering.
+func (s *bootstrapStore) setJoinCommand(clusterID, command string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updated := 0
+	for _, plan := range s.plans {
+		if plan.ClusterID == clusterID && plan.Role != "control-plane" {
+			plan.JoinCommand = strings.TrimSpace(command)
+			plan.UpdatedAt = time.Now()
+			updated++
+		}
+	}
+	return updated
+}
+
+func (s *bootstrapStore) planFor(clusterID, hostName string) (*BootstrapPlan, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, plan := range s.plans {
+		if plan.ClusterID == clusterID && plan.HostName == hostName {
+			copyValue := *plan
+			return &copyValue, true
+		}
+	}
+	return nil, false
+}
+
+// cloudInitYAML renders the user-data consumed by cloud-init from the config
+// drive. The image must ship cloud-init, containerd, kubelet and kubeadm; the
+// payload deliberately fails loudly when a prerequisite is missing instead of
+// pretending the node converged.
+func (p *BootstrapPlan) cloudInitYAML(callbackBase string) string {
+	hostname := strings.ToLower(strings.ReplaceAll(p.HostName, "_", "-"))
+	cniManifest := strings.TrimSpace(os.Getenv("METAL3_CNI_MANIFEST_URL"))
+	reportURL := callbackBase + p.Token + "/status"
+	var builder strings.Builder
+	builder.WriteString("#cloud-config\n")
+	builder.WriteString("hostname: " + hostname + "\n")
+	builder.WriteString("manage_etc_hosts: true\n")
+	builder.WriteString("write_files:\n")
+	builder.WriteString("  - path: /etc/metal3/bootstrap.json\n")
+	builder.WriteString("    permissions: '0600'\n")
+	builder.WriteString("    content: |\n")
+	builder.WriteString("      {\"token\":\"" + p.Token + "\",\"role\":\"" + p.Role + "\",\"cluster_id\":\"" + p.ClusterID + "\"}\n")
+	builder.WriteString("  - path: /usr/local/bin/metal3-report\n")
+	builder.WriteString("    permissions: '0755'\n")
+	builder.WriteString("    content: |\n")
+	builder.WriteString("      #!/usr/bin/env bash\n")
+	builder.WriteString("      set -euo pipefail\n")
+	builder.WriteString("      status=\"${1:-}\"\n")
+	builder.WriteString("      join=\"${2:-}\"\n")
+	builder.WriteString("      python3 - \"$status\" \"$join\" <<'PY' | curl -sS -X POST -H 'Content-Type: application/json' --data-binary @- " + reportURL + " || true\n")
+	builder.WriteString("      import json,sys\n")
+	builder.WriteString("      payload={\"status\":sys.argv[1]}\n")
+	builder.WriteString("      if len(sys.argv)>2 and sys.argv[2]: payload[\"join_command\"]=sys.argv[2]\n")
+	builder.WriteString("      print(json.dumps(payload))\n")
+	builder.WriteString("      PY\n")
+	if p.Role == "control-plane" {
+		builder.WriteString("  - path: /etc/metal3/kubeadm-init.yaml\n")
+		builder.WriteString("    permissions: '0600'\n")
+		builder.WriteString("    content: |\n")
+		builder.WriteString("      apiVersion: kubeadm.k8s.io/v1beta4\n")
+		builder.WriteString("      kind: InitConfiguration\n")
+		builder.WriteString("      nodeRegistration:\n")
+		builder.WriteString("        name: \"" + hostname + "\"\n")
+		builder.WriteString("      ---\n")
+		builder.WriteString("      apiVersion: kubeadm.k8s.io/v1beta4\n")
+		builder.WriteString("      kind: ClusterConfiguration\n")
+		builder.WriteString("      kubernetesVersion: \"" + p.Version + "\"\n")
+		builder.WriteString("      networking:\n")
+		builder.WriteString("        podSubnet: \"" + p.PodCIDR + "\"\n")
+		if strings.TrimSpace(p.APIEndpoint) != "" {
+			builder.WriteString("      controlPlaneEndpoint: \"" + p.APIEndpoint + "\"\n")
+		}
+	}
+	builder.WriteString("runcmd:\n")
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; modprobe br_netfilter || true; sysctl -w net.ipv4.ip_forward=1; sysctl -w net.bridge.bridge-nf-call-iptables=1\" ]\n")
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubeadm >/dev/null || { curl -sSL -o /tmp/kubeadm https://dl.k8s.io/release/" + p.Version + "/bin/linux/amd64/kubeadm && install -m 0755 /tmp/kubeadm /usr/bin/kubeadm; }\" ]\n")
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; command -v kubelet >/dev/null || { curl -sSL -o /tmp/kubelet https://dl.k8s.io/release/" + p.Version + "/bin/linux/amd64/kubelet && install -m 0755 /tmp/kubelet /usr/bin/kubelet; }\" ]\n")
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now containerd\" ]\n")
+	builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report booting\" ]\n")
+	if p.Role == "control-plane" {
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; if [ ! -f /etc/kubernetes/admin.conf ]; then kubeadm init --config /etc/metal3/kubeadm-init.yaml --upload-certs | tee /var/log/kubeadm-init.log; fi\" ]\n")
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; mkdir -p /root/.kube; cp -f /etc/kubernetes/admin.conf /root/.kube/config\" ]\n")
+		if cniManifest != "" && strings.Contains(strings.ToLower(p.CNI), "calico") {
+			builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; kubectl apply -f " + cniManifest + "\" ]\n")
+		}
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN=$(kubeadm token create --print-join-command); /usr/local/bin/metal3-report initialized \\\"$JOIN\\\"\" ]\n")
+	} else {
+		builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; JOIN='" + shellSingleQuote(p.JoinCommand) + "'; if [ -z \\\"$JOIN\\\" ]; then echo 'no join command published by control plane' >&2; exit 1; fi; if [ ! -f /etc/kubernetes/kubelet.conf ]; then $JOIN; fi\" ]\n")
+		builder.WriteString("  - [ bash, -lc, \"/usr/local/bin/metal3-report joined\" ]\n")
+	}
+	builder.WriteString("  - [ bash, -lc, \"set -euo pipefail; systemctl enable --now kubelet\" ]\n")
+	return builder.String()
+}
+
+func shellSingleQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "'\"'\"'")
+}
+
+// buildConfigDrive encodes an OpenStack config drive (gzip tar with
+// openstack/latest/user_data and meta_data.json) exactly as Ironic expects it
+// for the `configdrive` field of a provision request.
+func buildConfigDrive(plan *BootstrapPlan, callbackBase string) (string, error) {
+	userData := plan.cloudInitYAML(callbackBase)
+	metaData := fmt.Sprintf(`{"uuid":"%s","name":"%s","hostname":"%s","launch_index":0}`, plan.Token, plan.HostName, plan.HostName)
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	write := func(name string, content []byte) error {
+		hdr := &tar.Header{Name: name, Mode: 0o600, Size: int64(len(content)), ModTime: time.Now()}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		_, err := tw.Write(content)
+		return err
+	}
+	if err := write("openstack/latest/user_data", []byte(userData)); err != nil {
+		return "", err
+	}
+	if err := write("openstack/latest/meta_data.json", []byte(metaData)); err != nil {
+		return "", err
+	}
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(tarBuf.Bytes()); err != nil {
+		return "", err
+	}
+	if err := gw.Close(); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(gzBuf.Bytes()), nil
+}
+
+// bootstrapCallbackBase is the public base URL that booted hosts use to call
+// back. It must be reachable from the provisioning network.
+func bootstrapCallbackBase() string {
+	if value := strings.TrimSpace(os.Getenv("METAL3_BOOTSTRAP_CALLBACK_URL")); value != "" {
+		return strings.TrimSuffix(value, "/") + "/"
+	}
+	return "https://www.metal3.top/api/v1/metal3/bootstrap/"
+}
+
+// ReportBootstrapStatus is called by booted hosts through the token endpoint.
+func (e *Engine) ReportBootstrapStatus(token, status, message, joinCommand string) (*BootstrapPlan, bool) {
+	if e.bootstrap == nil {
+		return nil, false
+	}
+	existing, ok := e.bootstrap.get(token)
+	if !ok {
+		return nil, false
+	}
+	plan, ok := e.bootstrap.update(token, status, message, joinCommand)
+	if !ok {
+		return nil, false
+	}
+	if existing.Role == "control-plane" && strings.TrimSpace(joinCommand) != "" {
+		e.bootstrap.setJoinCommand(existing.ClusterID, joinCommand)
+	}
+	return plan, true
+}
+
+// GetBootstrapPlan returns one plan; the token is the capability secret.
+func (e *Engine) GetBootstrapPlan(token string) (*BootstrapPlan, bool) {
+	if e.bootstrap == nil {
+		return nil, false
+	}
+	return e.bootstrap.get(token)
+}

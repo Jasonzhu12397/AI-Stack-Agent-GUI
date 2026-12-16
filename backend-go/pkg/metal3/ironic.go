@@ -183,7 +183,7 @@ func ironicInspectHost(hostName, bmcAddress string) (string, map[string]interfac
 	return fmt.Sprintf("Ironic node %s (%s) inspection completed; provision_state=manageable, inventory=%v", uuidValue, hostName, summary), summary, nil
 }
 
-func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) {
+func ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive string) (string, error) {
 	if strings.TrimSpace(imageURL) == "" {
 		return "", fmt.Errorf("no OS image URL is configured. Set METAL3_DEFAULT_IMAGE_URL or pass image_url")
 	}
@@ -244,9 +244,14 @@ func ironicProvisionHost(hostName, bmcAddress, imageURL string) (string, error) 
 	}); err != nil {
 		return "", fmt.Errorf("Ironic instance_info update failed: %w", err)
 	}
-	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provision", map[string]interface{}{
-		"instance_info": instanceInfo,
-	}); err != nil {
+	provisionBody := map[string]interface{}{"instance_info": instanceInfo}
+	if strings.TrimSpace(configDrive) != "" {
+		// Ironic attaches an OpenStack config drive to the instance when the
+		// deploy interface supports it. The payload carries cloud-init user-data
+		// that performs kubeadm init/join on first boot.
+		provisionBody["configdrive"] = configDrive
+	}
+	if _, _, err := client.request(http.MethodPost, "/nodes/"+url.PathEscape(uuidValue)+"/states/provision", provisionBody); err != nil {
 		return "", fmt.Errorf("Ironic provision failed: %w", err)
 	}
 	node, err = waitIronicProvisionState(client, uuidValue, []string{"active"}, ironicStateTimeout("provision"))

@@ -206,6 +206,30 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	e.clusters[clusterID] = cluster
 	e.mu.Unlock()
 
+	// Create the first-boot contract for every selected host. Control-plane
+	// hosts run kubeadm init and publish the join command; workers consume it.
+	e.mu.Lock()
+	if e.bootstrap == nil {
+		e.bootstrap = newBootstrapStore()
+	}
+	e.mu.Unlock()
+	podCIDR := strings.TrimSpace(os.Getenv("METAL3_POD_CIDR"))
+	if podCIDR == "" {
+		podCIDR = "10.244.0.0/16"
+	}
+	for idx, hostName := range hostNames {
+		role := "worker"
+		if idx < cp {
+			role = "control-plane"
+		}
+		if _, err := e.bootstrap.create(clusterID, hostName, role, version, apiEndpoint, cni, podCIDR); err != nil {
+			e.mu.Lock()
+			delete(e.clusters, clusterID)
+			e.mu.Unlock()
+			return nil, err
+		}
+	}
+
 	normalized := *req
 	normalized.Name = name
 	normalized.K8sVersion = version
@@ -247,7 +271,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 	e.updateClusterStage(clusterID, "ironic-inspect", "COMPLETED", fmt.Sprintf("%d BareMetalHosts reached manageable with real inventory", len(hosts)), 28, "")
 
 	// Stage 3: provision control plane and wait for active.
-	if err := e.provisionHostsParallel(cpHosts, imageURL); err != nil {
+	if err := e.provisionHostsParallel(clusterID, cpHosts, imageURL); err != nil {
 		e.failClusterDeploy(clusterID, "cp-provision", err.Error())
 		return
 	}
@@ -262,7 +286,7 @@ func (e *Engine) runClusterDeploy(clusterID string, req models.ClusterDeployRequ
 
 	// Stage 5: provision workers and wait for active.
 	if len(workerHosts) > 0 {
-		if err := e.provisionHostsParallel(workerHosts, imageURL); err != nil {
+		if err := e.provisionHostsParallel(clusterID, workerHosts, imageURL); err != nil {
 			e.failClusterDeploy(clusterID, "worker-provision", err.Error())
 			return
 		}
@@ -339,7 +363,7 @@ func (e *Engine) inspectHostsParallel(hosts []string) error {
 	})
 }
 
-func (e *Engine) provisionHostsParallel(hosts []string, imageURL string) error {
+func (e *Engine) provisionHostsParallel(clusterID string, hosts []string, imageURL string) error {
 	return runHostsParallel(hosts, func(name string) error {
 		e.mu.Lock()
 		host, ok := e.hosts[name]
@@ -350,7 +374,11 @@ func (e *Engine) provisionHostsParallel(hosts []string, imageURL string) error {
 		if !ok {
 			return fmt.Errorf("BareMetalHost %q not found", name)
 		}
-		_, err := e.ReprovisionHost(name)
+		plan, ok := e.bootstrap.planFor(clusterID, name)
+		if !ok {
+			return fmt.Errorf("bootstrap plan for %s is missing; refusing to provision without first-boot user-data", name)
+		}
+		_, err := e.ReprovisionHostWithBootstrap(name, plan.Token)
 		return err
 	})
 }

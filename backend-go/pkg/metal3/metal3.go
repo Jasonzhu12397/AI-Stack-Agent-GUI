@@ -42,6 +42,7 @@ type Engine struct {
 	customHosts     map[string]bool
 	ironicManaged   map[string]bool
 	seededHosts     map[string]bool
+	bootstrap       *bootstrapStore
 }
 
 func NewEngine() *Engine {
@@ -2811,6 +2812,54 @@ func (e *Engine) GetHostTelemetry(hostName string) (map[string]interface{}, erro
 }
 
 // ReprovisionHost triggers a real Redfish one-shot PXE boot in live mode.
+// ReprovisionHostWithBootstrap provisions a host together with its first-boot
+// config drive so the booted OS performs kubeadm init/join instead of being
+// left in an undefined state.
+func (e *Engine) ReprovisionHostWithBootstrap(hostName, token string) (*models.BareMetalHost, error) {
+	e.mu.RLock()
+	host, exists := e.hosts[hostName]
+	bmcAddress := ""
+	bootImage := ""
+	if exists {
+		bmcAddress = host.BMCAddress
+		bootImage = host.BootImage
+	}
+	e.mu.RUnlock()
+	if !exists {
+		return nil, fmt.Errorf("BareMetalHost '%s' not found", hostName)
+	}
+	if !ironicEnabled() {
+		return nil, fmt.Errorf("Ironic endpoint is not configured; direct Metal3 provisioning requires Ironic")
+	}
+	plan, ok := e.bootstrap.get(token)
+	if !ok {
+		return nil, fmt.Errorf("bootstrap plan %s not found", token)
+	}
+	imageURL := strings.TrimSpace(os.Getenv("METAL3_DEFAULT_IMAGE_URL"))
+	if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
+		imageURL = bootImage
+	}
+	configDrive, err := buildConfigDrive(plan, bootstrapCallbackBase())
+	if err != nil {
+		return nil, fmt.Errorf("build config drive: %w", err)
+	}
+	message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, configDrive)
+	if err != nil {
+		return nil, fmt.Errorf("Ironic reprovision failed: %w", err)
+	}
+	e.mu.Lock()
+	if h, ok := e.hosts[hostName]; ok {
+		h.ProvisioningStatus = "Provisioned"
+		h.PowerStatus = "ON"
+		h.ProvisioningProgressPercent = 100
+		h.IronicProvisionState = "active"
+		_ = message
+	}
+	e.mu.Unlock()
+	e.bootstrap.update(token, "booting", "Ironic accepted provision with bootstrap config drive", "")
+	return host, nil
+}
+
 func (e *Engine) ReprovisionHost(hostName string) (*models.BareMetalHost, error) {
 	e.mu.RLock()
 	host, exists := e.hosts[hostName]
@@ -2831,7 +2880,7 @@ func (e *Engine) ReprovisionHost(hostName string) (*models.BareMetalHost, error)
 		if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
 			imageURL = bootImage
 		}
-		message, err := ironicProvisionHost(hostName, bmcAddress, imageURL)
+		message, err := ironicProvisionHost(hostName, bmcAddress, imageURL, "")
 		if err != nil {
 			return nil, fmt.Errorf("Ironic reprovision failed: %w", err)
 		}
