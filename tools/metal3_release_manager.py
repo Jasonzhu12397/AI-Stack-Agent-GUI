@@ -55,10 +55,6 @@ SUPPORTED_MINOR = {
     "ipam": {"1.14", "1.13"},
     "bmo": {"0.14", "0.13"},
 }
-IRONIC_BY_BMO_MINOR = {
-    "0.14": {"39", "38", "37"},
-    "0.13": {"38", "37", "35"},
-}
 K8S_CAPI_MINIMUM = {
     "1.37": {"1.14": "1.14.1", "1.15": "1.15.0"},
     "1.36": {"1.13": "1.13.6", "1.14": "1.14.1", "1.15": "1.15.0"},
@@ -240,7 +236,7 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "ipam": latest_stable(all_releases["ipam"], capm3_minor)["tag"],
         "bmo": latest_stable(all_releases["bmo"], f"0.{capm3_minor.split('.')[1]}")["tag"],
         "capi": latest_stable(all_releases["capi"], capm3_minor)["tag"],
-        "ironic": latest_stable(all_releases["ironic"], "39")["tag"],
+        "ironic": latest_in_supported_window(all_releases["ironic"], support_windows["ironic"])["tag"],
     }
     selected = {key: getattr(args, key) or value for key, value in defaults.items()}
     releases = {
@@ -262,10 +258,11 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     expected_bmo_minor = f"0.{version_tuple(selected['capm3'])[1]}"
     if version_minor(selected["bmo"]) != expected_bmo_minor:
         raise ReleaseError(f"CAPM3 {capm3_minor} requires the matching BMO release line {expected_bmo_minor}")
-    ironic_major = version_minor(selected["ironic"]).split(".")[0]
-    allowed_ironic = IRONIC_BY_BMO_MINOR.get(expected_bmo_minor, set())
-    if allowed_ironic and ironic_major not in allowed_ironic:
-        raise ReleaseError(f"Ironic {selected['ironic']} is not in the documented BMO {expected_bmo_minor} compatibility set")
+    if (
+        version_minor(selected["ironic"]) not in support_windows["ironic"]
+        and not args.allow_unsupported
+    ):
+        raise ReleaseError(f"Ironic {selected['ironic']} is outside the upstream supported window")
     capi_minor = version_minor(selected["capi"])
     minimum = K8S_CAPI_MINIMUM.get(k8s_minor, {}).get(capi_minor)
     if minimum is None or not version_at_least(selected["capi"], minimum):
@@ -293,7 +290,8 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
             "capm3_ipam_release_minor_match": True,
             "capi_capm3_release_minor_match": True,
             "bmo_capm3_release_line_match": True,
-            "ironic_bmo_compatibility_match": True,
+            "ironic_upstream_supported": version_minor(selected["ironic"]) in support_windows["ironic"],
+            "bmo_ironic_integration_test": "PENDING",
         },
         "upstream": {
             component: {
