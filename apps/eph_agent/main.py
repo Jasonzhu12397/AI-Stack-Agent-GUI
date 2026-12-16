@@ -25,13 +25,13 @@ from packages.agent_contracts.os_image_build import (
     execute_os_image_build,
 )
 from packages.agent_contracts.outcomes import is_retryable_outcome
-from packages.agent_contracts.pod_oci_image_build import (
-    PodOciImageBuildError,
-    execute_custom_pod_oci_build,
-)
 from packages.agent_contracts.pod_image_build import (
     PodImageBuildError,
     execute_pod_image_build,
+)
+from packages.agent_contracts.pod_oci_image_build import (
+    PodOciImageBuildError,
+    execute_custom_pod_oci_build,
 )
 from packages.agent_contracts.readonly_commands import (
     READONLY_ACTIONS,
