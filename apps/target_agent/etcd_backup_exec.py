@@ -20,6 +20,7 @@ from typing import Any
 
 from packages.agent_contracts.etcd_backup import (
     DEFAULT_STAGING_MAX_PUBLISH_ATTEMPTS,
+    EtcdBackupError,
     DEFAULT_STAGING_REPUBLISH_WINDOW_HOURS,
     STAGING_STATE_ABANDONED,
     STAGING_STATE_PENDING,
