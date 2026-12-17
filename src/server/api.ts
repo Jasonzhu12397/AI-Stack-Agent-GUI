@@ -12,7 +12,12 @@ import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
 import { PluginRegistry, WeatherEngine, DomesticAppDispatcher } from '../domain/plugins';
-import { globalMetal3Engine, SUPPORTED_KUBERNETES_VERSIONS, createDefaultSiteNetworkLLD } from '../domain/metal3';
+import {
+  globalMetal3Engine,
+  SUPPORTED_KUBERNETES_VERSIONS,
+  createDefaultSiteNetworkLLD,
+  type SiteNetworkLLD,
+} from '../domain/metal3';
 import { getBmcCredentials, isRedfishLiveMode } from '../domain/redfishBmc';
 import {
   globalTargetOsFactoryEngine,
@@ -4567,13 +4572,16 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
       });
     }
 
-    const deploymentId = `network-reconcile-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const payload: Record<string, unknown> = {
       site_network_lld: lld,
       execution_mode: executionMode,
       ...(executionMode === 'execute' ? { change_approval_id: changeApprovalId } : {}),
     };
-    const approvalDigest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const approvalDigest = crypto.createHash('sha256')
+      .update(JSON.stringify({ cluster_id: clusterId, site_name: lld.site_name, payload }))
+      .digest('hex');
+    const deploymentId = `network-reconcile-${approvalDigest.slice(0, 20)}`;
+    const commands: Array<{ agent_id: string; command_id: string; status: string }> = [];
     await requestAgentControlApi('/api/v1/control/deployments', 'POST', {
       deployment_id: deploymentId,
       cluster_id: clusterId,
@@ -4586,7 +4594,6 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
         site_network_lld: lld,
       },
     });
-    const commands = [];
     for (const agent of clusterAgents) {
       const command = await requestAgentControlApi('/api/v1/control/commands', 'POST', {
         deployment_id: deploymentId,
@@ -4635,6 +4642,16 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
       },
     });
   } catch (err: any) {
+    if (commands.length) {
+      return res.status(207).json({
+        success: false,
+        data: { deployment_id: undefined, commands },
+        error: {
+          code: 'TARGET_HOST_NETWORK_PARTIAL_DISPATCH',
+          message: err?.message || 'Some Target Agent commands could not be queued.',
+        },
+      });
+    }
     return res.status(502).json({
       error: {
         code: 'TARGET_HOST_NETWORK_DISPATCH_FAILED',
