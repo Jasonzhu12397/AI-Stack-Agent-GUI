@@ -134,13 +134,27 @@ def _probe(
     return str(result.get("stdout", "")).strip().strip('"')
 
 
-def _hugepage_count(sysfs_root: Path) -> int | None:
-    path = (
-        sysfs_root
-        / "kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"
-    )
+def _pci_numa_node(sysfs_root: Path, pci: str) -> int | None:
+    path = sysfs_root / "bus/pci/devices" / pci / "numa_node"
     try:
-        return int(path.read_text(encoding="ascii").strip())
+        value = int(path.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+def _hugepage_path(sysfs_root: Path, numa_node: int) -> Path:
+    return (
+        sysfs_root
+        / f"devices/system/node/node{numa_node}/hugepages/hugepages-1048576kB/nr_hugepages"
+    )
+
+
+def _hugepage_count(sysfs_root: Path, numa_node: int | None) -> int | None:
+    if numa_node is None:
+        return None
+    try:
+        return int(_hugepage_path(sysfs_root, numa_node).read_text(encoding="ascii").strip())
     except (OSError, ValueError):
         return None
 
@@ -150,6 +164,7 @@ def _verify_ovs_dpdk(
     sysfs_root: Path,
     config: dict[str, Any] | None,
     pci_addresses: list[str],
+    numa_node: int | None,
 ) -> dict[str, Any]:
     if not isinstance(config, dict):
         return {"ready": False, "reason": "OVS_DPDK_CONFIG_REQUIRED"}
@@ -167,12 +182,16 @@ def _verify_ovs_dpdk(
         mask = _cpu_mask(cpu_cores)
     except HostNetworkReconcileError:
         return {"ready": False, "reason": "OVS_DPDK_CPUSET_INVALID"}
-    current_hugepages = _hugepage_count(sysfs_root)
+    current_hugepages = _hugepage_count(sysfs_root, numa_node)
     initialized = _probe(
         runner, ["ovs-vsctl", "get", "Open_vSwitch", ".", "dpdk_initialized"]
     )
     datapath = _probe(
         runner, ["ovs-vsctl", "get", "Bridge", bridge, "datapath_type"]
+    )
+    observed_mask = _probe(
+        runner,
+        ["ovs-vsctl", "get", "Open_vSwitch", ".", "other_config:dpdk-pmd-cpu-mask"],
     )
     ports = _probe(runner, ["ovs-vsctl", "list-ports", bridge])
     expected_ports = [f"dpdk{index}" for index in range(len(pci_addresses))]
@@ -190,6 +209,7 @@ def _verify_ovs_dpdk(
     ready = (
         initialized == "true"
         and datapath == "netdev"
+        and observed_mask == mask
         and ports_ready
         and devices_ready
         and current_hugepages is not None
@@ -201,6 +221,9 @@ def _verify_ovs_dpdk(
         "datapath_type": datapath,
         "dpdk_initialized": initialized == "true",
         "pmd_cpu_mask": mask,
+        "observed_pmd_cpu_mask": observed_mask,
+        "numa_node": numa_node,
+        "numa_locality_verified": numa_node is not None,
         "requested_hugepages_1g": hugepages,
         "observed_hugepages_1g": current_hugepages,
         "ports": ports.splitlines() if ports is not None else [],
@@ -214,16 +237,16 @@ def _apply_ovs_dpdk(
     sysfs_root: Path,
     config: dict[str, Any],
     pci_addresses: list[str],
+    numa_node: int | None,
     lease_lost_event: Any,
 ) -> bool:
     bridge = config["bridge_name"]
     hugepages = config["hugepages_1g"]
     mask = _cpu_mask(config["cpu_cores"])
-    hugepage_file = (
-        sysfs_root
-        / "kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"
-    )
-    current = _hugepage_count(sysfs_root)
+    if numa_node is None:
+        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
+    hugepage_file = _hugepage_path(sysfs_root, numa_node)
+    current = _hugepage_count(sysfs_root, numa_node)
     if current is None:
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
     if current < hugepages:
@@ -553,6 +576,17 @@ def reconcile_host_networks(
     dpdk_network = by_role["ovs-dpdk"]
     dpdk_pci_addresses = dpdk_network["pci_addresses"]
     ovs_config = dpdk_network.get("ovs_dpdk")
+    dpdk_numa_nodes = {
+        _pci_numa_node(sysfs_root, pci) for pci in dpdk_pci_addresses
+    }
+    dpdk_numa_node = (
+        next(iter(dpdk_numa_nodes))
+        if len(dpdk_numa_nodes) == 1
+        else None
+    )
+    if len(dpdk_numa_nodes) != 1 or dpdk_numa_node is None:
+        if execution_mode == "execute":
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError(
@@ -566,6 +600,7 @@ def reconcile_host_networks(
                     sysfs_root,
                     ovs_config,
                     dpdk_pci_addresses,
+                    dpdk_numa_node,
                     lease_lost_event,
                 )
                 or side_effects
@@ -578,6 +613,7 @@ def reconcile_host_networks(
         sysfs_root,
         ovs_config,
         dpdk_pci_addresses,
+        dpdk_numa_node,
     )
     roce = by_role["roce-v2"].get("rdma", {})
     switch_qos_required = bool(roce.get("pfc_enabled") or roce.get("ecn_enabled"))
