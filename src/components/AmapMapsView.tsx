@@ -61,8 +61,15 @@ const CITY_PRESETS: CityPreset[] = [
   { name: "Xi'an", name_zh: '西安', lat: 34.3416, lng: 108.9398, zoom: 12 },
 ];
 
-const AMAP_TILE_URL =
+// AMap raster tiles have separate endpoints for the standard 2D road map and
+// satellite imagery. style=6 is satellite-only, which is why a page that always
+// uses it looks like a "wrong" map when the operator expects the 2D base map.
+const AMAP_2D_TILE_URL =
+  'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+const AMAP_SATELLITE_TILE_URL =
   'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
+
+type AmapMapMode = '2d' | 'satellite';
 
 function formatDistance(meters?: number): string {
   if (!meters || !Number.isFinite(meters)) return '—';
@@ -92,6 +99,7 @@ export const AmapMapsView: React.FC = () => {
   const mapRef = useRef<L.Map | null>(null);
   const markerLayerRef = useRef<L.LayerGroup | null>(null);
   const poiLayerRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const selectedMarkerRef = useRef<L.CircleMarker | null>(null);
 
   const [center, setCenter] = useState<{ lat: number; lng: number }>({ lat: 39.9042, lng: 116.4074 });
@@ -110,6 +118,7 @@ export const AmapMapsView: React.FC = () => {
   const [weather, setWeather] = useState<any>(null);
   const [dataSource, setDataSource] = useState<string>('高德地图');
   const [mapReady, setMapReady] = useState<boolean>(false);
+  const [mapMode, setMapMode] = useState<AmapMapMode>('2d');
   const lastGeoRequest = useRef<number>(0);
 
   const setMarker = useCallback((lng: number, lat: number, title: string) => {
@@ -214,7 +223,7 @@ export const AmapMapsView: React.FC = () => {
       maxZoom: 18,
     }).setView([center.lat, center.lng], zoom);
 
-    L.tileLayer(AMAP_TILE_URL, {
+    tileLayerRef.current = L.tileLayer(AMAP_2D_TILE_URL, {
       subdomains: ['1', '2', '3', '4'],
       maxZoom: 18,
       minZoom: 3,
@@ -258,6 +267,7 @@ export const AmapMapsView: React.FC = () => {
       mapRef.current = null;
       markerLayerRef.current = null;
       poiLayerRef.current = null;
+      tileLayerRef.current = null;
       selectedMarkerRef.current = null;
       setMapReady(false);
     };
@@ -265,6 +275,11 @@ export const AmapMapsView: React.FC = () => {
     // applied imperatively so React state updates do not tear down Leaflet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!tileLayerRef.current) return;
+    tileLayerRef.current.setUrl(mapMode === 'satellite' ? AMAP_SATELLITE_TILE_URL : AMAP_2D_TILE_URL);
+  }, [mapMode]);
 
   useEffect(() => {
     if (!mapReady) return;
@@ -592,8 +607,27 @@ export const AmapMapsView: React.FC = () => {
                 ({center.lat.toFixed(4)}, {center.lng.toFixed(4)} | Zoom: {zoom})
               </span>
             </div>
-            <div className="text-[10px] font-mono text-slate-500 shrink-0">
-              {zh ? '标记' : 'Marker'}: <span className="text-[#3B5F82]">{markerTitle}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                {([
+                  { mode: '2d' as AmapMapMode, label: zh ? '2D 标准' : '2D' },
+                  { mode: 'satellite' as AmapMapMode, label: zh ? '卫星影像' : 'Satellite' },
+                ]).map(({ mode, label }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setMapMode(mode)}
+                    className={`px-2 py-1 rounded-md text-[10px] font-medium transition cursor-pointer ${
+                      mapMode === mode ? 'bg-[#00A971] text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px] font-mono text-slate-500 truncate max-w-[180px]">
+                {zh ? '标记' : 'Marker'}: <span className="text-[#3B5F82]">{markerTitle}</span>
+              </div>
             </div>
           </div>
 
