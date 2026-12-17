@@ -89,7 +89,19 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     setSriovVlan(active.sriov_vlan_id);
     setDnsServersText((active.dns_servers || []).join(', '));
     setNtpServersText((active.ntp_servers || []).join(', '));
-    const nextDrafts: Record<string, { vlan_id: string; cidr: string; gateway: string; mtu: string; interfaces: string; pci_addresses: string }> = {};
+    const nextDrafts: Record<string, {
+      vlan_id: string;
+      cidr: string;
+      gateway: string;
+      mtu: string;
+      interfaces: string;
+      pci_addresses: string;
+      rdma_gid_index: string;
+      rdma_pfc_priority: string;
+      ovs_bridge_name: string;
+      ovs_hugepages_1g: string;
+      ovs_cpu_cores: string;
+    }> = {};
     for (const key of PLANE_ORDER) {
       const plane: NetworkPlaneLLD | undefined = active.planes?.[key];
       if (plane) {
