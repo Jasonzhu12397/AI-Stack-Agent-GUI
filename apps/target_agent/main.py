@@ -93,15 +93,15 @@ from .cluster_scale import ClusterScaleError, ClusterScaleExecutionError, execut
 from .control_stack_install import ControlStackInstallError, install_control_stack
 from .eph_cleanup import EphCleanupError, execute_eph_cleanup
 from .etcd_backup_exec import EtcdBackupExecutor
-from .host_network_reconciler import (
-    HostNetworkReconcileError,
-    reconcile_host_networks,
-)
 from .handoff import (
     HandoffError,
     HandoffPhase,
     evaluate_transition,
     validate_phase_evidence,
+)
+from .host_network_reconciler import (
+    HostNetworkReconcileError,
+    reconcile_host_networks,
 )
 from .ironic_client import (
     IronicObservationError,
