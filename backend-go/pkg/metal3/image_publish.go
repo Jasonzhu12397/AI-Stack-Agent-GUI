@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -352,24 +353,81 @@ func ServePublishedImage(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	path := filepath.Join(imagePublishDir(), name)
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+		http.ServeFile(w, r, path)
+		return
+	}
+	// Oversized ISO releases are split because GitHub caps a single asset at
+	// 2 GiB. The control plane may not have enough disk to reassemble them, so
+	// serve the logical ISO by streaming the ordered parts instead of caching
+	// a second copy on disk.
+	raw, err := os.ReadFile(filepath.Join(imagePublishDir(), name+".json"))
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	var meta PublishedImage
+	if err := json.Unmarshal(raw, &meta); err != nil || len(meta.Parts) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if meta.SizeBytes <= 0 {
+		for _, part := range meta.Parts {
+			meta.SizeBytes += part.SizeBytes
+		}
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
-	http.ServeFile(w, r, path)
+	w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
+	w.Header().Set("Accept-Ranges", "none")
+	if r.Method == http.MethodHead {
+		return
+	}
+	client := &http.Client{Timeout: 30 * time.Minute}
+	for _, part := range meta.Parts {
+		request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, part.URL, nil)
+		if err != nil {
+			http.Error(w, "split ISO part request is invalid", http.StatusBadGateway)
+			return
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			http.Error(w, "split ISO part is unreachable", http.StatusBadGateway)
+			return
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			http.Error(w, "split ISO part returned "+response.Status, http.StatusBadGateway)
+			return
+		}
+		written, copyErr := io.Copy(w, response.Body)
+		response.Body.Close()
+		if copyErr != nil {
+			return
+		}
+		if written != part.SizeBytes {
+			http.Error(w, "split ISO part size does not match its manifest", http.StatusBadGateway)
+			return
+		}
+	}
 }
 
 type PublishedImage struct {
-	Name        string `json:"name"`
-	URL         string `json:"url"`
-	SHA256      string `json:"sha256"`
-	SizeBytes   int64  `json:"size_bytes"`
-	RunID       int64  `json:"run_id"`
-	Artifact    string `json:"artifact"`
-	PublishedAt string `json:"published_at"`
+	Name        string          `json:"name"`
+	URL         string          `json:"url"`
+	SHA256      string          `json:"sha256"`
+	SizeBytes   int64           `json:"size_bytes"`
+	RunID       int64           `json:"run_id"`
+	Artifact    string          `json:"artifact"`
+	PublishedAt string          `json:"published_at"`
+	Parts       []PublishedPart `json:"parts,omitempty"`
+}
+
+type PublishedPart struct {
+	URL       string `json:"url"`
+	SizeBytes int64  `json:"size_bytes"`
 }
 
 // PublishedImages lists ISO metadata written by either the GUI publish job or

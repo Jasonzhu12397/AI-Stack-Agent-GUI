@@ -227,25 +227,17 @@ jobs:
             URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/$NAME"
             ARTIFACT="offline-os-image-factory-release"
           else
-            echo "Assembling oversized ISO on the control plane from split release assets"
-            AVAIL_MB=$(ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "df -Pm /tmp | awk 'NR==2{print \$4}'")
-            NEED_MB=$((SIZE / 1048576 + 256))
-            if [ "$AVAIL_MB" -lt "$NEED_MB" ]; then
-              echo "control plane has ${AVAIL_MB}MB free but the assembled ISO needs ${NEED_MB}MB; expand the instance disk or free space before publishing" >&2
-              exit 1
-            fi
-            ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "rm -f /tmp/$NAME.partial"
-            for part in "${ISO}".part.*; do
-              PART_NAME=$(basename "$part")
-              curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/$PART_NAME" \
-                | ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "cat >> /tmp/$NAME.partial"
-            done
-            ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" \
-              "set -euo pipefail; echo '$SHA256  /tmp/$NAME.partial' | sha256sum -c -; mkdir -p /opt/aiagent-v2/.data/os-images; mv -f /tmp/$NAME.partial /opt/aiagent-v2/.data/os-images/$NAME"
+            echo "Registering split ISO parts for on-the-fly streaming (no disk assembly)"
             URL="https://www.metal3.top/api/v1/metal3/os-artifacts/$NAME"
-            ARTIFACT="offline-os-image-server-local"
+            ARTIFACT="offline-os-image-streamed-parts"
+            python3 deploy/metal3-offline/scripts/write-split-iso-metadata.py \
+              "$NAME" "$URL" "$SHA256" "$SIZE" "$GITHUB_RUN_ID" "$TAG" "$GITHUB_REPOSITORY" "${ISO}".part.* > /tmp/$NAME.metadata.json
+            ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" \
+              "mkdir -p /opt/aiagent-v2/.data/os-images; cat > /opt/aiagent-v2/.data/os-images/$NAME.json" < /tmp/$NAME.metadata.json
           fi
+          if [ "$ARTIFACT" != "offline-os-image-streamed-parts" ]; then
           printf '{"name":"%s","url":"%s","sha256":"%s","size_bytes":%s,"run_id":%s,"artifact":"%s","published_at":"%s"}\n' \
             "$NAME" "$URL" "$SHA256" "$SIZE" "$GITHUB_RUN_ID" "$ARTIFACT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             | ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" \
               "mkdir -p /opt/aiagent-v2/.data/os-images; cat > /opt/aiagent-v2/.data/os-images/$NAME.json"
+          fi
