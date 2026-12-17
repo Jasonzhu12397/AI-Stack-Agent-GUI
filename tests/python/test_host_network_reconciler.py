@@ -75,14 +75,14 @@ def _observed():
 
 
 class FakeRunner:
-    def __init__(self, drivers=None, fail_vfio_bind=False):
-        self.drivers = drivers or {
-            "0000:04:00.0": "ice",
-            "0000:05:00.0": "ice",
-            "0000:06:00.0": "mlx5_core",
+    def __init__(self):
+        self.ovs = {
+            "initialized": "true",
+            "datapath": "netdev",
+            "mask": "0x3c",
+            "bridge_exists": False,
+            "ports": {},
         }
-        self.fail_vfio_bind = fail_vfio_bind
-        self.ovs = {"initialized": "true", "datapath": "netdev", "mask": "0x3c"}
         self.commands = []
 
     def __call__(self, argv, timeout=30, max_output_bytes=262144):
@@ -101,6 +101,61 @@ class FakeRunner:
                 "returncode": 0,
                 "stdout": "pfc-cap 8 pfc-enabled 1 prio-pfc 0:off 1:off 2:off 3:on",
             }
+        if argv == ["ovs-vsctl", "show"]:
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "br-exists"]:
+            code = 0 if self.ovs["bridge_exists"] else 1
+            return {"available": True, "returncode": code, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "port-to-br"]:
+            bridge = self.ovs["ports"].get(argv[2])
+            return {
+                "available": True,
+                "returncode": 0 if bridge else 1,
+                "stdout": bridge or "",
+            }
+        if argv[:2] == ["ovs-vsctl", "get"]:
+            if argv[2:5] == ["Open_vSwitch", ".", "dpdk_initialized"]:
+                return {"available": True, "returncode": 0, "stdout": self.ovs["initialized"]}
+            if argv[2:5] == ["Bridge", "br-dpdk", "datapath_type"]:
+                code = 0 if self.ovs["bridge_exists"] else 1
+                return {"available": True, "returncode": code, "stdout": self.ovs["datapath"]}
+            if argv[-1] == "other_config:pmd-cpu-mask":
+                return {"available": True, "returncode": 0, "stdout": self.ovs["mask"]}
+            if argv[2:4] == ["Interface", "dpdk0"]:
+                if "dpdk0" not in self.ovs["ports"]:
+                    return {"available": True, "returncode": 1, "stdout": ""}
+                if argv[-1] == "type":
+                    return {"available": True, "returncode": 0, "stdout": "dpdk"}
+                if argv[-1] == "options:dpdk-devargs":
+                    return {
+                        "available": True,
+                        "returncode": 0,
+                        "stdout": "0000:05:00.0",
+                    }
+        if argv[:2] == ["ovs-vsctl", "list-ports"]:
+            ports = [
+                port
+                for port, bridge in self.ovs["ports"].items()
+                if bridge == argv[2]
+            ]
+            return {
+                "available": True,
+                "returncode": 0 if self.ovs["bridge_exists"] else 1,
+                "stdout": "\n".join(ports),
+            }
+        if argv[:2] == ["ovs-vsctl", "--may-exist"] and argv[2] == "add-br":
+            self.ovs["bridge_exists"] = True
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "--may-exist"] and argv[2] == "add-port":
+            self.ovs["ports"][argv[4]] = argv[3]
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "--if-exists"] and argv[2] == "del-br":
+            self.ovs["bridge_exists"] = False
+            self.ovs["ports"].clear()
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "--if-exists"] and argv[2] == "del-port":
+            self.ovs["ports"].pop(argv[4], None)
+            return {"available": True, "returncode": 0, "stdout": ""}
         return {"available": True, "returncode": 0, "stdout": ""}
 
 
