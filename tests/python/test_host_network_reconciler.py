@@ -127,12 +127,21 @@ def _sysfs(root: Path):
     (root / "bus/pci/devices/0000:05:00.0/numa_node").write_text(
         "0", encoding="ascii"
     )
+    iommu_group = root / "kernel/iommu_groups/42"
+    (iommu_group / "devices").mkdir(parents=True)
+    dpdk_device = root / "bus/pci/devices/0000:05:00.0"
+    (dpdk_device / "iommu_group").symlink_to(iommu_group)
+    (iommu_group / "devices/0000:05:00.0").symlink_to(dpdk_device)
     hugepages = (
         root
         / "devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
     )
     hugepages.parent.mkdir(parents=True)
     hugepages.write_text("2", encoding="ascii")
+    (root / "devices/system/cpu/online").write_text("0-15", encoding="ascii")
+    (root / "devices/system/node/node0/cpulist").write_text(
+        "0-15", encoding="ascii"
+    )
     return root
 
 
@@ -344,3 +353,22 @@ def test_host_reconciler_rolls_back_failed_dpdk_driver_binding(tmp_path):
     assert error.value.side_effects is True
     assert (tmp_path / "bus/pci/devices/0000:05:00.0/driver").resolve().name == "ice"
     assert ["ip", "link", "set", "dev", "ens5f0", "up"] in runner.commands
+
+
+def test_host_reconciler_rejects_shared_iommu_group_before_driver_change(tmp_path):
+    root = _sysfs(tmp_path)
+    group_device = root / "kernel/iommu_groups/42/devices/0000:05:00.1"
+    group_device.symlink_to(root / "bus/pci/devices/0000:05:00.0")
+    runner = FakeRunner()
+    with pytest.raises(HostNetworkReconcileError) as error:
+        reconcile_host_networks(
+            _profile_with_ovs_dpdk(),
+            observed=_observed(),
+            runner=runner,
+            execution_mode="execute",
+            change_approval_id="CHG-2026-003",
+            sysfs_root=root,
+            driver_bind=_fake_driver_bind,
+        )
+    assert error.value.code == "HOST_NETWORK_DPDK_IOMMU_GROUP_SHARED_WITH_UNASSIGNED_DEVICE"
+    assert (root / "bus/pci/devices/0000:05:00.0/driver").resolve().name == "ice"
