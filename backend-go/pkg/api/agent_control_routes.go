@@ -28,6 +28,7 @@ func (s *Server) registerAgentControlRoutes() {
 	s.Mux.HandleFunc("/api/v1/agent-control/snapshot", s.handleAgentControlSnapshot)
 	s.Mux.HandleFunc("/api/v1/control/deployments", s.handlePlatformDeployment)
 	s.Mux.HandleFunc("/api/v1/control/commands", s.handlePlatformCommand)
+	s.Mux.HandleFunc("/api/v1/control/commands/", s.handlePlatformCommandStatus)
 }
 
 func (s *Server) handleAgentControlReadyz(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +373,36 @@ func (s *Server) handlePlatformDeployment(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{"deployment": deployment})
+}
+
+func (s *Server) handlePlatformCommandStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET required")
+		return
+	}
+	if !s.requirePlatformKey(w, r) || !s.agentControlReady(w) {
+		return
+	}
+	commandID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/control/commands/"), "/")
+	if commandID == "" || strings.Contains(commandID, "/") {
+		writeAPIError(w, http.StatusNotFound, "COMMAND_NOT_FOUND", "Command not found")
+		return
+	}
+	command, ok := s.AgentControl.CommandStatus(commandID)
+	if !ok || command.Action != "target.network.host.reconcile" {
+		writeAPIError(w, http.StatusNotFound, "COMMAND_NOT_FOUND", "Command not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"command_id": command.ID,
+		"deployment_id": command.DeploymentID,
+		"target_agent_id": command.TargetAgentID,
+		"action": command.Action,
+		"status": command.Status,
+		"result": command.Result,
+		"last_error": command.LastError,
+		"completed_at": command.CompletedAt,
+	})
 }
 
 func (s *Server) handlePlatformCommand(w http.ResponseWriter, r *http.Request) {
