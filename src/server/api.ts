@@ -4619,7 +4619,7 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
       actor_id: principal.actor_id,
       actor_name: principal.actor_name,
       actor_role: principal.role,
-      event_type: executionMode === 'execute' ? 'CONFIG_UPDATED' : 'CONFIG_VALIDATED',
+      event_type: executionMode === 'execute' ? 'CONFIG_UPDATED' : 'POLICY_EVALUATION',
       target_resource: `TargetHostNetwork/${clusterId}`,
       summary: `${executionMode === 'execute' ? 'Applied' : 'Planned'} three-fabric host network reconciliation for ${commands.length} Target Agents.`,
       payload_redacted: {
