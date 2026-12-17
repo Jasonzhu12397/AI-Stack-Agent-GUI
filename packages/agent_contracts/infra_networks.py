@@ -460,6 +460,13 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         hugepages_1g = ovs_dpdk.get("hugepages_1g")
         cpu_cores = ovs_dpdk.get("cpu_cores")
         ovs_vlan = ovs_dpdk.get("vlan_id", vlan)
+        ovs_mtu = ovs_dpdk.get("mtu", mtu)
+        if (
+            not isinstance(ovs_mtu, int)
+            or isinstance(ovs_mtu, bool)
+            or not 576 <= ovs_mtu <= 9216
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_MTU_INVALID")
         if ovs_vlan is not None and (
             not isinstance(ovs_vlan, int)
             or isinstance(ovs_vlan, bool)
@@ -489,6 +496,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
             "hugepages_1g": hugepages_1g,
             "cpu_cores": cpu_cores,
             "vlan_id": ovs_vlan,
+            "mtu": ovs_mtu,
         }
     elif ovs_dpdk is not None:
         raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CONFIG_INVALID")
