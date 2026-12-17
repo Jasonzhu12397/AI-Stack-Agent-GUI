@@ -131,3 +131,16 @@ Target OS 还必须启用 `dev-hugepages.mount`（1GiB hugetlbfs），并让 `op
 DPDK 还要求 BIOS/UEFI 启用 Intel VT-d 或 AMD-Vi，并在启动参数中启用对应 IOMMU（Intel 使用 `intel_iommu=on iommu=pt`，AMD 使用 `amd_iommu=on iommu=pt`）。Target Agent 会检查 `/sys/kernel/iommu_groups`；未启用 IOMMU 或 group 包含未分配设备时，拒绝 vfio-pci 绑定。
 
 `AGENT_CONTROL_PLATFORM_KEY` 必须使用强随机值（例如 `openssl rand -hex 32`）并同时配置到 Express 与 Go 服务；Go Agent Control 在密钥未配置时会返回 HTTP 503，不能以空密钥开放平台命令接口。
+
+当 `ovs_dpdk.restart_required=true` 时，当前 reconciler 会保持部署门禁关闭，不会擅自重启生产 OVS 服务。变更窗口内由授权运维执行并复核：
+```bash
+sudo systemctl restart openvswitch-switch
+sudo ovs-vsctl get Open_vSwitch . dpdk_initialized
+sudo ovs-vsctl get Bridge <bridge-name> datapath_type
+sudo ovs-vsctl list-ports <bridge-name>
+findmnt /dev/hugepages
+grep -E 'HugePages|Hugepagesize' /proc/meminfo
+rdma link show
+dcb pfc show dev <roce-interface>
+```
+完成后重新执行只读 Plan；只有 OVS-DPDK、RoCEv2 和交换机侧 QoS 证据齐全，部署门禁才可能放行。
