@@ -172,3 +172,59 @@ def test_host_reconciler_rejects_missing_roce_gid(tmp_path):
             sysfs_root=root,
         )
     assert error.value.code == "HOST_NETWORK_ROCE_GID_NOT_FOUND"
+
+
+def test_host_reconciler_accepts_site_lld_plane_shape(tmp_path):
+    site_lld = {
+        "planes": {
+            "external_data": {
+                "interfaces": ["ens4f0"],
+                "pci_addresses": ["0000:04:00.0"],
+                "driver_binding": "kernel",
+            },
+            "ovs_dpdk": {
+                "interfaces": ["ens5f0"],
+                "pci_addresses": ["0000:05:00.0"],
+                "driver_binding": "vfio-pci",
+                "ovs_dpdk": {
+                    "bridge_name": "br-dpdk",
+                    "hugepages_1g": 2,
+                    "cpu_cores": "2-5",
+                },
+            },
+            "roce_v2": {
+                "interfaces": ["ens6f0"],
+                "pci_addresses": ["0000:06:00.0"],
+                "driver_binding": "mlx5_core",
+                "rdma": {
+                    "transport": "RoCEv2",
+                    "gid_index": 3,
+                    "pfc_enabled": True,
+                    "pfc_priority": 3,
+                    "ecn_enabled": True,
+                },
+            },
+        }
+    }
+    result = reconcile_host_networks(
+        site_lld,
+        observed=_observed(),
+        runner=FakeRunner(),
+        sysfs_root=_sysfs(tmp_path),
+    )
+    assert result["fabric_assignments"][1]["ovs_dpdk"]["bridge_name"] == "br-dpdk"
+
+
+def test_host_reconciler_accepts_vfio_bound_nic_missing_from_ip_inventory(tmp_path):
+    observed = _observed()
+    observed["nics"] = [nic for nic in observed["nics"] if nic["name"] != "ens5f0"]
+    runner = FakeRunner({"0000:04:00.0": "ice", "0000:05:00.0": "vfio-pci", "0000:06:00.0": "mlx5_core"})
+    result = reconcile_host_networks(
+        _profile(),
+        observed=observed,
+        runner=runner,
+        sysfs_root=_sysfs(tmp_path),
+    )
+    dpdk = next(item for item in result["findings"] if item["role"] == "ovs-dpdk")
+    assert dpdk["status"] == "pass"
+    assert result["planned_driver_actions"] == []
