@@ -3,6 +3,7 @@ import pytest
 from packages.agent_contracts.infra_networks import (
     InfraNetworkError,
     _network,
+    plan_infra_networks,
     render_sriov_node_policies,
 )
 
@@ -83,3 +84,32 @@ def test_rocev2_rejects_missing_rdma_metadata():
     with pytest.raises(InfraNetworkError) as error:
         _network(_network_payload(role="roce-v2"), 0)
     assert error.value.args[0] == "INFRA_NETWORK_ROCE_V2_BINDING_REQUIRED"
+
+
+def test_three_fabrics_reject_reused_physical_nic():
+    control = {
+        "name": "control",
+        "role": "control",
+        "interface": "eno1",
+        "cidr": "10.10.0.0/24",
+        "ip_pools": [{"start": "10.10.0.10", "end": "10.10.0.20"}],
+        "host_roles": ["control_plane", "worker", "storage"],
+    }
+    data = _network_payload(name="workload-data", role="data", interface="ens4f0")
+    dpdk = _network_payload(
+        name="ovs-dpdk",
+        role="ovs-dpdk",
+        interface="ens5f0",
+        data_plane="dpdk",
+        pci_addresses=["0000:05:00.0"],
+    )
+    roce = _network_payload(
+        name="roce-v2",
+        role="roce-v2",
+        interface="ens5f0",
+        pci_addresses=["0000:06:00.0"],
+        rdma={"transport": "RoCEv2", "gid_index": 3, "pfc_enabled": True, "pfc_priority": 3, "ecn_enabled": True},
+    )
+    with pytest.raises(InfraNetworkError) as error:
+        plan_infra_networks({"networks": [control, data, dpdk, roce]})
+    assert error.value.args[0] == "INFRA_NETWORK_THREE_FABRIC_INTERFACE_CONFLICT"
