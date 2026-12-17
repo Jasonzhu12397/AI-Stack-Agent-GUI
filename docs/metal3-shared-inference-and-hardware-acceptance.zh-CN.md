@@ -161,3 +161,23 @@ kubectl -n capi-system create secret generic target-network-secrets \\
 \`\`\`
 
 Target Agent DaemonSet 从该 Secret 读取 \`ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY\`。UI 的 Switch QoS Attestation 输入框接受交换机控制器签名的 JSON，API 原样转发，Target Agent 在本机验证。Attestation 必须包含 \`schema_version=1\`、\`fabric=roce-v2\`、排序后的 \`interfaces\`、\`pfc_enabled=true\`、与 LLD 一致的 \`pfc_priority\`、\`ecn_enabled=true\`、\`switch_id\`、带时区的 \`verified_at\`/\`expires_at\` 和 64 位小写十六进制 \`signature\`。签名是对除 \`signature\` 外所有字段按 JSON key 排序、无空格序列化后计算的 HMAC-SHA256。有效期不得超过 24 小时。缺失密钥、签名错误、接口/优先级不匹配或过期都会保持部署门禁关闭；不要在仓库中提交共享密钥。
+
+## Target 主机网络执行保护
+
+离线 Python Target Agent 在其已启用 privileged 的 DaemonSet 中以 UID 0 运行，因为 PCI 驱动绑定需要写入宿主机 sysfs。DaemonSet 挂载宿主机 `/sys`、`/lib/modules` 和 `/run/openvswitch`。这是高权限组件，必须严格限制 ServiceAccount、mTLS 身份、命令 Lease、节点调度范围和网络策略。
+
+`target.network.host.reconcile` 默认只执行只读检查。只有同时满足以下条件才允许修改宿主机：
+
+- 命令明确设置 `execution_mode: execute`。
+- Target Agent 进程 UID 为 0。
+- 部署 ConfigMap 显式设置 `TARGET_HOST_NETWORK_MUTATIONS_ENABLED=true`（默认关闭）。
+- 命令携带由 Control Plane 工作流接受的非空 `change_approval_id`。
+- 整个执行期间当前命令 Lease 持续有效。
+
+主机命令 Runner 不调用 Shell，只允许 Reconciler 所需的指定 `ip link`、`modprobe vfio-pci`、`ovs-vsctl`、`rdma link show` 和 `dcb pfc show` 操作。未知命令和任意 Shell 字符串一律拒绝。驱动绑定和 OVS 修改会被记录为副作用；操作失败时会尝试恢复原 PCI 驱动和网卡链路状态。
+
+RoCE 的交换机侧 QoS 门禁独立于主机检查。可在 `capi-system` Namespace 创建可选 Secret `target-agent-network-attestation`，其中 Key 为 `hmac_key`，值至少 32 字节随机数据，用于注入 `ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY`。Secret 或 Key 缺失时，交换机 QoS 证据保持未验证，`deployment_gate_ready` 必须为 false。
+
+Control Plane 必须传入 `switch_qos_attestation`，包含签名字段：`schema_version`（1）、`fabric`（`roce-v2`）、排序后的 `interfaces`、`pfc_enabled`（`true`）、`pfc_priority`、`ecn_enabled`（`true`）、`switch_id`、`verified_at` 和 `expires_at`。`signature` 是对除 `signature` 外全部字段进行规范化 UTF-8 JSON（Key 排序，分隔符 `(",", ":")`）后计算的 HMAC-SHA256 小写十六进制值。证明必须在有效期内，且从验证时间到过期时间不能超过 24 小时。HMAC Key 不能放进任务 Payload 或 Git。
+
+Execute 成功本身不代表部署验收通过。部署门禁还要求普通业务网卡和 RoCE 网卡均为 UP 且 MTU 匹配、DPDK 驱动切换已完成、OVS-DPDK 已初始化并通过检查，以及交换机侧 PFC/ECN 签名证据有效。真实交换机行为和吞吐量仍需通过硬件验收。
