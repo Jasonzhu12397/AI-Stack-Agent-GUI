@@ -4492,13 +4492,32 @@ function validateThreeFabricSiteLld(lld: SiteNetworkLLD): string | null {
     }
   }
   const ovs = lld.planes.ovs_dpdk.ovs_dpdk;
-  if (!ovs || !/^[A-Za-z0-9_.-]{1,15}$/.test(ovs.bridge_name) || ovs.hugepages_1g < 1 || !ovs.cpu_cores) {
+  if (
+    !ovs
+    || typeof ovs.bridge_name !== 'string'
+    || !/^[A-Za-z0-9_.-]{1,15}$/.test(ovs.bridge_name)
+    || typeof ovs.hugepages_1g !== 'number'
+    || ovs.hugepages_1g < 1
+    || typeof ovs.cpu_cores !== 'string'
+    || !ovs.cpu_cores.trim()
+  ) {
     return 'OVS-DPDK requires a bridge name, at least one 1G HugePage and a PMD CPU set.';
   }
   const rdma = lld.planes.roce_v2.rdma;
-  if (!rdma || rdma.transport !== 'RoCEv2' || !rdma.pfc_enabled || !rdma.ecn_enabled
-      || !Number.isInteger(rdma.gid_index) || rdma.gid_index < 0 || rdma.gid_index > 255
-      || !Number.isInteger(rdma.pfc_priority) || rdma.pfc_priority < 0 || rdma.pfc_priority > 7) {
+  if (
+    !rdma
+    || rdma.transport !== 'RoCEv2'
+    || rdma.pfc_enabled !== true
+    || rdma.ecn_enabled !== true
+    || typeof rdma.gid_index !== 'number'
+    || !Number.isInteger(rdma.gid_index)
+    || rdma.gid_index < 0
+    || rdma.gid_index > 255
+    || typeof rdma.pfc_priority !== 'number'
+    || !Number.isInteger(rdma.pfc_priority)
+    || rdma.pfc_priority < 0
+    || rdma.pfc_priority > 7
+  ) {
     return 'RoCEv2 requires a valid GID index, PFC priority, PFC and ECN.';
   }
   return null;
