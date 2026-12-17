@@ -131,3 +131,16 @@ The target OS must also enable `dev-hugepages.mount` (1GiB hugetlbfs) and order 
 DPDK also requires Intel VT-d or AMD-Vi enabled in BIOS/UEFI and the matching IOMMU kernel boot option (Intel: `intel_iommu=on iommu=pt`; AMD: `amd_iommu=on iommu=pt`). The Target Agent checks `/sys/kernel/iommu_groups` and refuses vfio-pci binding when IOMMU is unavailable or a group contains unassigned devices.
 
 Set `AGENT_CONTROL_PLATFORM_KEY` to a strong random value (for example, `openssl rand -hex 32`) in both Express and Go services. Go Agent Control returns HTTP 503 when the key is unset; platform command endpoints never fall back to an empty-key mode.
+
+When `ovs_dpdk.restart_required=true`, the reconciler keeps the deployment gate closed and does not restart a production OVS service implicitly. During an approved maintenance window, an authorized operator must run and verify:
+```bash
+sudo systemctl restart openvswitch-switch
+sudo ovs-vsctl get Open_vSwitch . dpdk_initialized
+sudo ovs-vsctl get Bridge <bridge-name> datapath_type
+sudo ovs-vsctl list-ports <bridge-name>
+findmnt /dev/hugepages
+grep -E 'HugePages|Hugepagesize' /proc/meminfo
+rdma link show
+dcb pfc show dev <roce-interface>
+```
+Run the read-only Plan again afterward. The deployment gate can open only when OVS-DPDK, RoCEv2 and switch-side QoS evidence are all present.
