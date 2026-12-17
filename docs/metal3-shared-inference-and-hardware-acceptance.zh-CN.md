@@ -95,3 +95,25 @@ Control Plane 推理不可用时，Agent 不得回退到本地模型推理。应
 ## 版本政策
 
 EPH、Target 裸金属和 KubeVirt Target Node 镜像必须来自唯一权威 Release Lock。Lock 固定 Kubernetes 二进制/runtime、CAPI、CAPM3、IPAM、BMO、Ironic 和所有 OCI digest。只修改版本字符串或 UI 默认值不算升级。Lock、Manifest、镜像、校验和、OS 构建及启动/集成证据全部一致前，流程必须保持 PARTIAL / SIMULATION。
+
+## 三个独立数据网络平面与主机侧收敛
+
+Metal3 目标节点的数据网络必须明确拆成三组独立物理网卡绑定，不能把它们合并为一个 external_data：
+
+| 平面 | LLD 标识 | PCI 驱动 | 责任 |
+| --- | --- | --- | --- |
+| 普通业务数据 | external_data | Linux kernel netdevice | 普通 Pod/业务 IP 流量 |
+| OVS-DPDK | ovs_dpdk | vfio-pci | OVS userspace DPDK 转发 |
+| RoCEv2 高速专网 | roce_v2 | mlx5_core | RDMA/RoCEv2、PFC、ECN |
+
+三组平面必须分别提供 NIC 名称和 PCI BDF，接口和 BDF 必须一一对应，禁止跨平面重复分配。任何数据平面都不能承载节点默认管理路由。DPDK 设备必须没有 IP 地址，并通过 IOMMU group 隔离校验；若 IOMMU group 同时包含未分配设备，禁止绑定 vfio-pci。
+
+Target Agent 新增 host reconcile action：
+- `target.network.host.reconcile` 默认只执行只读计划。
+- 执行 DPDK 驱动切换必须提供变更审批编号；先确认管理路由、IP 地址、IOMMU group 和原驱动，再将接口置 DOWN、绑定 vfio-pci，并在失败时恢复原驱动和原链路状态。
+- OVS-DPDK 校验 bridge 的 `datapath_type=netdev`、DPDK 初始化状态、DPDK PCI devargs、PMD CPU mask，以及 NIC 所在 NUMA 节点的 1G HugePages 和 CPU locality。
+- RoCEv2 校验 mlx5_core、RDMA link ACTIVE、指定 GID 和主机 PFC priority。交换机侧 ECN/PFC 仍必须有独立的交换机验收证据；主机侧检查不能替代交换机配置证明。
+
+目标节点 OS 需要预装 Open vSwitch、DPDK、RDMA 工具和 vfio-pci 内核模块。Target Agent DaemonSet 需要访问宿主机 `/sys`、`/lib/modules` 和 `/run/openvswitch`，并具备受限的主机网络操作权限。若 OVS 服务、工具、NUMA/IOMMU 证据或交换机 QoS 证据缺失，部署门禁必须保持未就绪。
+
+当前代码提供 reconciler 和自动化测试；这不代表已经在真实网卡、交换机或物理节点上完成验收。`deployment_gate_ready` 只有在 OVS-DPDK、RoCEv2 和交换机侧 QoS 证据全部通过后才能置为 true。
