@@ -46,6 +46,10 @@ jobs:
             echo "== docker containers =="
             docker ps -a --no-trunc 2>/dev/null || true
             docker images 2>/dev/null || true
+            echo "== old aiagent usage =="
+            systemctl list-units --all 2>/dev/null | grep -i aiagent || true
+            ps -ef 2>/dev/null | grep '/opt/aiagent' | grep -v grep || true
+            grep -R "/opt/aiagent" /etc/systemd/system 2>/dev/null | head -10 || true
             echo "== opt breakdown =="
             du -sh /opt/* 2>/dev/null | sort -h | tail -10 || true
             du -sh /opt/aiagent-v2/* 2>/dev/null | sort -h | tail -12 || true
