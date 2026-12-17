@@ -533,9 +533,26 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {(hostReconcileJob.commands || []).map((command: any) => (
-                <div key={command.command_id} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono text-slate-600">{command.agent_id}</span>
-                  <span className="font-semibold text-slate-800">{command.status}</span>
+                <div key={command.command_id} className="rounded-md border border-slate-200 bg-white p-2 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-slate-600">{command.agent_id}</span>
+                    <span className="font-semibold text-slate-800">{command.status}</span>
+                  </div>
+                  {command.result?.error_code && (
+                    <div className="text-[11px] text-rose-600">{command.result.error_code}</div>
+                  )}
+                  {command.result?.output?.deployment_gate_ready !== undefined && (
+                    <div className="text-[11px] text-slate-600">
+                      {language === 'zh' ? '部署门禁：' : 'Deployment gate: '}
+                      {command.result.output.deployment_gate_ready ? 'READY' : 'BLOCKED'}
+                    </div>
+                  )}
+                  {(command.result?.output?.findings || []).map((finding: any) => (
+                    <div key={`${finding.role}-${finding.interface}`} className="text-[10px] text-slate-500">
+                      {finding.role}: {finding.status} {finding.code ? `(${finding.code})` : ''}
+                    </div>
+                  ))}
+                  {command.last_error && <div className="text-[10px] text-rose-600">{command.last_error}</div>}
                 </div>
               ))}
             </div>
