@@ -286,7 +286,9 @@ def test_switch_qos_attestation_rejects_expired_evidence():
         verified_at=(expired - timedelta(hours=1)).isoformat(),
         expires_at=expired.isoformat(),
     )
-    evidence = _verify_switch_qos_attestation(attestation, key, ["ens6f0"], 3)
+    evidence = _verify_switch_qos_attestation(
+        attestation, key, ["ens6f0"], ["0000:06:00.0"], 3
+    )
     assert evidence == {
         "verified": False,
         "reason": "SWITCH_QOS_ATTESTATION_EXPIRED_OR_INVALID",
