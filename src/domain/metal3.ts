@@ -925,6 +925,7 @@ export function parseRawSiteNetworkLld(rawContent: string, formatHint?: string):
           gateway: cols[3],
           mtu: cols[4] ? Number(cols[4]) : 1500,
           interfaces: cols[5] ? cols[5].split(/[;|/]/).map((s) => s.trim()).filter(Boolean) : undefined,
+          pci_addresses: cols[6] ? cols[6].split(/[;|/]/).map((s) => s.trim().toLowerCase()).filter(Boolean) : undefined,
         };
       }
     }
@@ -944,9 +945,9 @@ export function parseRawSiteNetworkLld(rawContent: string, formatHint?: string):
       if (!parsed.planes[currentPlane]) parsed.planes[currentPlane] = {};
       continue;
     }
-    if (currentPlane && ['vlan_id', 'cidr', 'gateway', 'mtu', 'interfaces'].includes(key)) {
+    if (currentPlane && ['vlan_id', 'cidr', 'gateway', 'mtu', 'interfaces', 'pci_addresses'].includes(key)) {
       if (key === 'vlan_id' || key === 'mtu') parsed.planes[currentPlane][key] = Number(val);
-      else if (key === 'interfaces') parsed.planes[currentPlane][key] = val.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean);
+      else if (key === 'interfaces' || key === 'pci_addresses') parsed.planes[currentPlane][key] = val.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean);
       else parsed.planes[currentPlane][key] = val;
     } else if (['site_name', 'lld_version', 'pod_cidr', 'service_cidr', 'sriov_vlan_id'].includes(key)) {
       currentPlane = null;
@@ -2132,9 +2133,11 @@ export class Metal3Engine {
         }
         nextPlanes[key].mtu = mtu;
       }
-      if (Array.isArray(override.interfaces) && override.interfaces.length > 0) {
-        nextPlanes[key].interfaces = override.interfaces.map((i: string) => String(i).trim()).filter(Boolean);
-      }
+      if (Array.isArray(override.interfaces)) nextPlanes[key].interfaces = override.interfaces.map((i: string) => String(i).trim()).filter(Boolean);
+      if (Array.isArray(override.pci_addresses)) nextPlanes[key].pci_addresses = override.pci_addresses.map((i: string) => String(i).trim().toLowerCase()).filter(Boolean);
+      if (override.driver_binding !== undefined) nextPlanes[key].driver_binding = override.driver_binding;
+      if (override.rdma !== undefined) nextPlanes[key].rdma = override.rdma;
+      if (override.ovs_dpdk !== undefined) nextPlanes[key].ovs_dpdk = override.ovs_dpdk;
     }
 
     const fabricKeys: SiteNetworkPlaneKey[] = ['external_data', 'ovs_dpdk', 'roce_v2'];
@@ -2146,7 +2149,7 @@ export class Metal3Engine {
         const plane = nextPlanes[key];
         if (!plane.interfaces.length || !(plane.pci_addresses || []).length) throw new Error(`Fabric split requires interface names and PCI BDFs for '${key}'.`);
         for (const iface of plane.interfaces) { const normalized = iface.trim().toLowerCase(); const owner = assignedInterfaces.get(normalized); if (owner) throw new Error(`Physical interface '${iface}' is assigned to both '${owner}' and '${key}'.`); assignedInterfaces.set(normalized, key); }
-        for (const bdf of plane.pci_addresses || []) { const normalized = bdf.trim().toLowerCase(); if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`); const owner = assignedPci.get(normalized); if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`); assignedPci.set(normalized, key); }
+        for (const bdf of plane.pci_addresses || []) { const normalized = bdf.trim().toLowerCase(); if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`); const owner = assignedPci.get(normalized); if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`); assignedPci.set(normalized, key); }
       }
       if (nextPlanes.ovs_dpdk.driver_binding !== 'vfio-pci') throw new Error('OVS-DPDK interfaces must use vfio-pci driver binding.');
       if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
