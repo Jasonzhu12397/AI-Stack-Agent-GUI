@@ -831,6 +831,22 @@ func (s *Service) Snapshot() map[string]interface{} {
 	return map[string]interface{}{"agents": agents, "deployments": deployments, "commands": commands}
 }
 
+func (s *Service) CommandStatus(id string) (*Command, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	command, ok := s.commands[id]
+	if !ok {
+		return nil, false
+	}
+	copy := *command
+	copy.Payload = nil
+	copy.Lease = nil
+	if command.Result != nil {
+		copy.Result = cloneMap(command.Result)
+	}
+	return &copy, true
+}
+
 func cloneMap(input map[string]interface{}) map[string]interface{} {
 	if input == nil {
 		return map[string]interface{}{}
