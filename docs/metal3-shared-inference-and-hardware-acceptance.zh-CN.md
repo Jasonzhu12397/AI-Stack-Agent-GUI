@@ -148,3 +148,5 @@ dcb pfc show dev <roce-interface>
 Target OS 的真实 rootfs 构建阶段需要通过 `TARGET_OS_BUILD_NETWORK=default` 或 `host` 下载并安装 Ubuntu apt 包；生成的 OCI image tar 可在断网环境导入和部署。当前尚未实现完全隔离构建所需的本地 apt mirror/`.deb` 依赖仓库，因此不能把“离线部署产物”误称为“完全断网构建”。
 
 GitHub Actions 的 Offline OS Image Factory 在 push/PR 时只验证 staging，不会生成真实 Target OS 磁盘镜像或发布公开 Release。只有手动运行 workflow 并显式设置 `execute_real_disk_build=true` 才会构建真实 rootfs；`publish_release` 默认关闭，只有在真实构建完成并验收后才可显式开启。
+
+OVS-DPDK 物理 PF 由 Host Network Reconciler 通过宿主机 PCI/sysfs 绑定到 `vfio-pci`，不得误生成 `SriovNetworkNodePolicy`；SR-IOV NodePolicy 只处理 `sriov` 角色，避免 SR-IOV Operator 与 OVS-DPDK Host Reconciler 双重争用同一块网卡。
