@@ -273,18 +273,16 @@ def test_host_reconciler_accepts_site_lld_plane_shape(tmp_path):
 def test_host_reconciler_accepts_vfio_bound_nic_missing_from_ip_inventory(tmp_path):
     observed = _observed()
     observed["nics"] = [nic for nic in observed["nics"] if nic["name"] != "ens5f0"]
-    runner = FakeRunner(
-        {
-            "0000:04:00.0": "ice",
-            "0000:05:00.0": "vfio-pci",
-            "0000:06:00.0": "mlx5_core",
-        }
-    )
+    root = _sysfs(tmp_path)
+    dpdk_driver = root / "bus/pci/devices/0000:05:00.0/driver"
+    dpdk_driver.unlink()
+    dpdk_driver.symlink_to(root / "bus/pci/drivers/vfio-pci")
+    runner = FakeRunner()
     result = reconcile_host_networks(
         _profile(),
         observed=observed,
         runner=runner,
-        sysfs_root=_sysfs(tmp_path),
+        sysfs_root=root,
     )
     dpdk = next(item for item in result["findings"] if item["role"] == "ovs-dpdk")
     assert dpdk["status"] == "pass"
