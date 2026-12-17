@@ -132,6 +132,13 @@ spec:
               readOnly: true
             - name: target-ram-tmp
               mountPath: /tmp
+            - name: host-sys
+              mountPath: /sys
+            - name: host-modules
+              mountPath: /lib/modules
+              readOnly: true
+            - name: host-ovsdb
+              mountPath: /run/openvswitch
       volumes:
         - name: agent-mtls
           secret:
@@ -153,3 +160,15 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
+        - name: host-sys
+          hostPath:
+            path: /sys
+            type: Directory
+        - name: host-modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+        - name: host-ovsdb
+          hostPath:
+            path: /run/openvswitch
+            type: DirectoryOrCreate
