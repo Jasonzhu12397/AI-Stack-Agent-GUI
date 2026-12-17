@@ -31,6 +31,7 @@ def _profile():
                 "role": "data",
                 "interface": "ens4f0",
                 "pci_addresses": ["0000:04:00.0"],
+                "mtu": 9000,
                 "cidr": "10.4.0.0/24",
                 "ip_pools": [{"start": "10.4.0.10", "end": "10.4.0.20"}],
                 "host_roles": ["worker", "storage"],
@@ -56,6 +57,7 @@ def _profile():
                 "role": "roce-v2",
                 "interface": "ens6f0",
                 "pci_addresses": ["0000:06:00.0"],
+                "mtu": 9000,
                 "cidr": "10.6.0.0/24",
                 "ip_pools": [{"start": "10.6.0.10", "end": "10.6.0.20"}],
                 "rdma": {
@@ -74,14 +76,28 @@ def _profile():
 def _observed():
     return {
         "nics": [
-            {"name": "ens4f0", "pci_address": "0000:04:00.0", "driver": "ice"},
+            {
+                "name": "ens4f0",
+                "pci_address": "0000:04:00.0",
+                "driver": "ice",
+                "state": "UP",
+                "mtu": 9000,
+            },
             {
                 "name": "ens5f0",
                 "pci_address": "0000:05:00.0",
                 "driver": "ice",
                 "address_families": [],
+                "state": "UP",
+                "mtu": 9000,
             },
-            {"name": "ens6f0", "pci_address": "0000:06:00.0", "driver": "mlx5_core"},
+            {
+                "name": "ens6f0",
+                "pci_address": "0000:06:00.0",
+                "driver": "mlx5_core",
+                "state": "UP",
+                "mtu": 9000,
+            },
         ]
     }
 
