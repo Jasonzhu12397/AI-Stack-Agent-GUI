@@ -1,4 +1,7 @@
 FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    iproute2 pciutils kmod rdma-core ethtool openvswitch-common driverctl \\
+    && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PYTHONPATH=/workspace/apps:/workspace HOME=/tmp \
     CLUSTERCTL_DISABLE_VERSIONCHECK=true
 WORKDIR /workspace
