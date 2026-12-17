@@ -196,23 +196,58 @@ def reconcile_host_networks(
                         "to_driver": expected_driver,
                     })
                     if execution_mode == "execute":
+                        if not current_driver:
+                            raise HostNetworkReconcileError(
+                                "HOST_NETWORK_DPDK_PREVIOUS_DRIVER_UNKNOWN"
+                            )
                         if lease_lost_event is not None and lease_lost_event.is_set():
                             raise HostNetworkReconcileError(
                                 "HOST_NETWORK_COMMAND_LEASE_LOST"
                             )
-                        _run(runner, ["modprobe", "vfio-pci"],
-                             lease_lost_event=lease_lost_event)
-                        _run(runner, ["ip", "link", "set", "dev", port, "down"],
-                             lease_lost_event=lease_lost_event)
-                        _run(runner, ["driverctl", "set-override", pci, "vfio-pci"],
-                             lease_lost_event=lease_lost_event)
+                        _run(
+                            runner,
+                            ["modprobe", "vfio-pci"],
+                            lease_lost_event=lease_lost_event,
+                        )
+                        _run(
+                            runner,
+                            ["ip", "link", "set", "dev", port, "down"],
+                            lease_lost_event=lease_lost_event,
+                        )
                         side_effects = True
-                        current_driver = _pci_driver(runner, pci)
-                        if current_driver != expected_driver:
-                            raise HostNetworkReconcileError(
-                                "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED",
-                                side_effects=True,
+                        try:
+                            _run(
+                                runner,
+                                ["driverctl", "set-override", pci, "vfio-pci"],
+                                lease_lost_event=lease_lost_event,
                             )
+                            current_driver = _pci_driver(runner, pci)
+                            if current_driver != expected_driver:
+                                raise HostNetworkReconcileError(
+                                    "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED",
+                                    side_effects=True,
+                                )
+                        except HostNetworkReconcileError as exc:
+                            try:
+                                _run(
+                                    runner,
+                                    ["driverctl", "set-override", pci, actions[-1]["from_driver"]],
+                                    timeout=60,
+                                )
+                                if str(nic.get("state", "")).upper() == "UP":
+                                    _run(
+                                        runner,
+                                        ["ip", "link", "set", "dev", port, "up"],
+                                    )
+                            except HostNetworkReconcileError:
+                                raise HostNetworkReconcileError(
+                                    "HOST_NETWORK_DPDK_ROLLBACK_FAILED",
+                                    side_effects=True,
+                                ) from exc
+                            raise HostNetworkReconcileError(
+                                "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED_ROLLED_BACK",
+                                side_effects=True,
+                            ) from exc
                 findings.append({
                     "role": role,
                     "interface": port,
