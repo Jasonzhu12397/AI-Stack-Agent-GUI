@@ -1277,9 +1277,15 @@ def execute(
                 "output": {},
                 "side_effects": False,
             }
+        gate_ready = evidence.get("deployment_gate_ready") is True
+        execution_blocked = execution_mode == "execute" and not gate_ready
         return {
-            "status": "succeeded",
-            "error_code": None,
+            "status": "blocked" if execution_blocked else "succeeded",
+            "error_code": (
+                "HOST_NETWORK_DEPLOYMENT_GATE_NOT_READY"
+                if execution_blocked
+                else None
+            ),
             "output": evidence,
             "side_effects": evidence["side_effects"],
         }
