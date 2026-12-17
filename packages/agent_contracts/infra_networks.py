@@ -444,6 +444,38 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         }
     elif rdma is not None:
         raise InfraNetworkError("INFRA_NETWORK_RDMA_ROLE_INVALID")
+    ovs_dpdk = value.get("ovs_dpdk")
+    if role == "ovs-dpdk" and ovs_dpdk is not None:
+        if not isinstance(ovs_dpdk, dict):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CONFIG_INVALID")
+        bridge_name = ovs_dpdk.get("bridge_name")
+        hugepages_1g = ovs_dpdk.get("hugepages_1g")
+        cpu_cores = ovs_dpdk.get("cpu_cores")
+        if not isinstance(bridge_name, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,15}", bridge_name
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_BRIDGE_INVALID")
+        if (
+            not isinstance(hugepages_1g, int)
+            or isinstance(hugepages_1g, bool)
+            or not 0 <= hugepages_1g <= 4096
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_HUGEPAGES_INVALID")
+        if not isinstance(cpu_cores, str) or not re.fullmatch(
+            r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*", cpu_cores
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CPUSET_INVALID")
+        for cpu_range in cpu_cores.split(","):
+            parts = [int(part) for part in cpu_range.split("-")]
+            if len(parts) == 2 and parts[0] > parts[1]:
+                raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CPUSET_INVALID")
+        ovs_dpdk = {
+            "bridge_name": bridge_name,
+            "hugepages_1g": hugepages_1g,
+            "cpu_cores": cpu_cores,
+        }
+    elif ovs_dpdk is not None:
+        raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CONFIG_INVALID")
     roles = value.get("host_roles")
     if not isinstance(roles, list) or not roles or len(set(roles)) != len(roles):
         raise InfraNetworkError("INFRA_NETWORK_HOST_ROLES_INVALID")
@@ -468,6 +500,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "data_plane": data_plane,
         "driver_binding": driver_binding,
         "rdma": rdma,
+        "ovs_dpdk": ovs_dpdk,
         "host_roles": list(roles),
     }
 
