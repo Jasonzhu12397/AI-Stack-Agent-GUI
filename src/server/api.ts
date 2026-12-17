@@ -4671,20 +4671,27 @@ apiRouter.get('/metal3/network/host/reconcile/:deploymentId', async (req: Reques
   }
   try {
     const snapshot = await requestAgentControlApi('/api/v1/agent-control/snapshot', 'GET');
-    const commands = Array.isArray(snapshot?.commands)
+    const commandRefs = Array.isArray(snapshot?.commands)
       ? snapshot.commands.filter((command: any) => command.deployment_id === req.params.deploymentId)
       : [];
+    const commands = await Promise.all(commandRefs.map(async (command: any) => {
+      const detail = await requestAgentControlApi(
+        `/api/v1/control/commands/${encodeURIComponent(command.command_id)}`,
+        'GET',
+      );
+      return {
+        command_id: detail.command_id,
+        agent_id: detail.target_agent_id,
+        status: detail.status,
+        result: detail.result || null,
+        last_error: detail.last_error || null,
+      };
+    }));
     return res.json({
       success: true,
       data: {
         deployment_id: req.params.deploymentId,
-        commands: commands.map((command: any) => ({
-          command_id: command.command_id,
-          agent_id: command.target_agent_id,
-          status: command.status,
-          result: command.result || null,
-          last_error: command.last_error || null,
-        })),
+        commands,
       },
     });
   } catch (err: any) {
