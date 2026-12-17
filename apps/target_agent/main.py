@@ -93,6 +93,10 @@ from .cluster_scale import ClusterScaleError, ClusterScaleExecutionError, execut
 from .control_stack_install import ControlStackInstallError, install_control_stack
 from .eph_cleanup import EphCleanupError, execute_eph_cleanup
 from .etcd_backup_exec import EtcdBackupExecutor
+from .host_network_reconciler import (
+    HostNetworkReconcileError,
+    reconcile_host_networks,
+)
 from .handoff import (
     HandoffError,
     HandoffPhase,
@@ -208,6 +212,7 @@ CAPABILITIES = [
     "target.eph.cleanup",
     "target.worker.provision",
     "target.network.apply",
+    "target.network.host.reconcile",
     "target.os_image.build",
     "target.os.user_data.render",
     "target.pod_image.build",
@@ -1200,6 +1205,58 @@ def execute(
             "error_code": None,
             "output": observation,
             "side_effects": False,
+        }
+    if action == "target.network.host.reconcile":
+        try:
+            payload = _command_payload(command)
+            profile = payload.get("network_profile")
+            if not isinstance(profile, dict):
+                raise HostNetworkReconcileError("HOST_NETWORK_PROFILE_REQUIRED")
+            observed = collect_local_host_networks(
+                lambda argv: _run_read_only(argv, timeout=20)
+            )
+
+            def host_runner(argv, timeout=30, max_output_bytes=256 * 1024):
+                if lease_lost_event is not None and lease_lost_event.is_set():
+                    return {"available": False, "error": "COMMAND_LEASE_LOST"}
+                result = _run_read_only(argv, timeout=timeout)
+                if lease_lost_event is not None and lease_lost_event.is_set():
+                    return {"available": False, "error": "COMMAND_LEASE_LOST"}
+                output_size = (
+                    len(str(result.get("stdout", "")).encode("utf-8"))
+                    + len(str(result.get("stderr", "")).encode("utf-8"))
+                )
+                if output_size > max_output_bytes:
+                    return {"available": False, "error": "HOST_NETWORK_OUTPUT_LIMIT"}
+                return result
+
+            evidence = reconcile_host_networks(
+                profile,
+                observed=observed,
+                runner=host_runner,
+                execution_mode=payload.get("execution_mode", "plan"),
+                change_approval_id=payload.get("change_approval_id"),
+                lease_lost_event=lease_lost_event,
+            )
+        except HostNetworkReconcileError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        except (TypeError, AttributeError):
+            return {
+                "status": "blocked",
+                "error_code": "HOST_NETWORK_PROFILE_INVALID",
+                "output": {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
         }
     if action == "target.os.user_data.render":
         try:
