@@ -4491,6 +4491,22 @@ function validateThreeFabricSiteLld(lld: SiteNetworkLLD): string | null {
       claimedPci.add(pci.toLowerCase());
     }
   }
+  const ovsPlane = lld.planes.ovs_dpdk;
+  if (ovsPlane.cidr.trim() || ovsPlane.gateway.trim()) {
+    return 'OVS-DPDK is an L2-only fabric and cannot define a CIDR or gateway.';
+  }
+  for (const [key, plane] of fabrics.map(([key]) => [key, lld.planes[key]] as const)) {
+    if (
+      !Number.isInteger(plane.vlan_id)
+      || plane.vlan_id < 1
+      || plane.vlan_id > 4094
+      || !Number.isInteger(plane.mtu)
+      || plane.mtu < 576
+      || plane.mtu > 9216
+    ) {
+      return `Invalid VLAN or MTU for ${key}.`;
+    }
+  }
   const ovs = lld.planes.ovs_dpdk.ovs_dpdk;
   if (
     !ovs
