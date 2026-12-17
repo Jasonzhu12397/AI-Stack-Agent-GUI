@@ -311,10 +311,10 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         if cidr is not None and gateway_address not in cidr:
             raise InfraNetworkError("INFRA_NETWORK_GATEWAY_OUTSIDE_CIDR")
         gateway = str(gateway_address)
-    if cidr is None and not dhcp and role != "sriov":
+    if cidr is None and not dhcp and role not in {"sriov", "ovs-dpdk"}:
         raise InfraNetworkError("INFRA_NETWORK_CIDR_REQUIRED")
     pools = _ip_pools(value.get("ip_pools"), cidr, "INFRA_NETWORK_IP_POOL_INVALID") if cidr else []
-    if cidr is not None and not dhcp and not pools and role != "sriov":
+    if cidr is not None and not dhcp and not pools and role not in {"sriov", "ovs-dpdk"}:
         raise InfraNetworkError("INFRA_NETWORK_IP_POOL_REQUIRED")
     bond = value.get("bond")
     if bond is not None:
@@ -570,7 +570,7 @@ def role_links(plan: dict[str, Any], host_role: str) -> list[dict[str, Any]]:
             seen.add(network["interface"])
     vlans: list[dict[str, Any]] = []
     for network in plan["networks"]:
-        if host_role not in network["host_roles"] or network.get("vlan") is None:
+        if host_role not in network["host_roles"] or network["role"] == "ovs-dpdk" or network.get("vlan") is None:
             continue
         base = (
             network["bond"]["name"]
