@@ -90,3 +90,16 @@ jobs:
         run: python -m apps.dev_agent.cli --root apps --fail-on error
       - name: Agent Python test suite
         run: python -m pytest -q tests/python
+
+  docs:
+    name: Documentation consistency
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate bilingual documentation and local links
+        run: python tools/check_docs_consistency.py
