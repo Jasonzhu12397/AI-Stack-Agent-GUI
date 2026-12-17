@@ -624,7 +624,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                       {key === 'ovs_dpdk' && (
                         <div className="mt-2 grid grid-cols-1 gap-1">
                           <input type="text" value={draft.ovs_bridge_name} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_bridge_name: e.target.value } }))} placeholder="br-dpdk" aria-label="OVS-DPDK bridge name" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
-                          <input type="number" min={0} value={draft.ovs_hugepages_1g} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_hugepages_1g: e.target.value } }))} placeholder="1G hugepages" aria-label="1G hugepages" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                          <input type="number" min={1} value={draft.ovs_hugepages_1g} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_hugepages_1g: e.target.value } }))} placeholder="1G hugepages" aria-label="1G hugepages" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
                           <input type="text" value={draft.ovs_cpu_cores} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_cpu_cores: e.target.value } }))} placeholder="2-5,10-13" aria-label="OVS-DPDK CPU cores" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
                         </div>
                       )}
