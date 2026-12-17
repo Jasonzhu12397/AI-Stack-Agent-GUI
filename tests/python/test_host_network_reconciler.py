@@ -89,29 +89,6 @@ class FakeRunner:
         self.commands.append(argv)
         if argv[:5] == ["ip", "-j", "route", "show", "default"]:
             return {"available": True, "returncode": 0, "stdout": "[]"}
-        if argv[:2] == ["lspci", "-Dnnk"]:
-            pci = argv[-1]
-            driver = self.drivers.get(pci, "")
-            stdout = f"Kernel driver in use: {driver}" if driver else ""
-            return {"available": True, "returncode": 0, "stdout": stdout}
-        if argv[:2] == ["driverctl", "set-override"]:
-            pci, driver = argv[2], argv[3]
-            if not (self.fail_vfio_bind and driver == "vfio-pci"):
-                self.drivers[pci] = driver
-            return {"available": True, "returncode": 0, "stdout": ""}
-        if argv[:2] == ["ovs-vsctl", "get"]:
-            if argv[2:5] == ["Open_vSwitch", ".", "dpdk_initialized"]:
-                return {"available": True, "returncode": 0, "stdout": self.ovs["initialized"]}
-            if argv[2:5] == ["Bridge", "br-dpdk", "datapath_type"]:
-                return {"available": True, "returncode": 0, "stdout": self.ovs["datapath"]}
-            if argv[-1] == "other_config:dpdk-pmd-cpu-mask":
-                return {"available": True, "returncode": 0, "stdout": self.ovs["mask"]}
-            if argv[2:4] == ["Interface", "dpdk0"] and argv[-1] == "type":
-                return {"available": True, "returncode": 0, "stdout": "dpdk"}
-            if argv[2:4] == ["Interface", "dpdk0"] and argv[-1] == "options:dpdk-devargs":
-                return {"available": True, "returncode": 0, "stdout": "0000:05:00.0"}
-        if argv[:2] == ["ovs-vsctl", "list-ports"]:
-            return {"available": True, "returncode": 0, "stdout": "dpdk0"}
         if argv == ["rdma", "link", "show"]:
             return {
                 "available": True,
@@ -133,13 +110,44 @@ def _sysfs(root: Path):
     netdev.mkdir(parents=True)
     gid.parent.mkdir(parents=True)
     gid.write_text("fe80::1", encoding="ascii")
-    pci = root / "bus/pci/devices/0000:05:00.0"
-    pci.mkdir(parents=True)
-    (pci / "numa_node").write_text("0", encoding="ascii")
-    hugepages = root / "devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
+    drivers = root / "bus/pci/drivers"
+    for driver in ("ice", "mlx5_core", "vfio-pci"):
+        (drivers / driver).mkdir(parents=True)
+        (drivers / driver / "bind").touch()
+        (drivers / driver / "unbind").touch()
+    for pci, driver in (
+        ("0000:04:00.0", "ice"),
+        ("0000:05:00.0", "ice"),
+        ("0000:06:00.0", "mlx5_core"),
+    ):
+        device = root / "bus/pci/devices" / pci
+        device.mkdir(parents=True)
+        (device / "driver_override").write_text("", encoding="ascii")
+        (device / "driver").symlink_to(drivers / driver)
+    (root / "bus/pci/devices/0000:05:00.0/numa_node").write_text(
+        "0", encoding="ascii"
+    )
+    hugepages = (
+        root
+        / "devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
+    )
     hugepages.parent.mkdir(parents=True)
     hugepages.write_text("2", encoding="ascii")
     return root
+
+
+def _fake_driver_bind(root, pci, driver, runner, lease_lost_event):
+    device = root / "bus/pci/devices" / pci
+    link = device / "driver"
+    if link.is_symlink():
+        link.unlink()
+    link.symlink_to(root / "bus/pci/drivers" / driver)
+
+
+def _failing_vfio_bind(root, pci, driver, runner, lease_lost_event):
+    if driver == "vfio-pci":
+        raise HostNetworkReconcileError("HOST_NETWORK_TEST_BIND_FAILED")
+    _fake_driver_bind(root, pci, driver, runner, lease_lost_event)
 
 
 def test_host_reconciler_plans_dedicated_three_fabric_bindings(tmp_path):
@@ -312,9 +320,9 @@ def test_host_reconciler_executes_approved_dpdk_binding_and_ovs_setup(tmp_path):
         execution_mode="execute",
         change_approval_id="CHG-2026-001",
         sysfs_root=_sysfs(tmp_path),
+        driver_bind=_fake_driver_bind,
     )
-    assert runner.drivers["0000:05:00.0"] == "vfio-pci"
-    assert ["driverctl", "set-override", "0000:05:00.0", "vfio-pci"] in runner.commands
+    assert (tmp_path / "bus/pci/devices/0000:05:00.0/driver").resolve().name == "vfio-pci"
     assert result["side_effects"] is True
     assert result["ovs_dpdk"]["ready"] is True
     assert result["deployment_gate_ready"] is False
