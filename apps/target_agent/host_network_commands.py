@@ -49,6 +49,14 @@ def _validate_ovs_command(argv: list[str], allow_mutations: bool) -> bool:
     if (
         len(argv) == 5
         and argv[1] == "get"
+        and argv[2] == "Port"
+        and _PORT.fullmatch(argv[3])
+        and argv[4] == "tag"
+    ):
+        return False
+    if (
+        len(argv) == 5
+        and argv[1] == "get"
         and argv[2] == "Open_vSwitch"
         and argv[3] == "."
         and argv[4] in {"dpdk_initialized", "other_config:pmd-cpu-mask"}
@@ -88,6 +96,14 @@ def _validate_ovs_command(argv: list[str], allow_mutations: bool) -> bool:
         and argv[9] == "type=dpdk"
         and argv[10].startswith("options:dpdk-devargs=")
         and _PCI.fullmatch(argv[10].split("=", 1)[1])
+    ):
+        return True
+    if (
+        len(argv) == 5
+        and argv[1:3] == ["set", "Port"]
+        and _PORT.fullmatch(argv[3])
+        and re.fullmatch(r"tag=(?:[1-9][0-9]{0,3}|[1-3][0-9]{4})", argv[4])
+        and 1 <= int(argv[4].split("=", 1)[1]) <= 4094
     ):
         return True
     if (
