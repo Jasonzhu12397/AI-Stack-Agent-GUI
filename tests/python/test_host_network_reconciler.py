@@ -293,3 +293,95 @@ def test_switch_qos_attestation_rejects_expired_evidence():
         "verified": False,
         "reason": "SWITCH_QOS_ATTESTATION_EXPIRED_OR_INVALID",
     }
+
+
+def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp_path):
+    root = _sysfs(tmp_path)
+    dpdk_pci = "0000:05:00.0"
+    dpdk_device = root / "bus/pci/devices" / dpdk_pci
+    (dpdk_device / "driver_override").write_text("", encoding="ascii")
+    (dpdk_device / "numa_node").write_text("0", encoding="ascii")
+    online = root / "devices/system/cpu/online"
+    online.parent.mkdir(parents=True, exist_ok=True)
+    online.write_text("0-15", encoding="ascii")
+    node_cpus = root / "devices/system/node/node0/cpulist"
+    node_cpus.parent.mkdir(parents=True, exist_ok=True)
+    node_cpus.write_text("0-7", encoding="ascii")
+    hugepages = (
+        root
+        / "devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
+    )
+    hugepages.parent.mkdir(parents=True, exist_ok=True)
+    hugepages.write_text("2", encoding="ascii")
+
+    profile = _profile()
+    profile["networks"][2]["ovs_dpdk"] = {
+        "bridge_name": "br-dpdk",
+        "hugepages_1g": 2,
+        "cpu_cores": "2-5",
+    }
+
+    class ExecuteRunner(FakeRunner):
+        def __call__(self, argv, timeout=30, max_output_bytes=262144):
+            self.commands.append(argv)
+            if argv[:5] == ["ip", "-j", "route", "show", "default"]:
+                return {"available": True, "returncode": 0, "stdout": "[]"}
+            if argv == ["ip", "-Version"]:
+                return {"available": True, "returncode": 0, "stdout": "ip utility"}
+            if argv[:2] == ["ovs-vsctl", "show"]:
+                return {"available": True, "returncode": 0, "stdout": "Open_vSwitch"}
+            if argv[:2] == ["ovs-vsctl", "br-exists"]:
+                return {"available": True, "returncode": 1, "stdout": ""}
+            if argv[:2] == ["ovs-vsctl", "port-to-br"]:
+                return {"available": True, "returncode": 1, "stdout": ""}
+            if argv[1:3] == ["get", "Open_vSwitch"] and argv[-1] == "dpdk_initialized":
+                return {"available": True, "returncode": 0, "stdout": "true"}
+            if argv[1:3] == ["get", "Open_vSwitch"]:
+                return {"available": True, "returncode": 0, "stdout": "0x3c"}
+            if argv[1:3] == ["get", "Bridge"]:
+                return {"available": True, "returncode": 0, "stdout": "netdev"}
+            if argv[1:3] == ["list-ports", "br-dpdk"]:
+                return {"available": True, "returncode": 0, "stdout": "dpdk0"}
+            if argv[1:3] == ["get", "Interface"]:
+                value = "dpdk" if argv[-1] == "type" else dpdk_pci
+                return {"available": True, "returncode": 0, "stdout": value}
+            if argv[:4] == ["dcb", "pfc", "show", "dev"]:
+                return {"available": True, "returncode": 0, "stdout": "prio-pfc 3:on"}
+            if argv == ["rdma", "link", "show"]:
+                return {
+                    "available": True,
+                    "returncode": 0,
+                    "stdout": (
+                        "link mlx5_0/1 state ACTIVE physical_state LINK_UP "
+                        "netdev ens6f0"
+                    ),
+                }
+            return {"available": True, "returncode": 0, "stdout": ""}
+
+    def bind_driver(sysfs_root, pci_address, driver, runner, lease_event):
+        device = sysfs_root / "bus/pci/devices" / pci_address
+        driver_link = device / "driver"
+        if driver_link.exists() or driver_link.is_symlink():
+            driver_link.unlink()
+        driver_dir = sysfs_root / "bus/pci/drivers" / driver
+        driver_dir.mkdir(parents=True, exist_ok=True)
+        driver_link.symlink_to(driver_dir, target_is_directory=True)
+
+    key = "test-switch-attestation-key-with-at-least-32-bytes"
+    result = reconcile_host_networks(
+        profile,
+        observed=_observed(),
+        runner=ExecuteRunner(),
+        execution_mode="execute",
+        change_approval_id="maintenance-2026-12-17-001",
+        sysfs_root=root,
+        driver_bind=bind_driver,
+        switch_qos_attestation=_signed_switch_attestation(key),
+        switch_qos_hmac_key=key,
+    )
+    assert result["execution_mode"] == "execute"
+    assert result["pending_driver_actions"] == []
+    assert result["ovs_dpdk"]["ready"] is True
+    assert result["switch_qos_verified"] is True
+    assert result["deployment_gate_ready"] is True
+    assert result["side_effects"] is True
