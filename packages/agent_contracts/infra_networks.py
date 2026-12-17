@@ -320,6 +320,15 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         if cidr is not None and gateway_address not in cidr:
             raise InfraNetworkError("INFRA_NETWORK_GATEWAY_OUTSIDE_CIDR")
         gateway = str(gateway_address)
+    if role == "ovs-dpdk" and (
+        cidr is not None
+        or gateway is not None
+        or vlan is not None
+        or dhcp
+        or default_route
+        or value.get("ip_pools")
+    ):
+        raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_L3_CONFIG_FORBIDDEN")
     if cidr is None and not dhcp and role not in {"sriov", "ovs-dpdk"}:
         raise InfraNetworkError("INFRA_NETWORK_CIDR_REQUIRED")
     pools = _ip_pools(value.get("ip_pools"), cidr, "INFRA_NETWORK_IP_POOL_INVALID") if cidr else []
@@ -592,7 +601,12 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         # A default route without a gateway would be an unreachable black hole.
         if not default_networks[0]["gateway_ipv4"]:
             raise InfraNetworkError("INFRA_NETWORK_DEFAULT_ROUTE_GATEWAY_REQUIRED")
-        if default_networks[0]["role"] == "sriov":
+        if default_networks[0]["role"] in {
+            "data",
+            "sriov",
+            "ovs-dpdk",
+            "roce-v2",
+        }:
             raise InfraNetworkError("INFRA_NETWORK_DEFAULT_ROUTE_ROLE_INVALID")
     return {
         "networks": networks,
