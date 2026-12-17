@@ -67,6 +67,11 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     mtu: string;
     interfaces: string;
     pci_addresses: string;
+    rdma_gid_index: string;
+    rdma_pfc_priority: string;
+    ovs_bridge_name: string;
+    ovs_hugepages_1g: string;
+    ovs_cpu_cores: string;
   }>>({});
 
   const [showRawPaste, setShowRawPaste] = useState<boolean>(false);
@@ -95,6 +100,11 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           mtu: String(plane.mtu),
           interfaces: (plane.interfaces || []).join(', '),
           pci_addresses: (plane.pci_addresses || []).join(', '),
+          rdma_gid_index: String(plane.rdma?.gid_index ?? 3),
+          rdma_pfc_priority: String(plane.rdma?.pfc_priority ?? 3),
+          ovs_bridge_name: plane.ovs_dpdk?.bridge_name || 'br-dpdk',
+          ovs_hugepages_1g: String(plane.ovs_dpdk?.hugepages_1g ?? 0),
+          ovs_cpu_cores: plane.ovs_dpdk?.cpu_cores || '',
         };
       }
     }
@@ -129,6 +139,22 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           mtu: Number(d.mtu),
           interfaces: d.interfaces.split(/[,|\\s]+/).map((s) => s.trim()).filter(Boolean),
           pci_addresses: d.pci_addresses.split(/[,|\\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
+          ...(key === 'roce_v2' ? {
+            rdma: {
+              transport: 'RoCEv2',
+              gid_index: Number(d.rdma_gid_index),
+              pfc_enabled: true,
+              pfc_priority: Number(d.rdma_pfc_priority),
+              ecn_enabled: true,
+            },
+          } : {}),
+          ...(key === 'ovs_dpdk' ? {
+            ovs_dpdk: {
+              bridge_name: d.ovs_bridge_name.trim(),
+              hugepages_1g: Number(d.ovs_hugepages_1g),
+              cpu_cores: d.ovs_cpu_cores.trim(),
+            },
+          } : {}),
         };
       }
 
@@ -595,6 +621,20 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                     <td className="py-2.5 px-3 min-w-48">
                       <input type="text" value={draft.pci_addresses} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], pci_addresses: e.target.value } }))} placeholder="0000:3b:00.0, 0000:3b:00.1" className="w-full min-w-44 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none" />
                       <div className="mt-1 text-[10px] font-mono text-slate-500">{key === 'ovs_dpdk' ? 'vfio-pci / OVS-DPDK' : key === 'roce_v2' ? 'mlx5_core / RDMA RoCEv2' : 'kernel netdevice'}</div>
+                      {key === 'ovs_dpdk' && (
+                        <div className="mt-2 grid grid-cols-1 gap-1">
+                          <input type="text" value={draft.ovs_bridge_name} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_bridge_name: e.target.value } }))} placeholder="br-dpdk" aria-label="OVS-DPDK bridge name" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                          <input type="number" min={0} value={draft.ovs_hugepages_1g} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_hugepages_1g: e.target.value } }))} placeholder="1G hugepages" aria-label="1G hugepages" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                          <input type="text" value={draft.ovs_cpu_cores} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ovs_cpu_cores: e.target.value } }))} placeholder="2-5,10-13" aria-label="OVS-DPDK CPU cores" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                        </div>
+                      )}
+                      {key === 'roce_v2' && (
+                        <div className="mt-2 grid grid-cols-2 gap-1">
+                          <input type="number" min={0} max={255} value={draft.rdma_gid_index} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], rdma_gid_index: e.target.value } }))} placeholder="GID index" aria-label="RoCEv2 GID index" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                          <input type="number" min={0} max={7} value={draft.rdma_pfc_priority} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], rdma_pfc_priority: e.target.value } }))} placeholder="PFC priority" aria-label="RoCEv2 PFC priority" className="w-full px-2 py-1 rounded border border-slate-200 font-mono text-xs" />
+                          <div className="col-span-2 text-[10px] text-slate-500">PFC + ECN required; switch-side verification remains a deployment gate.</div>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
