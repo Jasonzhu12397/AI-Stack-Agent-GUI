@@ -195,8 +195,8 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         const imported: SiteNetworkLLD = res.data.active;
         setNotice({
           type: 'success',
-          zh: `现场网络 LLD「${imported.site_name}」已验证生效：K8s 控制网 VLAN ${imported.planes.k8s_init.vlan_id} (${imported.planes.k8s_init.cidr})，数据网 VLAN ${imported.planes.external_data.vlan_id} (${imported.planes.external_data.cidr})，后续裸金属/Metal3 部署将优先按该设计下发。`,
-          en: `Site Network LLD '${imported.site_name}' validated & active: K8s Init VLAN ${imported.planes.k8s_init.vlan_id} (${imported.planes.k8s_init.cidr}), Data VLAN ${imported.planes.external_data.vlan_id} (${imported.planes.external_data.cidr}).`,
+          zh: `现场网络 LLD「${imported.site_name}」已验证生效：普通业务 VLAN ${imported.planes.external_data.vlan_id}、OVS-DPDK OVS Port Tag ${imported.planes.ovs_dpdk.vlan_id}、RoCEv2 VLAN ${imported.planes.roce_v2.vlan_id}，三者分别绑定独立物理网卡；OVS-DPDK 不配置 Linux CIDR/Gateway。`,
+          en: `Site Network LLD '${imported.site_name}' validated: workload VLAN ${imported.planes.external_data.vlan_id}, OVS-DPDK port tag ${imported.planes.ovs_dpdk.vlan_id}, and RoCEv2 VLAN ${imported.planes.roce_v2.vlan_id} use dedicated NICs; OVS-DPDK has no Linux CIDR/gateway.`,
         });
         await onUpdated();
       } else {
