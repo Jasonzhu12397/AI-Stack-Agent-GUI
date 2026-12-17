@@ -275,7 +275,7 @@ def test_switch_qos_attestation_rejects_tampered_or_wrong_priority():
 
 def test_switch_qos_attestation_rejects_expired_evidence():
     key = "test-switch-attestation-key-with-at-least-32-bytes"
-    expired = datetime.now(timezone.utc) - timedelta(hours=2)
+    expired = datetime.now(UTC) - timedelta(hours=2)
     attestation = _signed_switch_attestation(
         key,
         verified_at=(expired - timedelta(hours=1)).isoformat(),
