@@ -193,7 +193,9 @@ def _sysfs(root: Path):
     )
     hugepages.parent.mkdir(parents=True)
     hugepages.write_text("2", encoding="ascii")
-    (root / "devices/system/cpu/online").write_text("0-15", encoding="ascii")
+    cpu_online = root / "devices/system/cpu/online"
+    cpu_online.parent.mkdir(parents=True)
+    cpu_online.write_text("0-15", encoding="ascii")
     (root / "devices/system/node/node0/cpulist").write_text(
         "0-15", encoding="ascii"
     )
