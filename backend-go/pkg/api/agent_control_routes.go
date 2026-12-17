@@ -54,7 +54,13 @@ func (s *Server) agentControlReady(w http.ResponseWriter) bool {
 func (s *Server) requirePlatformKey(w http.ResponseWriter, r *http.Request) bool {
 	expected := strings.TrimSpace(os.Getenv("AGENT_CONTROL_PLATFORM_KEY"))
 	if expected == "" {
-		return true
+		writeAPIError(
+			w,
+			http.StatusServiceUnavailable,
+			"PLATFORM_KEY_NOT_CONFIGURED",
+			"AGENT_CONTROL_PLATFORM_KEY must be configured before platform commands can be accepted",
+		)
+		return false
 	}
 	if strings.TrimSpace(r.Header.Get("X-Platform-API-Key")) != expected {
 		writeAPIError(w, http.StatusForbidden, "PLATFORM_KEY_INVALID", "X-Platform-API-Key is missing or invalid")
