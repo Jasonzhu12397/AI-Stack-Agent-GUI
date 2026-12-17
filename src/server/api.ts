@@ -4441,7 +4441,7 @@ async function requestAgentControlApi(
   method: 'GET' | 'POST',
   body?: Record<string, unknown>,
 ): Promise<any> {
-  const baseUrl = process.env.AGENT_CONTROL_API_URL?.trim().replace(/\\/+$/, '');
+  const baseUrl = process.env.AGENT_CONTROL_API_URL?.trim().replace(/\/+$/, '');
   const platformKey = process.env.AGENT_CONTROL_PLATFORM_KEY?.trim();
   if (!baseUrl || !platformKey) {
     throw new Error('AGENT_CONTROL_API_URL and AGENT_CONTROL_PLATFORM_KEY must be configured.');
