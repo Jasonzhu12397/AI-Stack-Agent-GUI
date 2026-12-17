@@ -257,6 +257,8 @@ export type SiteNetworkPlaneKey =
   | 'pxe_provisioning'
   | 'k8s_init'
   | 'external_data'
+  | 'ovs_dpdk'
+  | 'roce_v2'
   | 'rook_ceph_external'
   | 'rook_ceph_init';
 
@@ -269,6 +271,10 @@ export interface NetworkPlaneLLD {
   gateway: string;
   mtu: number;
   interfaces: string[];
+  pci_addresses?: string[];
+  driver_binding?: 'kernel' | 'vfio-pci' | 'mlx5_core';
+  rdma?: { transport: 'RoCEv2'; gid_index: number; pfc_enabled: boolean; pfc_priority: number; ecn_enabled: boolean };
+  ovs_dpdk?: { bridge_name: string; hugepages_1g: number; cpu_cores: string };
   bandwidth?: string;
   purpose?: string;
   purpose_zh?: string;
@@ -822,19 +828,9 @@ export function createDefaultSiteNetworkLLD(): SiteNetworkLLD {
         purpose: 'Cluster API, Kube-Apiserver, etcd Raft heartbeats & chronyd NTP hierarchy',
         purpose_zh: '承载 kube-apiserver、etcd 仲裁、Cluster API Pivot 与节点 chronyd NTP 同步',
       },
-      external_data: {
-        id: 'external_data',
-        name: 'High-Throughput Workload Data / RoCEv2 Network',
-        name_zh: '业务数据平面 / OVS-DPDK / RoCEv2 高速专网',
-        vlan_id: 200,
-        cidr: '10.250.0.0/16',
-        gateway: '10.250.0.1',
-        mtu: 9000,
-        interfaces: ['ens1f0', 'ens1f1'],
-        bandwidth: '2x 200Gbps Dual-Port RoCEv2',
-        purpose: 'Kube-OVN Underlay VLAN, OVS-DPDK bridge, SR-IOV VFs & GPU Direct RDMA',
-        purpose_zh: '承载 Kube-OVN Underlay、OVS-DPDK、SR-IOV 硬件直通与 GPU RoCEv2 东西向高速流量',
-      },
+      external_data: { id: 'external_data', name: 'External Workload Data Network', name_zh: '普通业务数据平面', vlan_id: 200, cidr: '10.250.0.0/16', gateway: '10.250.0.1', mtu: 9000, interfaces: ['ens1f0', 'ens1f1'], driver_binding: 'kernel', bandwidth: 'Dedicated workload data uplink', purpose: 'Regular workload, service and tenant data traffic; separate from OVS-DPDK and RDMA fabrics', purpose_zh: '承载普通业务、服务和租户数据流量，与 OVS-DPDK、RoCEv2 专网使用独立物理网卡' },
+      ovs_dpdk: { id: 'ovs_dpdk', name: 'OVS-DPDK Userspace Switching Fabric', name_zh: 'OVS-DPDK 用户态高速交换平面', vlan_id: 202, cidr: '10.252.0.0/24', gateway: '10.252.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'vfio-pci', ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5' }, bandwidth: 'Dedicated DPDK NIC ports', purpose: 'Dedicated NICs bound to vfio-pci for OVS-DPDK userspace datapath; not shared with kernel or RDMA ports', purpose_zh: '独立网卡绑定 vfio-pci，由 OVS-DPDK 用户态转发使用，不与普通业务网或 RoCE 网卡复用' },
+      roce_v2: { id: 'roce_v2', name: 'RoCEv2 RDMA High-Speed Fabric', name_zh: 'RoCEv2 RDMA GPU 高速专网', vlan_id: 203, cidr: '10.253.0.0/24', gateway: '10.253.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'mlx5_core', rdma: { transport: 'RoCEv2', gid_index: 3, pfc_enabled: true, pfc_priority: 3, ecn_enabled: true }, bandwidth: 'Dedicated lossless RDMA fabric', purpose: 'Dedicated mlx5 RDMA ports for GPU Direct and east-west RoCEv2 traffic with PFC/ECN', purpose_zh: '独立 mlx5 RDMA 网卡承载 GPU Direct 与 RoCEv2 东西向流量，配置 PFC/ECN' },
       rook_ceph_external: {
         id: 'rook_ceph_external',
         name: 'Rook-Ceph Storage External (Public / CSI) Network',
@@ -922,7 +918,7 @@ export function parseRawSiteNetworkLld(rawContent: string, formatHint?: string):
         continue;
       }
       const planeKey = cols[0] as SiteNetworkPlaneKey;
-      if (['bmc_oob', 'pxe_provisioning', 'k8s_init', 'external_data', 'rook_ceph_external', 'rook_ceph_init'].includes(planeKey)) {
+      if (['bmc_oob', 'pxe_provisioning', 'k8s_init', 'external_data', 'ovs_dpdk', 'roce_v2', 'rook_ceph_external', 'rook_ceph_init'].includes(planeKey)) {
         parsed.planes[planeKey] = {
           vlan_id: Number(cols[1]),
           cidr: cols[2],
@@ -943,7 +939,7 @@ export function parseRawSiteNetworkLld(rawContent: string, formatHint?: string):
     if (!kv) continue;
     const key = kv[1];
     const val = kv[2].replace(/^['"]|['"]$/g, '').trim();
-    if (['bmc_oob', 'pxe_provisioning', 'k8s_init', 'external_data', 'rook_ceph_external', 'rook_ceph_init'].includes(key)) {
+    if (['bmc_oob', 'pxe_provisioning', 'k8s_init', 'external_data', 'ovs_dpdk', 'roce_v2', 'rook_ceph_external', 'rook_ceph_init'].includes(key)) {
       currentPlane = key as SiteNetworkPlaneKey;
       if (!parsed.planes[currentPlane]) parsed.planes[currentPlane] = {};
       continue;
@@ -2099,6 +2095,8 @@ export class Metal3Engine {
       'pxe_provisioning',
       'k8s_init',
       'external_data',
+      'ovs_dpdk',
+      'roce_v2',
       'rook_ceph_external',
       'rook_ceph_init',
     ];
@@ -2139,6 +2137,20 @@ export class Metal3Engine {
       }
     }
 
+    const fabricKeys: SiteNetworkPlaneKey[] = ['external_data', 'ovs_dpdk', 'roce_v2'];
+    const fabricConfigured = fabricKeys.slice(1).some((key) => nextPlanes[key].interfaces.length > 0 || (nextPlanes[key].pci_addresses || []).length > 0);
+    if (fabricConfigured) {
+      const assignedInterfaces = new Map<string, SiteNetworkPlaneKey>();
+      const assignedPci = new Map<string, SiteNetworkPlaneKey>();
+      for (const key of fabricKeys) {
+        const plane = nextPlanes[key];
+        if (!plane.interfaces.length || !(plane.pci_addresses || []).length) throw new Error(`Fabric split requires interface names and PCI BDFs for '${key}'.`);
+        for (const iface of plane.interfaces) { const normalized = iface.trim().toLowerCase(); const owner = assignedInterfaces.get(normalized); if (owner) throw new Error(`Physical interface '${iface}' is assigned to both '${owner}' and '${key}'.`); assignedInterfaces.set(normalized, key); }
+        for (const bdf of plane.pci_addresses || []) { const normalized = bdf.trim().toLowerCase(); if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`); const owner = assignedPci.get(normalized); if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`); assignedPci.set(normalized, key); }
+      }
+      if (nextPlanes.ovs_dpdk.driver_binding !== 'vfio-pci') throw new Error('OVS-DPDK interfaces must use vfio-pci driver binding.');
+      if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
+    }
     // Reject overlapping CIDRs between distinct network planes
     const ranges = planeKeys.map((k) => ({ key: k, cidr: nextPlanes[k].cidr, range: parseIpv4CidrRange(nextPlanes[k].cidr)! }));
     for (let i = 0; i < ranges.length; i++) {
@@ -2262,12 +2274,14 @@ export class Metal3Engine {
         gateway: lld.planes.external_data.gateway,
         mtu: lld.planes.external_data.mtu,
         interfaces: lld.planes.external_data.interfaces,
-        interface_name: `${lld.planes.external_data.interfaces.join(' / ')} (DPDK / RoCEv2)`,
-        bandwidth: lld.planes.external_data.bandwidth || '2x 200Gbps Dual-Port RoCEv2',
+        interface_name: `${lld.planes.external_data.interfaces.join(' / ')} (General Workload Data)`,
+        bandwidth: lld.planes.external_data.bandwidth || 'Dedicated workload data uplink',
         purpose: lld.planes.external_data.purpose,
         purpose_zh: lld.planes.external_data.purpose_zh,
-        traffic_type: `Jumbo Frames ${lld.planes.external_data.mtu} MTU, Lossless RoCEv2 / OVS-DPDK`,
+        traffic_type: `Workload data, MTU ${lld.planes.external_data.mtu}`,
       },
+      ovs_dpdk_network: { ...lld.planes.ovs_dpdk, pci_addresses: lld.planes.ovs_dpdk.pci_addresses || [] },
+      roce_v2_network: { ...lld.planes.roce_v2, pci_addresses: lld.planes.roce_v2.pci_addresses || [] },
       planes: lld.planes,
     };
   }
