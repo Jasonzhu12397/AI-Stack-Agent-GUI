@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -652,6 +653,7 @@ def reconcile_host_networks(
     | None = None,
     switch_qos_attestation: Any = None,
     switch_qos_hmac_key: str | None = None,
+    effective_uid: Callable[[], int] | None = None,
 ) -> dict[str, Any]:
     """Plan or execute the DPDK driver transition and verify all three fabrics."""
     if execution_mode not in {"plan", "execute"}:
@@ -661,6 +663,10 @@ def reconcile_host_networks(
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{5,127}", change_approval_id)
     ):
         raise HostNetworkReconcileError("HOST_NETWORK_CHANGE_APPROVAL_REQUIRED")
+    if execution_mode == "execute":
+        uid = (effective_uid or os.geteuid)()
+        if uid != 0:
+            raise HostNetworkReconcileError("HOST_NETWORK_ROOT_PRIVILEGE_REQUIRED")
     plan = _validate_profile(profile)
     nic_index = _nics(observed)
     defaults = _default_route_interfaces(runner)
