@@ -6,7 +6,20 @@ on:
       execute_real_disk_build:
         description: 'Build full container/qcow2/ISO artifacts (requires Docker + qemu-utils + xorriso)'
         required: false
-        default: 'true'
+        default: 'false'
+      target_os_build_network:
+        description: 'Docker build network used to stage Ubuntu packages'
+        type: choice
+        options:
+          - default
+          - host
+        required: false
+        default: 'default'
+      publish_release:
+        description: 'Publish the EPH ISO publicly and register it in Metal3 after a successful real build'
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main]
     paths:
@@ -125,9 +138,9 @@ jobs:
 
       - name: Build Profile 2 (Target Bare-Metal OS) & Profile 3 (KubeVirt Guest qcow2 + SBOM)
         env:
-          # CI validates the staged layout; production release builds set this to true.
-          EXECUTE_REAL_DISK_BUILD: 'false'
-          REQUIRE_REAL_OS_ARTIFACTS: 'false'
+          EXECUTE_REAL_DISK_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.execute_real_disk_build == 'true' && 'true' || 'false' }}
+          REQUIRE_REAL_OS_ARTIFACTS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.execute_real_disk_build == 'true' && 'true' || 'false' }}
+          TARGET_OS_BUILD_NETWORK: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.target_os_build_network || 'default' }}
         run: |
           bash deploy/metal3-offline/target-node-os/build-target-node-os.sh
           DISTRO=ubuntu-24.04 PROFILE=KUBEVIRT_WORKLOAD_VNF VERSION=v2.5.0 FORMAT=qcow2 \
@@ -139,7 +152,7 @@ jobs:
 
       - name: Generate & Validate Unified Release Manifest
         env:
-          REQUIRE_REAL_OS_ARTIFACTS: 'false'
+          REQUIRE_REAL_OS_ARTIFACTS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.execute_real_disk_build == 'true' && 'true' || 'false' }}
         run: |
           bash deploy/metal3-offline/scripts/generate-release-manifest.sh
           test -f dist-offline/release-manifest.json
@@ -187,7 +200,7 @@ jobs:
           retention-days: 14
 
       - name: Publish ISO as a public release asset
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.METAL3_GITHUB_TOKEN }}
         run: |
@@ -216,7 +229,7 @@ jobs:
           echo "Public OS image: ${URL:-split-assets}"
           echo "SHA256=$SHA256"
       - name: Register the published image in the Metal3 control plane
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true'
         env:
           TENCENT_SSH_KEY: ${{ secrets.TENCENT_SSH_KEY }}
           TENCENT_HOST: ${{ secrets.TENCENT_HOST }}
