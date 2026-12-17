@@ -5,6 +5,7 @@ from packages.agent_contracts.infra_networks import (
     _network,
     plan_infra_networks,
     render_sriov_node_policies,
+    role_links,
 )
 
 _PCI = "0000:3b:00.0"
@@ -190,6 +191,7 @@ def test_ovs_dpdk_vlan_is_applied_as_an_ovs_port_tag():
             cidr=None,
             ip_pools=[],
             vlan=201,
+            mtu=9000,
             ovs_dpdk={
                 "bridge_name": "br-dpdk",
                 "hugepages_1g": 2,
@@ -200,7 +202,9 @@ def test_ovs_dpdk_vlan_is_applied_as_an_ovs_port_tag():
     )
     assert network["vlan"] == 201
     assert network["ovs_dpdk"]["vlan_id"] == 201
+    assert network["ovs_dpdk"]["mtu"] == 9000
     assert render_sriov_node_policies({"networks": [network]}) == []
+    assert role_links({"networks": [network]}, "worker")["ethernets"] == []
 
 
 def test_ovs_dpdk_rejects_ip_and_default_route_configuration():
