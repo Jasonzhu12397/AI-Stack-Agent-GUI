@@ -176,7 +176,7 @@ Target Agent DaemonSet 从该 Secret 读取 \`ROCE_SWITCH_QOS_ATTESTATION_HMAC_K
 
 主机命令 Runner 不调用 Shell，只允许 Reconciler 所需的指定 `ip link`、`modprobe vfio-pci`、`ovs-vsctl`、`rdma link show` 和 `dcb pfc show` 操作。未知命令和任意 Shell 字符串一律拒绝。驱动绑定和 OVS 修改会被记录为副作用；操作失败时会尝试恢复原 PCI 驱动和网卡链路状态。
 
-RoCE 的交换机侧 QoS 门禁独立于主机检查。可在 `capi-system` Namespace 创建可选 Secret `target-agent-network-attestation`，其中 Key 为 `hmac_key`，值至少 32 字节随机数据，用于注入 `ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY`。Secret 或 Key 缺失时，交换机 QoS 证据保持未验证，`deployment_gate_ready` 必须为 false。
+RoCE 的交换机侧 QoS 门禁独立于主机检查。可在 `capi-system` Namespace 创建可选 Secret `target-agent-network-attestation`，其中 Key 为 `hmac_key`，值至少 32 字节随机数据，用于注入 `ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY`。同一 Key 必须通过各自的 Secret Store 同时提供给可信 Control Plane/网络自动化签名端和 Target Agent Secret；严禁通过任务 Payload 传输。Secret 或 Key 缺失时，交换机 QoS 证据保持未验证，`deployment_gate_ready` 必须为 false。
 
 Control Plane 必须传入 `switch_qos_attestation`，包含签名字段：`schema_version`（1）、`fabric`（`roce-v2`）、排序后的 `interfaces`、排序后的 `pci_addresses`、将接口映射到物理交换机端口的 `switch_ports`、`pfc_enabled`（`true`）、`pfc_priority`、`ecn_enabled`（`true`）、`switch_id`、`verified_at` 和 `expires_at`。`signature` 是对除 `signature` 外全部字段进行规范化 UTF-8 JSON（Key 排序，分隔符 `(",", ":")`）后计算的 HMAC-SHA256 小写十六进制值。证明必须在有效期内，且从验证时间到过期时间不能超过 24 小时。HMAC Key 不能放进任务 Payload 或 Git。
 
