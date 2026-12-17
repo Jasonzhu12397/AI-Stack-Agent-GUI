@@ -129,3 +129,5 @@ Target Agent 镜像必须包含 `iproute2`、`pciutils`、`kmod`、`rdma-core`�
 Target OS 还必须启用 `dev-hugepages.mount`（1GiB hugetlbfs），并让 `openvswitch-switch.service` 在该挂载之后启动；仅分配 sysfs HugePages 数量而没有 hugetlbfs 挂载，不视为 OVS-DPDK 就绪。
 
 DPDK 还要求 BIOS/UEFI 启用 Intel VT-d 或 AMD-Vi，并在启动参数中启用对应 IOMMU（Intel 使用 `intel_iommu=on iommu=pt`，AMD 使用 `amd_iommu=on iommu=pt`）。Target Agent 会检查 `/sys/kernel/iommu_groups`；未启用 IOMMU 或 group 包含未分配设备时，拒绝 vfio-pci 绑定。
+
+`AGENT_CONTROL_PLATFORM_KEY` 必须使用强随机值（例如 `openssl rand -hex 32`）并同时配置到 Express 与 Go 服务；Go Agent Control 在密钥未配置时会返回 HTTP 503，不能以空密钥开放平台命令接口。
