@@ -38,6 +38,8 @@ const PLANE_ORDER: SiteNetworkPlaneKey[] = [
   'pxe_provisioning',
   'k8s_init',
   'external_data',
+  'ovs_dpdk',
+  'roce_v2',
   'rook_ceph_external',
   'rook_ceph_init',
 ];
@@ -64,6 +66,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     gateway: string;
     mtu: string;
     interfaces: string;
+    pci_addresses: string;
   }>>({});
 
   const [showRawPaste, setShowRawPaste] = useState<boolean>(false);
@@ -81,7 +84,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     setSriovVlan(active.sriov_vlan_id);
     setDnsServersText((active.dns_servers || []).join(', '));
     setNtpServersText((active.ntp_servers || []).join(', '));
-    const nextDrafts: Record<string, { vlan_id: string; cidr: string; gateway: string; mtu: string; interfaces: string }> = {};
+    const nextDrafts: Record<string, { vlan_id: string; cidr: string; gateway: string; mtu: string; interfaces: string; pci_addresses: string }> = {};
     for (const key of PLANE_ORDER) {
       const plane: NetworkPlaneLLD | undefined = active.planes?.[key];
       if (plane) {
@@ -91,6 +94,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           gateway: plane.gateway,
           mtu: String(plane.mtu),
           interfaces: (plane.interfaces || []).join(', '),
+          pci_addresses: (plane.pci_addresses || []).join(', '),
         };
       }
     }
@@ -123,10 +127,8 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           cidr: d.cidr.trim(),
           gateway: d.gateway.trim(),
           mtu: Number(d.mtu),
-          interfaces: d.interfaces
-            .split(/[,|\s]+/)
-            .map((s) => s.trim())
-            .filter(Boolean),
+          interfaces: d.interfaces.split(/[,|\\s]+/).map((s) => s.trim()).filter(Boolean),
+          pci_addresses: d.pci_addresses.split(/[,|\\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
         };
       }
 
@@ -187,8 +189,8 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         setShowRawPaste(false);
         setNotice({
           type: 'success',
-          zh: `已从 ${imported.imported_format} 导入现场网络 LLD「${imported.site_name}」，所有 6 平面 VLAN/CIDR/MTU 校验通过并已生效。`,
-          en: `Imported Site Network LLD '${imported.site_name}' (${imported.imported_format}); all 6 planes validated and active.`,
+          zh: `已从 ${imported.imported_format} 导入现场网络 LLD「${imported.site_name}」，所有 8 平面 VLAN/CIDR/MTU 校验通过并已生效。`,
+          en: `Imported Site Network LLD '${imported.site_name}' (${imported.imported_format}); all 8 planes validated and active.`,
         });
         await onUpdated();
       } else {
@@ -421,7 +423,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         </div>
       )}
 
-      {/* Editable LLD Form across 6 Planes + Global CIDRs */}
+      {/* Editable LLD Form across 8 Planes + Global CIDRs */}
       <form onSubmit={handleImportForm} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
           <div>
@@ -498,6 +500,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                 <th className="py-2.5 px-3 w-40">Gateway</th>
                 <th className="py-2.5 px-3 w-24">MTU</th>
                 <th className="py-2.5 px-3">{language === 'zh' ? '物理网卡/绑定接口' : 'NIC Interfaces'}</th>
+                <th className="py-2.5 px-3">PCI BDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -582,6 +585,10 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                         className="w-full min-w-32 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
                       />
                     </td>
+                    <td className="py-2.5 px-3 min-w-48">
+                      <input type="text" value={draft.pci_addresses} onChange={(e) => setPlaneDrafts((prev) => ({ ...prev, [key]: { ...prev[key], pci_addresses: e.target.value } }))} placeholder="0000:3b:00.0, 0000:3b:00.1" className="w-full min-w-44 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none" />
+                      <div className="mt-1 text-[10px] font-mono text-slate-500">{key === 'ovs_dpdk' ? 'vfio-pci / OVS-DPDK' : key === 'roce_v2' ? 'mlx5_core / RDMA RoCEv2' : 'kernel netdevice'}</div>
+                    </td>
                   </tr>
                 );
               })}
@@ -594,8 +601,8 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
             <ShieldCheck className="w-4 h-4 text-[#00A971] shrink-0" />
             <span>
               {language === 'zh'
-                ? '提交后自动校验 6 平面 IPv4 CIDR 零重叠、VLAN (1-4094) 与 MTU (576-9216)，并同步下发至 EPH PXE、Kube-OVN Underlay 与 Target 集群模板。'
-                : 'Validates non-overlapping IPv4 CIDRs across all 6 planes, VLAN IDs (1-4094), and MTU (576-9216), then syncs to EPH PXE, Kube-OVN underlay, and cluster templates.'}
+                ? '提交后自动校验 8 平面 IPv4 CIDR 零重叠、VLAN (1-4094) 与 MTU (576-9216)，并同步下发至 EPH PXE、Kube-OVN Underlay 与 Target 集群模板。'
+                : 'Validates non-overlapping IPv4 CIDRs across all 8 planes, VLAN IDs (1-4094), and MTU (576-9216), then syncs to EPH PXE, Kube-OVN underlay, and cluster templates.'}
             </span>
           </div>
           <button
