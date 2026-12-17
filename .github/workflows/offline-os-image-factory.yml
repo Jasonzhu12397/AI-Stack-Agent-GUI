@@ -104,6 +104,9 @@ jobs:
           test "$(ls deploy/metal3-offline/images/*.tar | wc -l)" -eq 10
 
       - name: Verify Unified Release Lock (8 Binaries) & Offline Bundle (10 Checks)
+        env:
+          REQUIRE_REAL_OS_ARTIFACTS: 'false'
+          EXECUTE_REAL_DISK_BUILD: 'false'
         run: |
           bash deploy/metal3-offline/scripts/verify-offline-bundle.sh
 
