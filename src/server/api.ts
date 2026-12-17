@@ -4562,8 +4562,10 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
     if (!clusterId) {
       return res.status(409).json({
         error: {
-          code: 'TARGET_CLUSTER_SELECTION_REQUIRED',
-          message: 'A single registered Target Agent cluster is required; supply cluster_id when multiple clusters are registered.',
+          code: clusterIds.length ? 'TARGET_CLUSTER_SELECTION_REQUIRED' : 'TARGET_AGENT_CLUSTER_UNAVAILABLE',
+          message: clusterIds.length
+            ? `Multiple Target Agent clusters are registered. Enter one of these cluster IDs: ${clusterIds.join(', ')}.`
+            : 'No registered Target Agent cluster is available for host network reconciliation.',
           available_cluster_ids: clusterIds,
         },
       });
