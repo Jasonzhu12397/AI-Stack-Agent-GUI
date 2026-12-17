@@ -10,6 +10,7 @@ import pytest
 
 from apps.target_agent.host_network_reconciler import (
     HostNetworkReconcileError,
+    _validate_profile,
     _verify_switch_qos_attestation,
     reconcile_host_networks,
 )
@@ -407,3 +408,42 @@ def test_host_reconciler_rejects_execute_without_root_privilege():
             effective_uid=lambda: 10001,
         )
     assert error.value.code == "HOST_NETWORK_ROOT_PRIVILEGE_REQUIRED"
+
+
+def test_site_lld_maps_dpdk_vlan_and_mtu_to_ovs_port_config():
+    lld = {
+        "planes": {
+            "external_data": {
+                "interfaces": ["ens4f0"],
+                "pci_addresses": ["0000:04:00.0"],
+                "mtu": 9000,
+            },
+            "ovs_dpdk": {
+                "interfaces": ["ens5f0"],
+                "pci_addresses": ["0000:05:00.0"],
+                "vlan_id": 201,
+                "mtu": 9000,
+                "ovs_dpdk": {
+                    "bridge_name": "br-dpdk",
+                    "hugepages_1g": 2,
+                    "cpu_cores": "2-5",
+                },
+            },
+            "roce_v2": {
+                "interfaces": ["ens6f0"],
+                "pci_addresses": ["0000:06:00.0"],
+                "mtu": 9000,
+                "rdma": {
+                    "transport": "RoCEv2",
+                    "gid_index": 3,
+                    "pfc_enabled": True,
+                    "pfc_priority": 3,
+                    "ecn_enabled": True,
+                },
+            },
+        }
+    }
+    plan = _validate_profile(lld)
+    dpdk = next(item for item in plan["networks"] if item["role"] == "ovs-dpdk")
+    assert dpdk["ovs_dpdk"]["vlan_id"] == 201
+    assert dpdk["ovs_dpdk"]["mtu"] == 9000
