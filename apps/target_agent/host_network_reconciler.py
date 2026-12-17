@@ -191,7 +191,7 @@ def _verify_ovs_dpdk(
     )
     observed_mask = _probe(
         runner,
-        ["ovs-vsctl", "get", "Open_vSwitch", ".", "other_config:dpdk-pmd-cpu-mask"],
+        ["ovs-vsctl", "get", "Open_vSwitch", ".", "other_config:pmd-cpu-mask"],
     )
     ports = _probe(runner, ["ovs-vsctl", "list-ports", bridge])
     expected_ports = [f"dpdk{index}" for index in range(len(pci_addresses))]
@@ -267,7 +267,7 @@ def _apply_ovs_dpdk(
                 "set",
                 "Open_vSwitch",
                 ".",
-                f"other_config:dpdk-pmd-cpu-mask={mask}",
+                f"other_config:pmd-cpu-mask={mask}",
             ],
             [
                 "ovs-vsctl",
