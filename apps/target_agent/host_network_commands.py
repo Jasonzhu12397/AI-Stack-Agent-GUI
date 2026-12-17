@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from collections.abc import Callable
@@ -170,7 +171,7 @@ def run_host_network_command(
             capture_output=True,
             text=True,
             timeout=max(1, min(timeout, 300)),
-            env=dict(__import__("os").environ),
+            env=dict(os.environ),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"available": False, "error": type(exc).__name__}
