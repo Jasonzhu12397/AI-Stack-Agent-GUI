@@ -312,8 +312,28 @@ def reconcile_host_networks(
             rdma_links = _run(
                 runner, ["rdma", "link", "show"], lease_lost_event=lease_lost_event
             ).get("stdout", "")
-            if not re.search(rf"\bnetdev\s+{re.escape(port)}\b", rdma_links):
+            rdma_link = next(
+                (
+                    line
+                    for line in rdma_links.splitlines()
+                    if re.search(rf"\bnetdev\s+{re.escape(port)}\b", line)
+                ),
+                "",
+            )
+            if not rdma_link:
                 raise HostNetworkReconcileError("HOST_NETWORK_ROCE_RDMA_LINK_NOT_FOUND")
+            if not re.search(r"\bstate\s+ACTIVE\b", rdma_link):
+                raise HostNetworkReconcileError("HOST_NETWORK_ROCE_LINK_NOT_ACTIVE")
+            pfc_output = _run(
+                runner,
+                ["dcb", "pfc", "show", "dev", port],
+                lease_lost_event=lease_lost_event,
+            ).get("stdout", "").lower()
+            priority = rdma.get("pfc_priority")
+            if not isinstance(priority, int) or not re.search(
+                rf"\b{priority}:on\b", pfc_output
+            ):
+                raise HostNetworkReconcileError("HOST_NETWORK_ROCE_PFC_NOT_ENABLED")
             rdma_path = sysfs_root / "class/net" / port / "device/infiniband"
             try:
                 rdma_devices = sorted(item.name for item in rdma_path.iterdir() if item.is_dir())
