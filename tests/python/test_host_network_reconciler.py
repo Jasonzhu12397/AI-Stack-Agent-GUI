@@ -19,7 +19,7 @@ def _profile():
                 "interface": "eno1",
                 "cidr": "10.0.0.0/24",
                 "ip_pools": [{"start": "10.0.0.10", "end": "10.0.0.20"}],
-                "host_roles": ["worker"],
+                "host_roles": ["control_plane", "worker"],
             },
             {
                 "name": "workload-data",
@@ -37,6 +37,14 @@ def _profile():
                 "pci_addresses": ["0000:05:00.0"],
                 "data_plane": "dpdk",
                 "host_roles": ["worker"],
+            },
+            {
+                "name": "storage-internal",
+                "role": "storage-internal",
+                "interface": "ens7f0",
+                "cidr": "10.7.0.0/24",
+                "ip_pools": [{"start": "10.7.0.10", "end": "10.7.0.20"}],
+                "host_roles": ["storage"],
             },
             {
                 "name": "roce-v2",
