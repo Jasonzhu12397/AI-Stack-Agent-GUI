@@ -82,8 +82,8 @@ EOF
         exit 4
       }
     done
-    echo "[Target OS Builder] Building ${img_tag} offline (--network=none), K8S_VERSION=${K8S_VERSION}..."
-    docker build --network=none \
+    echo "[Target OS Builder] Building ${img_tag} with staging network=${TARGET_OS_BUILD_NETWORK}; exported image tar is offline. K8S_VERSION=${K8S_VERSION}..."
+    docker build --network="${TARGET_OS_BUILD_NETWORK}" \
       --build-arg "TARGET_ROLE=${role}" \
       --build-arg "K8S_VERSION=${K8S_VERSION}" \
       -f "${SCRIPT_DIR}/Dockerfile.target-node-os" \
