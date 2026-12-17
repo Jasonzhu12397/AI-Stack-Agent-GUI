@@ -28,7 +28,16 @@ _PCI = re.compile(
 )
 _BOND_MODE = frozenset({"active-backup", "802.3ad", "balance-rr", "balance-xor"})
 _ROLES = frozenset(
-    {"control", "data", "storage-internal", "storage-external", "sriov", "ovs-dpdk", "roce-v2", "provisioning"}
+    {
+        "control",
+        "data",
+        "storage-internal",
+        "storage-external",
+        "sriov",
+        "ovs-dpdk",
+        "roce-v2",
+        "provisioning",
+    }
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
 _MAX_NETWORKS = 64
@@ -401,9 +410,17 @@ def _network(value: Any, index: int) -> dict[str, Any]:
             raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_TRANSPORT_INVALID")
         gid_index = rdma.get("gid_index", 3)
         pfc_priority = rdma.get("pfc_priority", 3)
-        if not isinstance(gid_index, int) or isinstance(gid_index, bool) or not 0 <= gid_index <= 255:
+        if (
+            not isinstance(gid_index, int)
+            or isinstance(gid_index, bool)
+            or not 0 <= gid_index <= 255
+        ):
             raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_GID_INVALID")
-        if not isinstance(pfc_priority, int) or isinstance(pfc_priority, bool) or not 0 <= pfc_priority <= 7:
+        if (
+            not isinstance(pfc_priority, int)
+            or isinstance(pfc_priority, bool)
+            or not 0 <= pfc_priority <= 7
+        ):
             raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_PFC_PRIORITY_INVALID")
         rdma = {
             "transport": "RoCEv2",
@@ -486,7 +503,11 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         for network in networks:
             if network["role"] not in fabric_roles:
                 continue
-            ports = list(network.get("bond", {}).get("interfaces", [])) if network.get("bond") else []
+            ports = (
+                list(network.get("bond", {}).get("interfaces", []))
+                if network.get("bond")
+                else []
+            )
             if network.get("interface"):
                 ports.append(network["interface"])
             if not ports or not network["pci_addresses"]:
@@ -570,7 +591,11 @@ def role_links(plan: dict[str, Any], host_role: str) -> list[dict[str, Any]]:
             seen.add(network["interface"])
     vlans: list[dict[str, Any]] = []
     for network in plan["networks"]:
-        if host_role not in network["host_roles"] or network["role"] == "ovs-dpdk" or network.get("vlan") is None:
+        if (
+            host_role not in network["host_roles"]
+            or network["role"] == "ovs-dpdk"
+            or network.get("vlan") is None
+        ):
             continue
         base = (
             network["bond"]["name"]
