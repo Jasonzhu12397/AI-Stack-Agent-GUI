@@ -144,3 +144,5 @@ rdma link show
 dcb pfc show dev <roce-interface>
 ```
 Run the read-only Plan again afterward. The deployment gate can open only when OVS-DPDK, RoCEv2 and switch-side QoS evidence are all present.
+
+The real Target OS rootfs build needs `TARGET_OS_BUILD_NETWORK=default` or `host` to download and install Ubuntu apt packages. The resulting OCI image tar can be imported and deployed offline. A fully air-gapped build still requires a local apt mirror or staged `.deb` dependency repository, which is not implemented yet; do not describe the current builder as fully network-isolated.
