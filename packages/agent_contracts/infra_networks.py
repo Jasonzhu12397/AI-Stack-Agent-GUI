@@ -398,6 +398,13 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         data_plane = "vfio-pci"
     elif data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_INVALID")
+    expected_driver = {
+        "ovs-dpdk": "vfio-pci",
+        "roce-v2": "mlx5_core",
+    }.get(role, "kernel")
+    driver_binding = value.get("driver_binding", expected_driver)
+    if not isinstance(driver_binding, str) or driver_binding != expected_driver:
+        raise InfraNetworkError("INFRA_NETWORK_DRIVER_BINDING_INVALID")
     if role not in {"sriov", "ovs-dpdk"} and data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV")
     if role == "ovs-dpdk" and (data_plane != "vfio-pci" or not normalized_pci):
@@ -459,6 +466,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "pci_addresses": normalized_pci,
         "num_vfs": num_vfs,
         "data_plane": data_plane,
+        "driver_binding": driver_binding,
         "rdma": rdma,
         "host_roles": list(roles),
     }
