@@ -99,6 +99,194 @@ def _pci_driver(runner: Callable[..., dict[str, Any]], pci: str) -> str:
     match = re.search(r"Kernel driver in use:\s*([A-Za-z0-9_-]+)", output)
     return match.group(1) if match else ""
 
+def _cpu_mask(value: str) -> str:
+    cpus: set[int] = set()
+    for token in value.split(","):
+        parts = [int(part) for part in token.split("-")]
+        if len(parts) == 1:
+            cpus.add(parts[0])
+        elif len(parts) == 2 and parts[0] <= parts[1]:
+            cpus.update(range(parts[0], parts[1] + 1))
+        else:
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
+    if not cpus or len(cpus) != sum(
+        len(range(*([int(part) for part in token.split("-")[:1]] + [int(token.split("-")[1]) + 1] if "-" in token else [int(token), int(token) + 1])))
+        for token in value.split(",")
+    ):
+        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
+    if max(cpus) > 4095:
+        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
+    return hex(sum(1 << cpu for cpu in cpus))
+
+
+def _probe(
+    runner: Callable[..., dict[str, Any]],
+    argv: list[str],
+) -> str | None:
+    try:
+        result = runner(argv, timeout=30, max_output_bytes=_MAX_OUTPUT)
+    except (OSError, TimeoutError):
+        return None
+    if (
+        not isinstance(result, dict)
+        or result.get("available") is not True
+        or result.get("returncode") != 0
+    ):
+        return None
+    return str(result.get("stdout", "")).strip().strip('"')
+
+
+def _hugepage_count(sysfs_root: Path) -> int | None:
+    path = (
+        sysfs_root
+        / "kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"
+    )
+    try:
+        return int(path.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _verify_ovs_dpdk(
+    runner: Callable[..., dict[str, Any]],
+    sysfs_root: Path,
+    config: dict[str, Any] | None,
+    pci_addresses: list[str],
+) -> dict[str, Any]:
+    if not isinstance(config, dict):
+        return {"ready": False, "reason": "OVS_DPDK_CONFIG_REQUIRED"}
+    bridge = config.get("bridge_name")
+    hugepages = config.get("hugepages_1g")
+    cpu_cores = config.get("cpu_cores")
+    if (
+        not isinstance(bridge, str)
+        or not isinstance(hugepages, int)
+        or hugepages < 1
+        or not isinstance(cpu_cores, str)
+    ):
+        return {"ready": False, "reason": "OVS_DPDK_CONFIG_INVALID"}
+    try:
+        mask = _cpu_mask(cpu_cores)
+    except HostNetworkReconcileError:
+        return {"ready": False, "reason": "OVS_DPDK_CPUSET_INVALID"}
+    current_hugepages = _hugepage_count(sysfs_root)
+    initialized = _probe(
+        runner, ["ovs-vsctl", "get", "Open_vSwitch", ".", "dpdk_initialized"]
+    )
+    datapath = _probe(
+        runner, ["ovs-vsctl", "get", "Bridge", bridge, "datapath_type"]
+    )
+    ports = _probe(runner, ["ovs-vsctl", "list-ports", bridge])
+    expected_ports = [f"dpdk{index}" for index in range(len(pci_addresses))]
+    ports_ready = ports is not None and set(ports.splitlines()).issuperset(expected_ports)
+    devices_ready = True
+    for index, pci in enumerate(pci_addresses):
+        port = f"dpdk{index}"
+        port_type = _probe(
+            runner, ["ovs-vsctl", "get", "Interface", port, "type"]
+        )
+        devargs = _probe(
+            runner, ["ovs-vsctl", "get", "Interface", port, "options:dpdk-devargs"]
+        )
+        devices_ready = devices_ready and port_type == "dpdk" and devargs == pci
+    ready = (
+        initialized == "true"
+        and datapath == "netdev"
+        and ports_ready
+        and devices_ready
+        and current_hugepages is not None
+        and current_hugepages >= hugepages
+    )
+    return {
+        "ready": ready,
+        "bridge": bridge,
+        "datapath_type": datapath,
+        "dpdk_initialized": initialized == "true",
+        "pmd_cpu_mask": mask,
+        "requested_hugepages_1g": hugepages,
+        "observed_hugepages_1g": current_hugepages,
+        "ports": ports.splitlines() if ports is not None else [],
+        "ports_ready": ports_ready,
+        "devices_ready": devices_ready,
+    }
+
+
+def _apply_ovs_dpdk(
+    runner: Callable[..., dict[str, Any]],
+    sysfs_root: Path,
+    config: dict[str, Any],
+    pci_addresses: list[str],
+    lease_lost_event: Any,
+) -> bool:
+    bridge = config["bridge_name"]
+    hugepages = config["hugepages_1g"]
+    mask = _cpu_mask(config["cpu_cores"])
+    hugepage_file = (
+        sysfs_root
+        / "kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"
+    )
+    current = _hugepage_count(sysfs_root)
+    if current is None:
+        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
+    if current < hugepages:
+        try:
+            hugepage_file.write_text(str(hugepages), encoding="ascii")
+        except OSError as exc:
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_HUGEPAGES_ALLOCATION_FAILED"
+            ) from exc
+    _run(
+        runner,
+        ["ovs-vsctl", "set", "Open_vSwitch", ".", "other_config:dpdk-init=true"],
+        lease_lost_event=lease_lost_event,
+    )
+    _run(
+        runner,
+        [
+            "ovs-vsctl",
+            "set",
+            "Open_vSwitch",
+            ".",
+            f"other_config:dpdk-pmd-cpu-mask={mask}",
+        ],
+        lease_lost_event=lease_lost_event,
+    )
+    _run(
+        runner,
+        [
+            "ovs-vsctl",
+            "--may-exist",
+            "add-br",
+            bridge,
+            "--",
+            "set",
+            "Bridge",
+            bridge,
+            "datapath_type=netdev",
+        ],
+        lease_lost_event=lease_lost_event,
+    )
+    for index, pci in enumerate(pci_addresses):
+        port = f"dpdk{index}"
+        _run(
+            runner,
+            [
+                "ovs-vsctl",
+                "--may-exist",
+                "add-port",
+                bridge,
+                port,
+                "--",
+                "set",
+                "Interface",
+                port,
+                "type=dpdk",
+                f"options:dpdk-devargs={pci}",
+            ],
+            lease_lost_event=lease_lost_event,
+        )
+    return True
+
 
 def _validate_profile(profile: Any) -> dict[str, Any]:
     if isinstance(profile, dict) and isinstance(profile.get("planes"), dict):
