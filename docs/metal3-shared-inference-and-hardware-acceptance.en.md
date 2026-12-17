@@ -150,3 +150,14 @@ The real Target OS rootfs build needs `TARGET_OS_BUILD_NETWORK=default` or `host
 The Offline OS Image Factory validates staging on push/PR; it does not build a real Target OS disk image or publish a public release. A real rootfs build runs only when the workflow is manually dispatched with `execute_real_disk_build=true`. `publish_release` defaults to false and must be explicitly enabled only after the real build is reviewed and accepted.
 
 OVS-DPDK physical PFs are bound to `vfio-pci` by the Host Network Reconciler through host PCI/sysfs and must not be emitted as `SriovNetworkNodePolicy`. SR-IOV NodePolicies apply only to the `sriov` role, preventing the SR-IOV Operator and OVS-DPDK reconciler from competing for the same NIC.
+
+### Signed switch-side QoS attestation for RoCEv2
+
+The Target Agent does not declare a lossless RoCEv2 fabric ready based only on host-NIC PFC state. It also requires a short-lived HMAC-SHA256 attestation from the switch controller. Create the shared key in the \`capi-system\` namespace (the same key must be securely configured on the switch controller):
+
+\`\`\`bash
+kubectl -n capi-system create secret generic target-network-secrets \\
+  --from-literal=roce-switch-qos-attestation-hmac-key="$(openssl rand -hex 32)"
+\`\`\`
+
+The Target Agent DaemonSet reads this Secret as \`ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY\`. The UI Switch QoS Attestation field accepts the switch-controller-signed JSON; the API forwards it unchanged and the Target Agent verifies it locally. The attestation must include \`schema_version=1\`, \`fabric=roce-v2\`, sorted \`interfaces\`, \`pfc_enabled=true\`, \`pfc_priority\` matching the LLD, \`ecn_enabled=true\`, \`switch_id\`, timezone-aware \`verified_at\`/\`expires_at\`, and a 64-character lowercase hexadecimal \`signature\`. The signature is HMAC-SHA256 over all fields except \`signature\`, serialized with sorted JSON keys and no whitespace. Validity must not exceed 24 hours. Missing keys, invalid signatures, mismatched interfaces/priorities or expired attestations keep the deployment gate closed. Never commit the shared key to the repository.
