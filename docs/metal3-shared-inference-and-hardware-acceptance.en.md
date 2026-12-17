@@ -127,3 +127,5 @@ The Target Agent image must include `iproute2`, `pciutils`, `kmod`, `rdma-core`,
 With Docker Compose, copy `.env.example` to `.env`, set `AGENT_CONTROL_PLATFORM_KEY`, then run `docker compose --profile go up -d agent-studio-backend agent-studio-go-backend`. Compose points the Express `AGENT_CONTROL_API_URL` at the Go service container.
 
 The target OS must also enable `dev-hugepages.mount` (1GiB hugetlbfs) and order `openvswitch-switch.service` after that mount. Allocating HugePages in sysfs without the hugetlbfs mount does not qualify as OVS-DPDK readiness.
+
+DPDK also requires Intel VT-d or AMD-Vi enabled in BIOS/UEFI and the matching IOMMU kernel boot option (Intel: `intel_iommu=on iommu=pt`; AMD: `amd_iommu=on iommu=pt`). The Target Agent checks `/sys/kernel/iommu_groups` and refuses vfio-pci binding when IOMMU is unavailable or a group contains unassigned devices.
