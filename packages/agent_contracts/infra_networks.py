@@ -323,7 +323,6 @@ def _network(value: Any, index: int) -> dict[str, Any]:
     if role == "ovs-dpdk" and (
         cidr is not None
         or gateway is not None
-        or vlan is not None
         or dhcp
         or default_route
         or value.get("ip_pools")
@@ -460,6 +459,13 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         bridge_name = ovs_dpdk.get("bridge_name")
         hugepages_1g = ovs_dpdk.get("hugepages_1g")
         cpu_cores = ovs_dpdk.get("cpu_cores")
+        ovs_vlan = ovs_dpdk.get("vlan_id", vlan)
+        if ovs_vlan is not None and (
+            not isinstance(ovs_vlan, int)
+            or isinstance(ovs_vlan, bool)
+            or not 1 <= ovs_vlan <= 4094
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_VLAN_INVALID")
         if not isinstance(bridge_name, str) or not re.fullmatch(
             r"[A-Za-z0-9_.-]{1,15}", bridge_name
         ):
@@ -482,6 +488,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
             "bridge_name": bridge_name,
             "hugepages_1g": hugepages_1g,
             "cpu_cores": cpu_cores,
+            "vlan_id": ovs_vlan,
         }
     elif ovs_dpdk is not None:
         raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_CONFIG_INVALID")
