@@ -117,3 +117,9 @@ Target Agent 新增 host reconcile action：
 目标节点 OS 需要预装 Open vSwitch、DPDK、RDMA 工具和 vfio-pci 内核模块。Target Agent DaemonSet 需要访问宿主机 `/sys`、`/lib/modules` 和 `/run/openvswitch`，并具备受限的主机网络操作权限。若 OVS 服务、工具、NUMA/IOMMU 证据或交换机 QoS 证据缺失，部署门禁必须保持未就绪。
 
 当前代码提供 reconciler 和自动化测试；这不代表已经在真实网卡、交换机或物理节点上完成验收。`deployment_gate_ready` 只有在 OVS-DPDK、RoCEv2 和交换机侧 QoS 证据全部通过后才能置为 true。
+
+### Target Agent 实际调度配置
+
+Express API 通过 Go Agent Control 下发主机网络任务。部署时必须在服务端配置 `AGENT_CONTROL_API_URL`（Go API 根 URL）和 `AGENT_CONTROL_PLATFORM_KEY`；密钥只允许存在于服务端环境，不得写入浏览器配置。UI 的 Plan/Execute 分别创建只读或变更命令，执行结果通过 deployment ID 查询。Execute 还要求 `HOST_MANAGE` 权限、显式确认和变更编号。
+
+Target Agent 镜像必须包含 `iproute2`、`pciutils`、`kmod`、`rdma-core`、`ethtool` 和 OVS 客户端工具；DaemonSet 将宿主机 `/sys`、`/lib/modules`、`/run/openvswitch` 挂载给 Target Agent。宿主机 OS 必须启动 Open vSwitch 服务。缺少 Go Agent Control URL/密钥、主机挂载或 OVSDB socket 时，任务必须失败关闭，不能回退为本地模拟。
