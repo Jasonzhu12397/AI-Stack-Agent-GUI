@@ -345,10 +345,12 @@ func buildConfigDrive(plan *BootstrapPlan, callbackBase string) (string, error) 
 // bootstrapCallbackBase is the public base URL that booted hosts use to call
 // back. It must be reachable from the provisioning network.
 func bootstrapCallbackBase() string {
+	// Booted hosts must call back through the deployment's public origin. It is
+	// supplied by the operator, never inferred from a hard-coded tenant domain.
 	if value := strings.TrimSpace(os.Getenv("METAL3_BOOTSTRAP_CALLBACK_URL")); value != "" {
 		return strings.TrimSuffix(value, "/") + "/"
 	}
-	return "https://www.metal3.top/api/v1/metal3/bootstrap/"
+	return ""
 }
 
 // ReportBootstrapStatus is called by booted hosts through the token endpoint.

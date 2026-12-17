@@ -2818,7 +2818,11 @@ func (e *Engine) ReprovisionHostWithBootstrap(hostName, token, imageURL, imageSH
 	if imageURL == "" && (strings.HasPrefix(bootImage, "http://") || strings.HasPrefix(bootImage, "https://")) {
 		imageURL = bootImage
 	}
-	configDrive, err := buildConfigDrive(plan, bootstrapCallbackBase())
+	callbackBase := bootstrapCallbackBase()
+	if callbackBase == "" {
+		return nil, fmt.Errorf("METAL3_BOOTSTRAP_CALLBACK_URL is required; booted hosts cannot report status without a public callback base")
+	}
+	configDrive, err := buildConfigDrive(plan, callbackBase)
 	if err != nil {
 		return nil, fmt.Errorf("build config drive: %w", err)
 	}

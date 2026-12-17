@@ -211,6 +211,7 @@ jobs:
         env:
           TENCENT_SSH_KEY: ${{ secrets.TENCENT_SSH_KEY }}
           TENCENT_HOST: ${{ secrets.TENCENT_HOST }}
+          METAL3_PUBLIC_BASE_URL: ${{ vars.METAL3_PUBLIC_BASE_URL }}
         run: |
           test -n "$TENCENT_SSH_KEY" || { echo "TENCENT_SSH_KEY is not configured"; exit 1; }
           mkdir -p ~/.ssh
@@ -228,7 +229,11 @@ jobs:
             ARTIFACT="offline-os-image-factory-release"
           else
             echo "Registering split ISO parts for on-the-fly streaming (no disk assembly)"
-            URL="https://www.metal3.top/api/v1/metal3/os-artifacts/$NAME"
+            if [ -z "${METAL3_PUBLIC_BASE_URL:-}" ]; then
+              echo "METAL3_PUBLIC_BASE_URL repository variable is required for image registration" >&2
+              exit 1
+            fi
+            URL="${METAL3_PUBLIC_BASE_URL%/}/api/v1/metal3/os-artifacts/$NAME"
             ARTIFACT="offline-os-image-streamed-parts"
             python3 deploy/metal3-offline/scripts/write-split-iso-metadata.py \
               "$NAME" "$URL" "$SHA256" "$SIZE" "$GITHUB_RUN_ID" "$TAG" "$GITHUB_REPOSITORY" "${ISO}".part.* > /tmp/$NAME.metadata.json

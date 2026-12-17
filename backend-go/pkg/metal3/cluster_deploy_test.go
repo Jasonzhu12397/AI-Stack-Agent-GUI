@@ -169,6 +169,7 @@ func TestDirectClusterPipelineReachesReadyOnlyWithLiveEvidence(t *testing.T) {
 	t.Setenv("OMNI_KUBE_API", kubeServer.URL)
 	t.Setenv("OMNI_KUBE_CA_FILE", caFile)
 	t.Setenv("OMNI_KUBE_TOKEN", "pipeline-token")
+	t.Setenv("METAL3_BOOTSTRAP_CALLBACK_URL", "https://control-plane.example/api/v1/metal3/bootstrap/")
 
 	cluster, err := engine.StartClusterDeploy(&models.ClusterDeployRequest{
 		Name:              "direct-metal3-live-evidence",

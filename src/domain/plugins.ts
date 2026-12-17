@@ -1214,7 +1214,7 @@ export class PluginRegistry {
         name_zh: '个人微信托管与自动回复',
         category: 'DOMESTIC_APPS',
         provider: 'WECHAT_PERSONAL',
-        endpoint: 'https://www.metal3.top/api/v1/personal-wechat/inbound',
+        endpoint: '/api/v1/personal-wechat/inbound',
         auth_type: 'NONE',
         description: 'Hosts a personal WeChat account through a bridge, queues inbound messages and schedules AI replies in the owner\'s tone.',
         description_zh: '通过个人微信桥接托管账号，接收消息队列并由自动调度器生成与本人语气一致的回复。',

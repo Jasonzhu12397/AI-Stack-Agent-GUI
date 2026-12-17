@@ -48,10 +48,10 @@ func imagePublishDir() string {
 }
 
 func imagePublishBaseURL() string {
-	if value := strings.TrimSpace(os.Getenv("METAL3_PUBLIC_BASE_URL")); value != "" {
-		return strings.TrimRight(value, "/")
-	}
-	return "https://www.metal3.top"
+	// The public origin is deployment state, not a code constant. Operators may
+	// move the control plane behind a different DNS name or reverse proxy, so a
+	// baked-in tenant domain would produce unreachable Ironic image URLs.
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("METAL3_PUBLIC_BASE_URL")), "/")
 }
 
 func imagePublishPublicPath(name string) string {
@@ -67,6 +67,9 @@ func (e *Engine) StartPublishImageArtifact(runID, artifactID int64) (*ImagePubli
 	}
 	if imageFactoryToken() == "" {
 		return nil, fmt.Errorf("image publishing requires METAL3_GITHUB_TOKEN in the service environment")
+	}
+	if imagePublishBaseURL() == "" {
+		return nil, fmt.Errorf("image publishing requires METAL3_PUBLIC_BASE_URL so Ironic receives an absolute image URL")
 	}
 	job := &ImagePublishJob{
 		ID:         fmt.Sprintf("publish-%d-%d-%d", runID, artifactID, time.Now().UnixNano()),
@@ -498,14 +501,15 @@ func ServePublishedImage(w http.ResponseWriter, r *http.Request, name string) {
 }
 
 type PublishedImage struct {
-	Name        string          `json:"name"`
-	URL         string          `json:"url"`
-	SHA256      string          `json:"sha256"`
-	SizeBytes   int64           `json:"size_bytes"`
-	RunID       int64           `json:"run_id"`
-	Artifact    string          `json:"artifact"`
-	PublishedAt string          `json:"published_at"`
-	Parts       []PublishedPart `json:"parts,omitempty"`
+	Name           string          `json:"name"`
+	URL            string          `json:"url"`
+	SHA256         string          `json:"sha256"`
+	SizeBytes      int64           `json:"size_bytes"`
+	RunID          int64           `json:"run_id"`
+	Artifact       string          `json:"artifact"`
+	PublishedAt    string          `json:"published_at"`
+	Parts          []PublishedPart `json:"parts,omitempty"`
+	EmbeddedImages []string        `json:"embedded_images,omitempty"`
 }
 
 type PublishedPart struct {
