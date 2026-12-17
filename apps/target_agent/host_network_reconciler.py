@@ -518,6 +518,30 @@ def reconcile_host_networks(
     by_role = {item["role"]: item for item in plan["networks"]}
     dpdk_pci_addresses = by_role["ovs-dpdk"]["pci_addresses"]
     _validate_dpdk_iommu_groups(sysfs_root, dpdk_pci_addresses)
+    dpdk_numa_nodes = {
+        _pci_numa_node(sysfs_root, pci) for pci in dpdk_pci_addresses
+    }
+    dpdk_numa_node = (
+        next(iter(dpdk_numa_nodes))
+        if len(dpdk_numa_nodes) == 1
+        else None
+    )
+    ovs_config = by_role["ovs-dpdk"].get("ovs_dpdk")
+    if execution_mode == "execute":
+        if not isinstance(ovs_config, dict):
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CONFIG_REQUIRED")
+        if len(dpdk_numa_nodes) != 1 or dpdk_numa_node is None:
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
+        if not _validate_pmd_cpu_locality(
+            sysfs_root, dpdk_numa_node, ovs_config.get("cpu_cores", "")
+        ):
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPU_NUMA_MISMATCH")
+        if _hugepage_count(sysfs_root, dpdk_numa_node) is None:
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
+        if _probe(runner, ["ovs-vsctl", "show"]) is None:
+            raise HostNetworkReconcileError("HOST_NETWORK_OVSDB_UNAVAILABLE")
+        if _probe(runner, ["ip", "-Version"]) is None:
+            raise HostNetworkReconcileError("HOST_NETWORK_IP_TOOL_UNAVAILABLE")
     findings: list[dict[str, Any]] = []
     actions: list[dict[str, str]] = []
     side_effects = False
@@ -525,8 +549,8 @@ def reconcile_host_networks(
 
     for role, expected_driver in (
         ("data", "kernel"),
-        ("ovs-dpdk", "vfio-pci"),
         ("roce-v2", "mlx5_core"),
+        ("ovs-dpdk", "vfio-pci"),
     ):
         network = by_role[role]
         ports = _interfaces(network)
@@ -694,19 +718,6 @@ def reconcile_host_networks(
             })
 
     dpdk_network = by_role["ovs-dpdk"]
-    dpdk_pci_addresses = dpdk_network["pci_addresses"]
-    ovs_config = dpdk_network.get("ovs_dpdk")
-    dpdk_numa_nodes = {
-        _pci_numa_node(sysfs_root, pci) for pci in dpdk_pci_addresses
-    }
-    dpdk_numa_node = (
-        next(iter(dpdk_numa_nodes))
-        if len(dpdk_numa_nodes) == 1
-        else None
-    )
-    if len(dpdk_numa_nodes) != 1 or dpdk_numa_node is None:
-        if execution_mode == "execute":
-            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError(
