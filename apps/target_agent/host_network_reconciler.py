@@ -121,11 +121,17 @@ def _bind_pci_driver(
     current_driver = _pci_driver(sysfs_root, pci)
     if current_driver == driver:
         return
+    if lease_lost_event is not None and lease_lost_event.is_set():
+        raise HostNetworkReconcileError("HOST_NETWORK_COMMAND_LEASE_LOST")
     try:
         override.write_text(driver, encoding="ascii")
+        if lease_lost_event is not None and lease_lost_event.is_set():
+            raise HostNetworkReconcileError("HOST_NETWORK_COMMAND_LEASE_LOST")
         if current_driver:
             unbind = sysfs_root / "bus/pci/drivers" / current_driver / "unbind"
             unbind.write_text(pci, encoding="ascii")
+        if lease_lost_event is not None and lease_lost_event.is_set():
+            raise HostNetworkReconcileError("HOST_NETWORK_COMMAND_LEASE_LOST")
         (target_driver / "bind").write_text(pci, encoding="ascii")
     except OSError as exc:
         raise HostNetworkReconcileError("HOST_NETWORK_PCI_DRIVER_BIND_FAILED") from exc
@@ -393,6 +399,8 @@ def _apply_ovs_dpdk(
     ):
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPU_NUMA_MISMATCH")
     changed = False
+    if lease_lost_event is not None and lease_lost_event.is_set():
+        raise HostNetworkReconcileError("HOST_NETWORK_COMMAND_LEASE_LOST")
     try:
         if current < hugepages:
             hugepage_file.write_text(str(hugepages), encoding="ascii")
@@ -444,6 +452,11 @@ def _apply_ovs_dpdk(
         for command in commands:
             _run(runner, command, lease_lost_event=lease_lost_event)
             changed = True
+        if lease_lost_event is not None and lease_lost_event.is_set():
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_COMMAND_LEASE_LOST",
+                side_effects=changed,
+            )
     except (HostNetworkReconcileError, OSError) as exc:
         if isinstance(exc, HostNetworkReconcileError):
             exc.side_effects = exc.side_effects or changed
