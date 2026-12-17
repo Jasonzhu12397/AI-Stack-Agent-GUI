@@ -152,8 +152,8 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         if (!d) continue;
         planesPayload[key] = {
           vlan_id: Number(d.vlan_id),
-          cidr: d.cidr.trim(),
-          gateway: d.gateway.trim(),
+          cidr: key === 'ovs_dpdk' ? '' : d.cidr.trim(),
+          gateway: key === 'ovs_dpdk' ? '' : d.gateway.trim(),
           mtu: Number(d.mtu),
           interfaces: d.interfaces.split(/[,|\\s]+/).map((s) => s.trim()).filter(Boolean),
           pci_addresses: d.pci_addresses.split(/[,|\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
@@ -764,11 +764,16 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                         }
                         className="w-20 px-2 py-1 rounded bg-white border border-slate-200 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
                       />
+                      {key === 'ovs_dpdk' && (
+                        <div className="text-[9px] text-slate-500 mt-1">OVS Port Tag</div>
+                      )}
                     </td>
                     <td className="py-2.5 px-3">
                       <input
                         type="text"
-                        value={draft.cidr}
+                        value={key === 'ovs_dpdk' ? '' : draft.cidr}
+                        disabled={key === 'ovs_dpdk'}
+                        placeholder={key === 'ovs_dpdk' ? 'L2 only' : ''}
                         onChange={(e) =>
                           setPlaneDrafts((prev) => ({
                             ...prev,
@@ -781,7 +786,9 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                     <td className="py-2.5 px-3">
                       <input
                         type="text"
-                        value={draft.gateway}
+                        value={key === 'ovs_dpdk' ? '' : draft.gateway}
+                        disabled={key === 'ovs_dpdk'}
+                        placeholder={key === 'ovs_dpdk' ? 'Not used' : ''}
                         onChange={(e) =>
                           setPlaneDrafts((prev) => ({
                             ...prev,
