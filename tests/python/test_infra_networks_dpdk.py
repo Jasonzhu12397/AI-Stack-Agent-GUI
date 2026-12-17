@@ -49,3 +49,37 @@ def test_unknown_data_plane_is_rejected():
     with pytest.raises(InfraNetworkError) as error:
         _network(_network_payload(data_plane="userspace"), 0)
     assert error.value.args[0] == "INFRA_NETWORK_DATA_PLANE_INVALID"
+
+
+def test_ovs_dpdk_uses_a_dedicated_vfio_pci_role():
+    network = _network(
+        _network_payload(role="ovs-dpdk", data_plane="dpdk"),
+        0,
+    )
+    assert network["role"] == "ovs-dpdk"
+    assert network["data_plane"] == "vfio-pci"
+    assert render_sriov_node_policies({"networks": [network]})[0]["spec"]["deviceType"] == "vfio-pci"
+
+
+def test_rocev2_requires_rdma_metadata_and_kernel_driver():
+    network = _network(
+        _network_payload(
+            role="roce-v2",
+            rdma={
+                "transport": "RoCEv2",
+                "gid_index": 3,
+                "pfc_enabled": True,
+                "pfc_priority": 3,
+                "ecn_enabled": True,
+            },
+        ),
+        0,
+    )
+    assert network["rdma"]["transport"] == "RoCEv2"
+    assert network["data_plane"] == "netdevice"
+
+
+def test_rocev2_rejects_missing_rdma_metadata():
+    with pytest.raises(InfraNetworkError) as error:
+        _network(_network_payload(role="roce-v2"), 0)
+    assert error.value.args[0] == "INFRA_NETWORK_ROCE_V2_BINDING_REQUIRED"
