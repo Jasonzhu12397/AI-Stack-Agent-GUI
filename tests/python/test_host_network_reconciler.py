@@ -315,6 +315,7 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
     hugepages.write_text("2", encoding="ascii")
 
     profile = _profile()
+    profile["networks"][2]["vlan"] = 201
     profile["networks"][2]["ovs_dpdk"] = {
         "bridge_name": "br-dpdk",
         "hugepages_1g": 2,
@@ -345,6 +346,8 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
             if argv[1:3] == ["get", "Interface"]:
                 value = "dpdk" if argv[-1] == "type" else dpdk_pci
                 return {"available": True, "returncode": 0, "stdout": value}
+            if argv[1:3] == ["get", "Port"]:
+                return {"available": True, "returncode": 0, "stdout": "201"}
             if argv[:4] == ["dcb", "pfc", "show", "dev"]:
                 return {"available": True, "returncode": 0, "stdout": "prio-pfc 3:on"}
             if argv == ["rdma", "link", "show"]:
