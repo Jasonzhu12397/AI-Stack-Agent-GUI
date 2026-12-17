@@ -1146,7 +1146,17 @@ export class Day2LifecycleEngine {
     const lld = globalMetal3Engine.getSiteNetworkLld();
     const lldEntries = Object.entries(lld.planes || {});
     const lldPlanes = lldEntries.map(([, p]) => p);
-    const lldOk = lldPlanes.length >= 6 && lldPlanes.every((p) => p.vlan_id > 0 && Boolean(p.cidr));
+    const l3LldPlanes = lldEntries
+      .filter(([planeKey]) => planeKey !== 'ovs_dpdk')
+      .map(([, plane]) => plane);
+    const ovsL2Plane = lld.planes?.ovs_dpdk;
+    const lldOk = (
+      lldPlanes.length >= 8
+      && l3LldPlanes.every((plane) => plane.vlan_id > 0 && Boolean(plane.cidr))
+      && Boolean(ovsL2Plane?.vlan_id)
+      && !ovsL2Plane?.cidr
+      && !ovsL2Plane?.gateway
+    );
 
     const ephBundle = auditNodeFilesBundle('eph', repoRoot);
     const targetBundle = auditNodeFilesBundle('target', repoRoot);
@@ -1179,8 +1189,8 @@ export class Day2LifecycleEngine {
       },
       {
         id: 'site_network_lld',
-        name: 'Site Network LLD / System Default VLAN Isolation',
-        name_zh: '6 平面现场网络 LLD / 系统默认 VLAN 隔离配置',
+        name: 'Eight-Plane Site Network LLD with OVS-DPDK L2 Isolation',
+        name_zh: '8 平面现场网络 LLD 与 OVS-DPDK 二层隔离配置',
         passed: lldOk,
         detail: `Mode=${lld.mode} (${lld.site_name}) · ${lldPlanes.length} isolated network planes`,
         evidence: lldEntries.map(([planeKey, p]) => `${planeKey}:VLAN${p.vlan_id}`).join(', '),
