@@ -78,6 +78,11 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
   const [rawContent, setRawContent] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; zh: string; en: string } | null>(null);
+  const [hostReconcileBusy, setHostReconcileBusy] = useState<boolean>(false);
+  const [hostReconcileJob, setHostReconcileJob] = useState<any>(null);
+  const [hostReconcileError, setHostReconcileError] = useState<string>('');
+  const [targetClusterId, setTargetClusterId] = useState<string>('');
+  const [changeApprovalId, setChangeApprovalId] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -290,6 +295,58 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     }
   };
 
+  const handleHostReconcile = async (executionMode: 'plan' | 'execute') => {
+    setHostReconcileBusy(true);
+    setHostReconcileError('');
+    try {
+      const response = await safeJsonFetch('/api/v1/metal3/network/host/reconcile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          execution_mode: executionMode,
+          ...(targetClusterId.trim() ? { cluster_id: targetClusterId.trim() } : {}),
+          ...(executionMode === 'execute'
+            ? { confirm_host_changes: true, change_approval_id: changeApprovalId.trim() }
+            : {}),
+        }),
+      });
+      if (!response?.ok) {
+        throw new Error(response?.data?.error?.message || response?.data?.error?.code || 'Host network dispatch failed.');
+      }
+      const job = response.data?.data || response.data;
+      setHostReconcileJob(job);
+      setNotice({
+        type: 'success',
+        zh: `已将三平面主机网络 ${executionMode === 'plan' ? '只读检查' : '变更执行'}任务下发到 ${job.target_agent_count} 个 Target Agent。`,
+        en: `Queued three-fabric host network ${executionMode} on ${job.target_agent_count} Target Agents.`,
+      });
+    } catch (error: any) {
+      setHostReconcileError(error?.message || 'Host network dispatch failed.');
+    } finally {
+      setHostReconcileBusy(false);
+    }
+  };
+
+  const refreshHostReconcile = async () => {
+    const deploymentId = hostReconcileJob?.deployment_id;
+    if (!deploymentId) return;
+    setHostReconcileBusy(true);
+    try {
+      const response = await safeJsonFetch(
+        `/api/v1/metal3/network/host/reconcile/${encodeURIComponent(deploymentId)}`,
+      );
+      if (!response?.ok) {
+        throw new Error(response?.data?.error?.message || 'Unable to refresh Target Agent status.');
+      }
+      const status = response.data?.data || response.data;
+      setHostReconcileJob((current: any) => ({ ...current, commands: status.commands || [] }));
+    } catch (error: any) {
+      setHostReconcileError(error?.message || 'Unable to refresh Target Agent status.');
+    } finally {
+      setHostReconcileBusy(false);
+    }
+  };
+
   const isSiteLld = active?.mode === 'SITE_LLD';
 
   return (
@@ -412,6 +469,79 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           </button>
         </div>
       )}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-semibold text-slate-900">
+              {language === 'zh' ? 'Target Agent 主机网络收敛' : 'Target Agent Host Network Reconciliation'}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              {language === 'zh'
+                ? '先执行只读 Plan；Execute 会切换 DPDK 驱动并配置 OVS，必须提供变更编号。'
+                : 'Run a read-only plan first. Execute changes DPDK driver bindings and OVS configuration and requires a change ID.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleHostReconcile('plan')}
+            disabled={hostReconcileBusy || !isSiteLld}
+            className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            {hostReconcileBusy ? '...' : language === 'zh' ? '生成只读 Plan' : 'Generate Plan'}
+          </button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <input
+            value={targetClusterId}
+            onChange={(event) => setTargetClusterId(event.target.value)}
+            placeholder={language === 'zh' ? 'Target Cluster ID（多集群时填写）' : 'Target Cluster ID (when multiple clusters exist)'}
+            aria-label="Target Cluster ID"
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
+          />
+          <input
+            value={changeApprovalId}
+            onChange={(event) => setChangeApprovalId(event.target.value)}
+            placeholder={language === 'zh' ? '变更单编号，例如 CHG-2026-001' : 'Change approval ID, e.g. CHG-2026-001'}
+            aria-label="Change approval ID"
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => handleHostReconcile('execute')}
+            disabled={hostReconcileBusy || !isSiteLld || changeApprovalId.trim().length < 6}
+            className="px-3 py-2 rounded-lg border border-amber-300 text-amber-800 text-xs font-semibold disabled:opacity-40"
+          >
+            {language === 'zh' ? '确认执行主机变更' : 'Confirm Host Changes'}
+          </button>
+          <button
+            type="button"
+            onClick={refreshHostReconcile}
+            disabled={hostReconcileBusy || !hostReconcileJob?.deployment_id}
+            className="px-3 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold disabled:opacity-40"
+          >
+            {language === 'zh' ? '刷新节点状态' : 'Refresh Status'}
+          </button>
+        </div>
+        {hostReconcileError && <div className="text-xs text-rose-600">{hostReconcileError}</div>}
+        {hostReconcileJob?.deployment_id && (
+          <div className="rounded-lg bg-slate-50 p-3 space-y-2">
+            <div className="text-[11px] font-mono text-slate-600 break-all">
+              {hostReconcileJob.deployment_id}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {(hostReconcileJob.commands || []).map((command: any) => (
+                <div key={command.command_id} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono text-slate-600">{command.agent_id}</span>
+                  <span className="font-semibold text-slate-800">{command.status}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Raw Paste Drawer */}
       {showRawPaste && (
