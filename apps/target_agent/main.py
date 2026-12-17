@@ -1209,7 +1209,11 @@ def execute(
     if action == "target.network.host.reconcile":
         try:
             payload = _command_payload(command)
-            profile = payload.get("network_profile")
+            profile = (
+                payload.get("network_profile")
+                or payload.get("site_network_lld")
+                or payload.get("site_lld")
+            )
             if not isinstance(profile, dict):
                 raise HostNetworkReconcileError("HOST_NETWORK_PROFILE_REQUIRED")
             observed = collect_local_host_networks(
