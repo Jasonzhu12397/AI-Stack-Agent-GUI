@@ -7,7 +7,6 @@ after explicit maintenance approval. RoCE switch QoS remains an external gate.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -191,8 +190,6 @@ def reconcile_host_networks(
     """Plan or execute the DPDK driver transition and verify all three fabrics."""
     if execution_mode not in {"plan", "execute"}:
         raise HostNetworkReconcileError("HOST_NETWORK_EXECUTION_MODE_INVALID")
-    if execution_mode == "execute" and os.geteuid() != 0:
-        raise HostNetworkReconcileError("HOST_NETWORK_ROOT_PRIVILEGE_REQUIRED")
     if execution_mode == "execute" and (
         not isinstance(change_approval_id, str)
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{5,127}", change_approval_id)
