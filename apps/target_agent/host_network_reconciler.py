@@ -538,7 +538,12 @@ def reconcile_host_networks(
             if nic is not None and str(nic.get("pci_address") or "").lower() != pci:
                 raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_PCI_MISMATCH")
             if port in defaults:
-                raise HostNetworkReconcileError("HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_CONFLICT")
+                code = (
+                    "HOST_NETWORK_DPDK_DEFAULT_ROUTE_CONFLICT"
+                    if role == "ovs-dpdk"
+                    else "HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_CONFLICT"
+                )
+                raise HostNetworkReconcileError(code)
             if role == "data":
                 if current_driver == "vfio-pci":
                     raise HostNetworkReconcileError(
