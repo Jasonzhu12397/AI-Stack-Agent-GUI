@@ -551,6 +551,13 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                       {command.result.output.deployment_gate_ready ? 'READY' : 'BLOCKED'}
                     </div>
                   )}
+                  {command.result?.output?.ovs_dpdk?.restart_required && (
+                    <div className="text-[11px] text-amber-700">
+                      {language === 'zh'
+                        ? 'OVS-DPDK 初始化需要重启 openvswitch-switch；重启前禁止部署。'
+                        : 'OVS-DPDK initialization requires an openvswitch-switch restart; deployment remains blocked.'}
+                    </div>
+                  )}
                   {(command.result?.output?.findings || []).map((finding: any) => (
                     <div key={`${finding.role}-${finding.interface}`} className="text-[10px] text-slate-500">
                       {finding.role}: {finding.status} {finding.code ? `(${finding.code})` : ''}
