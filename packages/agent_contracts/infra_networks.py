@@ -896,7 +896,7 @@ def render_sriov_node_policies(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
     documents = []
     for network in plan["networks"]:
-        if network["role"] not in {"sriov", "ovs-dpdk"} or not network["pci_addresses"]:
+        if network["role"] != "sriov" or not network["pci_addresses"]:
             continue
         documents.append(
             {
