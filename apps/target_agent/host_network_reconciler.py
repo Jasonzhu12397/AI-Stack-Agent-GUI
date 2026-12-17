@@ -11,7 +11,7 @@ import hmac
 import json
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -512,7 +512,7 @@ def _verify_switch_qos_attestation(
         )
     except (KeyError, TypeError, ValueError):
         return {"verified": False, "reason": "SWITCH_QOS_ATTESTATION_TIME_INVALID"}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if (
         verified_at.tzinfo is None
         or expires_at.tzinfo is None
