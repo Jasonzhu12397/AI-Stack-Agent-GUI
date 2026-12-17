@@ -23,6 +23,18 @@ case "${BUILD_MODE}" in
   true|false) ;;
   *) echo "[ERROR] EXECUTE_REAL_DISK_BUILD must be true or false (got '${BUILD_MODE}')." >&2; exit 4 ;;
 esac
+TARGET_OS_BUILD_NETWORK="${TARGET_OS_BUILD_NETWORK:-default}"
+case "${TARGET_OS_BUILD_NETWORK}" in
+  default|host) ;;
+  none)
+    echo "[ERROR] TARGET_OS_BUILD_NETWORK=none is unsupported: the target OS Dockerfile installs pinned OS packages with apt. Use default or host for the connected build stage; the exported image tar remains deployable offline." >&2
+    exit 6
+    ;;
+  *)
+    echo "[ERROR] TARGET_OS_BUILD_NETWORK must be default or host (got '${TARGET_OS_BUILD_NETWORK}')." >&2
+    exit 6
+    ;;
+esac
 
 mkdir -p "${OUT_DIR}"
 RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE}" bash "${SCRIPT_DIR}/prepare-prebaked-k8s-binaries.sh"
