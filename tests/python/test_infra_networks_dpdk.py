@@ -52,15 +52,14 @@ def test_unknown_data_plane_is_rejected():
     assert error.value.args[0] == "INFRA_NETWORK_DATA_PLANE_INVALID"
 
 
-def test_ovs_dpdk_uses_a_dedicated_vfio_pci_role():
+def test_ovs_dpdk_uses_host_reconciler_not_sriov_node_policy():
     network = _network(
         _network_payload(role="ovs-dpdk", data_plane="dpdk"),
         0,
     )
     assert network["role"] == "ovs-dpdk"
     assert network["data_plane"] == "vfio-pci"
-    policy = render_sriov_node_policies({"networks": [network]})[0]
-    assert policy["spec"]["deviceType"] == "vfio-pci"
+    assert render_sriov_node_policies({"networks": [network]}) == []
 
 
 def test_rocev2_requires_rdma_metadata_and_kernel_driver():
