@@ -1752,3 +1752,77 @@ test('Site Network LLD separates workload, OVS-DPDK and RoCEv2 NIC/PCI assignmen
   );
   globalMetal3Engine.reset();
 });
+
+
+test('Metal3 Site LLD: OVS-DPDK is L2-only and retains VLAN/MTU on its dedicated NIC', () => {
+  try {
+    const imported = globalMetal3Engine.importSiteNetworkLld({
+      site_name: 'three-fabric-l2-test',
+      planes: {
+        external_data: {
+          vlan_id: 200,
+          cidr: '10.250.0.0/16',
+          gateway: '10.250.0.1',
+          mtu: 9000,
+          interfaces: ['ens4f0'],
+          pci_addresses: ['0000:04:00.0'],
+          driver_binding: 'kernel',
+        },
+        ovs_dpdk: {
+          vlan_id: 202,
+          cidr: '',
+          gateway: '',
+          mtu: 9000,
+          interfaces: ['ens5f0'],
+          pci_addresses: ['0000:05:00.0'],
+          driver_binding: 'vfio-pci',
+          ovs_dpdk: {
+            bridge_name: 'br-dpdk',
+            hugepages_1g: 4,
+            cpu_cores: '2-5',
+          },
+        },
+        roce_v2: {
+          vlan_id: 203,
+          cidr: '10.253.0.0/24',
+          gateway: '10.253.0.1',
+          mtu: 9000,
+          interfaces: ['ens6f0'],
+          pci_addresses: ['0000:06:00.0'],
+          driver_binding: 'mlx5_core',
+          rdma: {
+            transport: 'RoCEv2',
+            gid_index: 3,
+            pfc_enabled: true,
+            pfc_priority: 3,
+            ecn_enabled: true,
+          },
+        },
+      },
+    });
+    assert.equal(imported.planes.ovs_dpdk.cidr, '');
+    assert.equal(imported.planes.ovs_dpdk.gateway, '');
+    assert.equal(imported.planes.ovs_dpdk.vlan_id, 202);
+    assert.equal(imported.planes.ovs_dpdk.mtu, 9000);
+  } finally {
+    globalMetal3Engine.resetSiteNetworkLld();
+  }
+});
+
+test('Metal3 Site LLD: reject CIDR and gateway on OVS-DPDK', () => {
+  try {
+    assert.throws(
+      () => globalMetal3Engine.importSiteNetworkLld({
+        site_name: 'invalid-dpdk-l3-test',
+        planes: {
+          ovs_dpdk: {
+            cidr: '10.252.0.0/24',
+          },
+        },
+      }),
+      /OVS-DPDK is an L2-only fabric/,
+    );
+  } finally {
+    globalMetal3Engine.resetSiteNetworkLld();
+  }
+});
