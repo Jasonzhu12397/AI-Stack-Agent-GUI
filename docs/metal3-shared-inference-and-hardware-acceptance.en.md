@@ -1,0 +1,97 @@
+# Metal3 Shared Inference and Hardware Acceptance Contract
+
+## Architecture decision
+
+EPH-Agent and Target-Agent are infrastructure execution workers, not independent model clients. Model inference belongs to the shared Control Plane:
+
+- The Control Plane owns provider routing, provider API keys, model credentials, token budgets, retries, inference policy and audit records.
+- Agents submit observations, evidence and task results to the Control Plane.
+- The Control Plane returns typed, schema-validated instructions with explicit capabilities and preconditions.
+- Agents execute only work authorized for their registered identity and active lease.
+- Agents must never call model providers directly or receive provider API keys/tokens.
+
+### Agent credentials
+
+“No model API key on Agents” does not mean anonymous Agents.
+
+| Credential | Where it lives | Purpose |
+|---|---|---|
+| Model-provider API key | Control Plane secret store only | Provider inference |
+| Agent mTLS certificate/key | Individual EPH/Target worker | Authenticate to Control Plane |
+| Short-lived work lease | Active task runtime | Authorize claim/renewal/result operations |
+| Kubernetes ServiceAccount token | Target Agent pod, projected | Scoped Kubernetes API access, not inference |
+| BMC/Ironic/registry credentials | Secret manager or scoped runtime mount | Infrastructure operations only |
+
+The primary transport uses `AGENT_CONTROL_URL` over HTTPS with `AGENT_TLS_CA_FILE`, `AGENT_TLS_CERT_FILE` and `AGENT_TLS_KEY_FILE`. Python Agent transport must not require model-provider API keys.
+
+## Metal3 is independent from Omni
+
+Omni is a separate optional deployment integration. It is not a prerequisite for Metal3 and does not implement the Metal3 lifecycle.
+
+The intended Metal3 lifecycle is:
+
+1. Boot EPH into its RAM-backed OS and bootstrap its single-node Kubernetes control plane.
+2. Prepare the local offline clusterctl repository from the selected Release Lock.
+3. Configure the shared Agent Control endpoint and validate EPH/Target mTLS identities and source kubeconfigs.
+4. Install CAPI, kubeadm bootstrap/control-plane, CAPM3, IPAM, Ironic and BMO; wait for controllers and CRDs.
+5. Start Agents only after prerequisites are healthy.
+6. EPH-Agent inventories/prepares BMH resources; CAPI/CAPM3 provisions the Target control plane and workers on the pre-baked Target OS.
+7. Target-Agent obtains the CAPI-generated Target kubeconfig Secret and performs guarded `clusterctl move`.
+8. Verify Cluster/Metal3Machine/BMH/Node identity continuity, reconcile ownership, run Target postflight, and clean up EPH only after all Target gates pass.
+
+Applying manifests is not deployment success. Require controller readiness, Agent readiness, Target control-plane/worker readiness and post-pivot identity checks.
+
+## Bootstrap Secret contract
+
+Preflight must fail closed if required Secrets are missing and must never print Secret values.
+
+| Namespace/Secret | Required keys |
+|---|---|
+| `metal3-system/eph-agent-identity` | `agent_id`, `installation_id` |
+| `metal3-system/eph-agent-mtls` | `ca.crt`, `tls.crt`, `tls.key` |
+| `metal3-system/eph-agent-kubeconfig` | `eph-admin.conf` |
+| `capi-system/target-agent-identity` | `agent_id`, `installation_id`, `cluster_id` |
+| `capi-system/target-agent-mtls` | `ca.crt`, `tls.crt`, `tls.key` |
+| `capi-system/target-agent-source-kubeconfig` | `eph-admin.conf` |
+
+The Target kubeconfig is not the EPH source kubeconfig. At pivot time, Target-Agent reads the CAPI-generated `<cluster-name>-kubeconfig` Secret from the Cluster namespace; the standard data key is `value`. Write it with mode `0600` into memory-backed temporary storage. If absent or invalid, block pivot; never fall back to EPH in-cluster credentials.
+
+Only `AGENT_CONTROL_URL` over HTTPS/mTLS is allowed for shared inference. Never add provider keys, model tokens or provider environment variables to Agent Secrets or Pod manifests.
+
+## Runtime contract
+
+1. Control Plane creates a deployment workflow and invokes its inference gateway.
+2. Gateway selects the configured model using Control Plane credentials.
+3. Control Plane converts the plan into typed EPH/Target tasks with capabilities, preconditions, deadlines and approval requirements.
+4. EPH-Agent authenticates, claims a task, validates lease/capability, executes and reports evidence.
+5. Control Plane evaluates EPH evidence and schedules the next phase.
+6. Target-Agent authenticates with its own identity and performs authorized CAPI/Metal3/network/NTP/storage/KubeVirt work.
+7. Control Plane accepts independent postflight evidence before marking completion.
+8. Retry, rollback, lease expiry, leadership change and handoff must be persisted and idempotent.
+
+When Control Plane inference is unavailable, Agents must not fall back to local model inference. They stop claiming work, preserve checkpoints and report connectivity failure.
+
+## Repository review notes
+
+The contract is not yet hardware-accepted. Python mTLS Agent transport and manifests are the intended active path; legacy Go Agent/bearer-enrollment paths must not be packaged as active deployment Agents. Installer readiness checks, Secret preflight and Target kubeconfig boundary tests are useful safeguards, but they do not prove complete CAPI provisioning, BMH lifecycle, pivot, OS boot or physical acceptance. Re-check current code and CI before treating any historical review note as still current.
+
+## Mandatory acceptance gates
+
+| Gate | Evidence |
+|---|---|
+| Shared inference | No provider secrets in Agent images; correlated Control Plane inference/task records |
+| Agent identity | Unique identities, cluster/role binding, rotation and revocation |
+| Task protocol | Claim, lease renewal, cancellation, checkpoint, replay protection, timeout, duplicate delivery and idempotent result tests |
+| EPH bootstrap | Bootable Live ISO, RAM-root, preinstalled kubeadm/kubelet/containerd/CNI, healthy control plane |
+| Metal3 control stack | Ironic, BMO, CAPM3, IPAM, CRDs, webhooks, certificates, image serving and BMH reconciliation |
+| BMH lifecycle | Discovery, inspection, cleaning, image deployment, provisioning, deprovisioning and recovery |
+| CAPI lifecycle | Target creation, control-plane/worker readiness and supported version skew |
+| Pivot | Backup, clusterctl move, inventory reconciliation, ownership transfer, EPH cleanup and rollback |
+| Target operations | NTP, Multus, OVS/Kube-OVN, SR-IOV/DPDK, storage and KubeVirt readiness |
+| Image factory | Real ISO/QCOW2, checksum verification, SBOM, signature/provenance and boot test |
+| Recovery | Power loss, BMC timeout, registry failure, partial pivot, API outage, expired lease and worker replacement |
+| Hardware | Sushy-tools E2E followed by at least one physical BMC-managed server, with retained evidence |
+
+## Version policy
+
+EPH, Target bare-metal and KubeVirt Target node images must derive from one authoritative Release Lock. It pins Kubernetes binaries/runtime, CAPI, CAPM3, IPAM, BMO, Ironic and all OCI digests. A version string or UI default change is not an upgrade. Keep the workflow in PARTIAL / SIMULATION until lock, manifests, images, checksums, OS builds and boot/integration evidence agree.
