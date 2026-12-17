@@ -305,6 +305,11 @@ def _preflight_ovs_dpdk(
                 raise HostNetworkReconcileError(
                     "HOST_NETWORK_OVS_DPDK_EXISTING_VLAN_CONFLICT"
                 )
+        mtu = _probe(runner, ["ovs-vsctl", "get", "Interface", port, "mtu_request"])
+        if mtu != str(config.get("mtu", 1500)):
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_EXISTING_MTU_CONFLICT"
+            )
         existing_ports.add(port)
     return bridge_exists, existing_ports
 
@@ -363,11 +368,14 @@ def _verify_ovs_dpdk(
         if vlan_id is not None:
             tag = _probe(runner, ["ovs-vsctl", "get", "Port", port, "tag"])
             tag_ready = tag == str(vlan_id)
+        mtu = _probe(runner, ["ovs-vsctl", "get", "Interface", port, "mtu_request"])
+        mtu_ready = mtu == str(config.get("mtu", 1500))
         devices_ready = (
             devices_ready
             and port_type == "dpdk"
             and devargs == pci
             and tag_ready
+            and mtu_ready
         )
     ready = (
         initialized == "true"
@@ -476,6 +484,15 @@ def _apply_ovs_dpdk(
                 commands.append(
                     ["ovs-vsctl", "set", "Port", port, f"tag={vlan_id}"]
                 )
+            commands.append(
+                [
+                    "ovs-vsctl",
+                    "set",
+                    "Interface",
+                    port,
+                    f"mtu_request={config.get('mtu', 1500)}",
+                ]
+            )
         for command in commands:
             _run(runner, command, lease_lost_event=lease_lost_event)
             changed = True
@@ -580,6 +597,7 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
                 ovs_config = dict(ovs_config)
                 if plane.get("vlan_id") is not None:
                     ovs_config["vlan_id"] = plane["vlan_id"]
+                ovs_config["mtu"] = plane.get("mtu", 1500)
             networks.append({
                 "name": plane_key,
                 "role": role,
