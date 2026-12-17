@@ -475,6 +475,7 @@ def _verify_switch_qos_attestation(
     attestation: Any,
     key: str | None,
     interfaces: list[str],
+    pci_addresses: list[str],
     pfc_priority: int,
 ) -> dict[str, Any]:
     """Verify a short-lived HMAC attestation emitted by the trusted switch controller."""
@@ -496,6 +497,13 @@ def _verify_switch_qos_attestation(
         attestation.get("schema_version") != 1
         or attestation.get("fabric") != "roce-v2"
         or attestation.get("interfaces") != sorted(interfaces)
+        or attestation.get("pci_addresses") != sorted(pci_addresses)
+        or not isinstance(attestation.get("switch_ports"), dict)
+        or set(attestation["switch_ports"]) != set(interfaces)
+        or any(
+            not isinstance(port, str) or not port
+            for port in attestation["switch_ports"].values()
+        )
         or attestation.get("pfc_enabled") is not True
         or attestation.get("pfc_priority") != pfc_priority
         or attestation.get("ecn_enabled") is not True
@@ -959,6 +967,7 @@ def reconcile_host_networks(
             switch_qos_attestation,
             switch_qos_hmac_key,
             roce_interfaces,
+            by_role["roce-v2"]["pci_addresses"],
             roce.get("pfc_priority", -1),
         )
         if switch_qos_required
