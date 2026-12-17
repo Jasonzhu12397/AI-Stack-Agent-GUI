@@ -965,6 +965,11 @@ def reconcile_host_networks(
         else {"verified": True, "reason": None}
     )
     switch_qos_verified = switch_qos_evidence["verified"]
+    pending_driver_actions = [
+        action
+        for action in actions
+        if _pci_driver(sysfs_root, action["pci_address"]) != action["to_driver"]
+    ]
     return {
         "network_contract_version": NETWORK_SPEC_VERSION,
         "fabric_assignments": [
@@ -980,12 +985,13 @@ def reconcile_host_networks(
         ],
         "findings": findings,
         "planned_driver_actions": actions,
+        "pending_driver_actions": pending_driver_actions,
         "ovs_dpdk": ovs_evidence,
         "switch_qos_attestation_required": switch_qos_required,
         "switch_qos_verified": switch_qos_verified,
         "switch_qos_evidence": switch_qos_evidence,
         "deployment_gate_ready": (
-            not actions
+            not pending_driver_actions
             and all(item["status"] == "pass" for item in findings)
             and ovs_evidence["ready"]
             and (not switch_qos_required or switch_qos_verified)
