@@ -24,6 +24,10 @@ def test_read_only_host_network_commands_are_allowed_without_mutation_flag():
         ["ovs-vsctl", "show"],
         allow_mutations=False,
     ) is False
+    assert validate_host_network_command(
+        ["ovs-vsctl", "get", "Port", "dpdk0", "tag"],
+        allow_mutations=False,
+    ) is False
 
 
 @pytest.mark.parametrize(
@@ -31,6 +35,7 @@ def test_read_only_host_network_commands_are_allowed_without_mutation_flag():
     [
         ["modprobe", "vfio-pci"],
         ["ip", "link", "set", "dev", "ens5f0", "down"],
+        ["ovs-vsctl", "set", "Port", "dpdk0", "tag=201"],
         [
             "ovs-vsctl",
             "--may-exist",
