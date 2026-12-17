@@ -237,6 +237,8 @@ def _signed_switch_attestation(key, **overrides):
         "schema_version": 1,
         "fabric": "roce-v2",
         "interfaces": ["ens6f0"],
+        "pci_addresses": ["0000:06:00.0"],
+        "switch_ports": {"ens6f0": "leaf-01/Ethernet1/1"},
         "pfc_enabled": True,
         "pfc_priority": 3,
         "ecn_enabled": True,
@@ -256,6 +258,7 @@ def test_switch_qos_attestation_requires_valid_signature_and_matching_fabric():
         _signed_switch_attestation(key),
         key,
         ["ens6f0"],
+        ["0000:06:00.0"],
         3,
     )
     assert evidence["verified"] is True
@@ -266,7 +269,9 @@ def test_switch_qos_attestation_rejects_tampered_or_wrong_priority():
     key = "test-switch-attestation-key-with-at-least-32-bytes"
     attestation = _signed_switch_attestation(key)
     attestation["pfc_priority"] = 4
-    evidence = _verify_switch_qos_attestation(attestation, key, ["ens6f0"], 3)
+    evidence = _verify_switch_qos_attestation(
+        attestation, key, ["ens6f0"], ["0000:06:00.0"], 3
+    )
     assert evidence == {
         "verified": False,
         "reason": "SWITCH_QOS_SIGNATURE_MISMATCH",
