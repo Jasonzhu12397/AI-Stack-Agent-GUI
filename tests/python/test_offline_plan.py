@@ -124,6 +124,23 @@ def test_offline_plan_classifies_config_and_emits_manual_action(tmp_path, capsys
     assert classify_error_code("BMC_POWER_STATE_UNKNOWN") == "HARDWARE"
 
 
+def test_offline_plan_classifies_permission_exception(tmp_path):
+    plan = _write_plan(tmp_path / "plan.json", [{"action": "target.kubevirt.deploy"}])
+
+    def execute(_command: dict, _lease):
+        raise PermissionError("kubeconfig is not readable")
+
+    with pytest.raises(OfflinePlanError) as raised:
+        run_offline_plan(
+            load_offline_plan(str(plan), "target"),
+            "target",
+            execute,
+            state_path=tmp_path / "state.json",
+        )
+    assert raised.value.category == "PERMISSION"
+    assert raised.value.code == "OFFLINE_UNHANDLED_EXCEPTION"
+
+
 def test_offline_plan_rejects_role_mismatch(tmp_path):
     plan = _write_plan(tmp_path / "plan.json", [{"action": "eph.preflight"}])
     document = json.loads(plan.read_text())

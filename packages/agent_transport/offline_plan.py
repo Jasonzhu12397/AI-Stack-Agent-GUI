@@ -99,7 +99,6 @@ _HARDWARE_MARKERS = (
     "REDFISH",
     "IPMI",
     "PXE",
-    "DISK",
     "KVM",
     "/DEV/KVM",
     "IOMMU",
@@ -140,12 +139,12 @@ def classify_error_code(error_code: str, detail: str = "") -> str:
 
 
 def _classify_exception(exc: BaseException) -> str:
+    if isinstance(exc, PermissionError):
+        return "PERMISSION"
     if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
         return "NETWORK"
     if isinstance(exc, (ValueError, KeyError, TypeError, AttributeError)):
         return "CONFIG"
-    if isinstance(exc, PermissionError):
-        return "PERMISSION"
     return classify_error_code(type(exc).__name__, str(exc))
 
 
