@@ -316,6 +316,7 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
 
     profile = _profile()
     profile["networks"][2]["vlan"] = 201
+    profile["networks"][2]["mtu"] = 9000
     profile["networks"][2]["ovs_dpdk"] = {
         "bridge_name": "br-dpdk",
         "hugepages_1g": 2,
@@ -344,7 +345,11 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
             if argv[1:3] == ["list-ports", "br-dpdk"]:
                 return {"available": True, "returncode": 0, "stdout": "dpdk0"}
             if argv[1:3] == ["get", "Interface"]:
-                value = "dpdk" if argv[-1] == "type" else dpdk_pci
+                value = {
+                    "type": "dpdk",
+                    "options:dpdk-devargs": dpdk_pci,
+                    "mtu_request": "9000",
+                }[argv[-1]]
                 return {"available": True, "returncode": 0, "stdout": value}
             if argv[1:3] == ["get", "Port"]:
                 return {"available": True, "returncode": 0, "stdout": "201"}
