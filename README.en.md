@@ -83,3 +83,12 @@ Kubernetes, CAPI, CAPM3, IPAM, BMO and Ironic must be managed through a compatib
 - Enforce least privilege, mTLS identity, bounded requests, idempotency and auditable state transitions.
 - Keep source code and comments in English.
 - Never reintroduce Django or describe simulated paths as production-ready.
+
+## Documentation index
+
+- [Full documentation index — Chinese](docs/README.md) · [English](docs/README.en.md)
+- [Current implementation status — Chinese](docs/current-implementation-status.zh-CN.md) · [English](docs/current-implementation-status.en.md)
+- [Metal3 release management — Chinese](docs/metal3-release-management.zh-CN.md) · [English](docs/metal3-release-management.en.md)
+- [Shared inference and hardware acceptance — Chinese](docs/metal3-shared-inference-and-hardware-acceptance.zh-CN.md) · [English](docs/metal3-shared-inference-and-hardware-acceptance.en.md)
+- [OAuth setup — Chinese](docs/integrations/oauth-setup.zh-CN.md) · [English](docs/integrations/oauth-setup.en.md)
+- [Security threat model — Chinese](docs/threat-model.zh-CN.md) · [English](docs/threat-model.en.md)
