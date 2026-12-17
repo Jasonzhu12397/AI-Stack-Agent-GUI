@@ -83,3 +83,12 @@ Kubernetes、CAPI、CAPM3、IPAM、BMO、Ironic 必须通过兼容性目录和 R
 - 执行最小权限、mTLS 身份、请求大小限制、幂等键和审计状态流转。
 - 源代码和代码注释统一使用英文。
 - 不得重新引入 Django，不得把模拟实现描述为生产就绪。
+
+## 文档中心
+
+- [完整文档索引（中文）](docs/README.md) · [English index](docs/README.en.md)
+- [当前实现状态](docs/current-implementation-status.zh-CN.md) · [Current implementation status](docs/current-implementation-status.en.md)
+- [Metal3 Release 管理（中文）](docs/metal3-release-management.zh-CN.md) · [English](docs/metal3-release-management.en.md)
+- [共享推理与硬件验收（中文）](docs/metal3-shared-inference-and-hardware-acceptance.zh-CN.md) · [English](docs/metal3-shared-inference-and-hardware-acceptance.en.md)
+- [OAuth 配置（中文）](docs/integrations/oauth-setup.zh-CN.md) · [English](docs/integrations/oauth-setup.en.md)
+- [安全威胁模型（中文）](docs/threat-model.zh-CN.md) · [English](docs/threat-model.en.md)
