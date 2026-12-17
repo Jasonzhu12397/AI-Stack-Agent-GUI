@@ -274,7 +274,13 @@ export interface NetworkPlaneLLD {
   pci_addresses?: string[];
   driver_binding?: 'kernel' | 'vfio-pci' | 'mlx5_core';
   rdma?: { transport: 'RoCEv2'; gid_index: number; pfc_enabled: boolean; pfc_priority: number; ecn_enabled: boolean };
-  ovs_dpdk?: { bridge_name: string; hugepages_1g: number; cpu_cores: string };
+  ovs_dpdk?: {
+    bridge_name: string;
+    hugepages_1g: number;
+    cpu_cores: string;
+    vlan_id?: number;
+    mtu?: number;
+  };
   bandwidth?: string;
   purpose?: string;
   purpose_zh?: string;
@@ -829,7 +835,7 @@ export function createDefaultSiteNetworkLLD(): SiteNetworkLLD {
         purpose_zh: '承载 kube-apiserver、etcd 仲裁、Cluster API Pivot 与节点 chronyd NTP 同步',
       },
       external_data: { id: 'external_data', name: 'External Workload Data Network', name_zh: '普通业务数据平面', vlan_id: 200, cidr: '10.250.0.0/16', gateway: '10.250.0.1', mtu: 9000, interfaces: ['ens1f0', 'ens1f1'], driver_binding: 'kernel', bandwidth: 'Dedicated workload data uplink', purpose: 'Regular workload, service and tenant data traffic; separate from OVS-DPDK and RDMA fabrics', purpose_zh: '承载普通业务、服务和租户数据流量，与 OVS-DPDK、RoCEv2 专网使用独立物理网卡' },
-      ovs_dpdk: { id: 'ovs_dpdk', name: 'OVS-DPDK Userspace Switching Fabric', name_zh: 'OVS-DPDK 用户态高速交换平面', vlan_id: 202, cidr: '10.252.0.0/24', gateway: '10.252.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'vfio-pci', ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5' }, bandwidth: 'Dedicated DPDK NIC ports', purpose: 'Dedicated NICs bound to vfio-pci for OVS-DPDK userspace datapath; not shared with kernel or RDMA ports', purpose_zh: '独立网卡绑定 vfio-pci，由 OVS-DPDK 用户态转发使用，不与普通业务网或 RoCE 网卡复用' },
+      ovs_dpdk: { id: 'ovs_dpdk', name: 'OVS-DPDK Userspace Switching Fabric', name_zh: 'OVS-DPDK 用户态高速交换平面', vlan_id: 202, cidr: '', gateway: '', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'vfio-pci', ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5', vlan_id: 202, mtu: 9000 }, bandwidth: 'Dedicated DPDK NIC ports', purpose: 'Dedicated NICs bound to vfio-pci for OVS-DPDK userspace datapath; not shared with kernel or RDMA ports', purpose_zh: '独立网卡绑定 vfio-pci，由 OVS-DPDK 用户态转发使用，不与普通业务网或 RoCE 网卡复用' },
       roce_v2: { id: 'roce_v2', name: 'RoCEv2 RDMA High-Speed Fabric', name_zh: 'RoCEv2 RDMA GPU 高速专网', vlan_id: 203, cidr: '10.253.0.0/24', gateway: '10.253.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'mlx5_core', rdma: { transport: 'RoCEv2', gid_index: 3, pfc_enabled: true, pfc_priority: 3, ecn_enabled: true }, bandwidth: 'Dedicated lossless RDMA fabric', purpose: 'Dedicated mlx5 RDMA ports for GPU Direct and east-west RoCEv2 traffic with PFC/ECN', purpose_zh: '独立 mlx5 RDMA 网卡承载 GPU Direct 与 RoCEv2 东西向流量，配置 PFC/ECN' },
       rook_ceph_external: {
         id: 'rook_ceph_external',
@@ -2114,17 +2120,25 @@ export class Metal3Engine {
       }
       if (override.cidr !== undefined) {
         const cidrStr = String(override.cidr).trim();
-        if (!parseIpv4CidrRange(cidrStr)) {
-          throw new Error(`Invalid IPv4 CIDR '${cidrStr}' for plane '${key}'.`);
+        if (key === 'ovs_dpdk' && !cidrStr) {
+          nextPlanes[key].cidr = '';
+        } else {
+          if (!parseIpv4CidrRange(cidrStr)) {
+            throw new Error(`Invalid IPv4 CIDR '${cidrStr}' for plane '${key}'.`);
+          }
+          nextPlanes[key].cidr = cidrStr;
         }
-        nextPlanes[key].cidr = cidrStr;
       }
       if (override.gateway !== undefined) {
         const gwStr = String(override.gateway).trim();
-        if (!isValidIpv4(gwStr)) {
-          throw new Error(`Invalid gateway IPv4 address '${gwStr}' for plane '${key}'.`);
+        if (key === 'ovs_dpdk' && !gwStr) {
+          nextPlanes[key].gateway = '';
+        } else {
+          if (!isValidIpv4(gwStr)) {
+            throw new Error(`Invalid gateway IPv4 address '${gwStr}' for plane '${key}'.`);
+          }
+          nextPlanes[key].gateway = gwStr;
         }
-        nextPlanes[key].gateway = gwStr;
       }
       if (override.mtu !== undefined) {
         const mtu = Number(override.mtu);
@@ -2155,7 +2169,13 @@ export class Metal3Engine {
       if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
     }
     // Reject overlapping CIDRs between distinct network planes
-    const ranges = planeKeys.map((k) => ({ key: k, cidr: nextPlanes[k].cidr, range: parseIpv4CidrRange(nextPlanes[k].cidr)! }));
+    const ranges = planeKeys
+      .filter((key) => key !== 'ovs_dpdk')
+      .map((key) => ({
+        key,
+        cidr: nextPlanes[key].cidr,
+        range: parseIpv4CidrRange(nextPlanes[key].cidr)!,
+      }));
     for (let i = 0; i < ranges.length; i++) {
       for (let j = i + 1; j < ranges.length; j++) {
         const a = ranges[i];
