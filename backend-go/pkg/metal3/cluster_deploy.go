@@ -269,8 +269,12 @@ func (e *Engine) StartClusterDeploy(req *models.ClusterDeployRequest) (*models.T
 	normalized.ImageURL = imageURL
 	normalized.ImageSHA256 = imageSHA
 	normalized.CNI = cni
+	// Return an immutable snapshot of the initial state. The deployment goroutine
+	// owns the stored object and may move it to FAILED before the caller reads the
+	// fields; returning that shared pointer made the API response depend on a race.
+	initial := *cluster
 	go e.runClusterDeploy(clusterID, normalized, hostNames, imageURL, imageSHA, version)
-	return cluster, nil
+	return &initial, nil
 }
 
 func isSupportedClusterVersion(version string) bool {

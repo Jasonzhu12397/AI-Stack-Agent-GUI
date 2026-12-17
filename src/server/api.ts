@@ -4143,7 +4143,7 @@ apiRouter.get('/metal3/agents/pod-daemons', async (_req: Request, res: Response)
   const describe = (role: 'eph' | 'target') => {
     const agent = agents.find((item) => String(item.role || '').toLowerCase() === role);
     if (!agent) {
-      return { agent_id: '', pod_name: '', namespace: '', node_name: '', role: role.toUpperCase(), status: 'OFFLINE', current_phase: 'UNREGISTERED', is_pivot_completed: null, agent_kind: 'AGENT_CONTROL_REGISTERED', pod_execution_mode: 'UNKNOWN', capabilities: [], last_heartbeat: '' };
+      return { agent_id: '', pod_name: '', namespace: '', node_name: '', role: role.toUpperCase(), status: 'OFFLINE', current_phase: 'UNREGISTERED', is_pivot_completed: null, agent_kind: 'AGENT_CONTROL_REGISTERED', pod_execution_mode: 'UNKNOWN', capabilities: [], last_heartbeat: '', github_access_allowed: false, prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/local/bin/clusterctl'] };
     }
     const active = commands.find((cmd) => (cmd.target_agent_id === agent.agent_id || cmd.required_role === role) && ['leased', 'running'].includes(String(cmd.status || '').toLowerCase()));
     return {
@@ -4154,9 +4154,11 @@ apiRouter.get('/metal3/agents/pod-daemons', async (_req: Request, res: Response)
       is_pivot_completed: null, agent_kind: 'AGENT_CONTROL_REGISTERED', pod_execution_mode: 'UNKNOWN',
       capabilities: Array.isArray(agent.capabilities) ? agent.capabilities : [],
       last_heartbeat: agent.last_heartbeat_at || '', registered: true,
+      github_access_allowed: false,
+      prebaked_os_binaries: ['/usr/bin/kubeadm', '/usr/bin/kubelet', '/usr/bin/kubectl', '/usr/local/bin/clusterctl'],
     };
   };
-  res.json({ success: true, simulation_baseline: false, data: { agent_1_eph_node: describe('eph'), agent_2_target: describe('target'), source: 'agent-control-snapshot', generated_at: new Date().toISOString() } });
+  res.json({ success: true, simulation_baseline: false, data: { agent_1_eph_node: describe('eph'), agent_2_target_capi: describe('target'), source: 'agent-control-snapshot', generated_at: new Date().toISOString() } });
 });
 
 apiRouter.post('/metal3/agents/pod-daemons/command', (req: Request, res: Response) => {

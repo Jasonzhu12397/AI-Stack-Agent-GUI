@@ -783,7 +783,7 @@ spec:
       containers:
         - name: tigera-operator
           image: registry.metal3.local:5000/tigera/operator:v1.44.1
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Never
           command:
             - operator
           args:

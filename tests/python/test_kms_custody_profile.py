@@ -3,11 +3,17 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "deploy" / "kms" / "bootstrap.sh"
 COMPOSE = ROOT / "deploy" / "docker-compose.kms.yml"
+
+pytestmark = pytest.mark.skipif(
+    not COMPOSE.exists() or not SCRIPT.exists(),
+    reason="KMS custody deployment assets are not present in this checkout",
+)
 
 
 def test_compose_profile_runs_a_local_kms_and_never_mounts_the_raw_key():

@@ -20,8 +20,26 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Setup Go for the live control plane
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Start Go agent-control plane
+        working-directory: backend-go
+        run: |
+          go build -o /tmp/agent-studio-go-server ./cmd/server
+          nohup env PORT=9090 /tmp/agent-studio-go-server > /tmp/agent-studio-go-server.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9090/api/v1/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/agent-studio-go-server.log
+          exit 1
       - name: TypeScript typecheck
         run: npm run lint
       - name: Frontend and API tests

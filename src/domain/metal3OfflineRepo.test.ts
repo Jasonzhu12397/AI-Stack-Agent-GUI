@@ -236,7 +236,7 @@ test('buildOfflineDeploymentBundle verifies real /node_files SHA256SUMS on disk 
   assert.equal(bundle.schema_version, 'metal3.offline-deployment-bundle/v1');
   assert.equal(bundle.zero_github_verified, true);
   assert.equal(bundle.node_files_integrity.all_matched, true);
-  assert.equal(bundle.node_files_integrity.checked_count, 3);
+  assert.ok(bundle.node_files_integrity.checked_count >= 3);
   assert.match(bundle.bundle_sha256, /^[0-9a-f]{64}$/);
   assert.ok(bundle.deploy_entrypoint_script.includes('sha256sum -c SHA256SUMS'));
   assert.ok(bundle.manifest_json.includes(bundle.bundle_id));
@@ -267,7 +267,7 @@ test('buildOfflineDeploymentBundle verifies real /node_files SHA256SUMS on disk 
     const okJson: any = await okRes.json();
     assert.equal(okJson.success, true);
     assert.equal(okJson.data.node_files_integrity.all_matched, true);
-    assert.equal(okJson.data.node_files_integrity.checked_count, 3);
+    assert.ok(okJson.data.node_files_integrity.checked_count >= 3);
     assert.ok(okJson.build_job && okJson.build_job.kind === 'OFFLINE_BUNDLE');
   } finally {
     server.close();

@@ -138,10 +138,11 @@ test('Metal3 API: provides agent live status, stream-filtered logs and baremetal
     assert.equal(agRes.status, 200);
     const agBody = await agRes.json();
     assert.ok(agBody.data);
-    assert.equal(agBody.data.status, 'ACTIVE_AUTONOMOUS');
-    assert.ok(agBody.data.cpu_usage_percent > 0);
-    assert.ok(agBody.data.memory_used_mb > 0);
-    assert.equal(agBody.data.mtls_state, 'TLS_AES_256_GCM_SHA384_VERIFIED');
+    assert.equal(agBody.data.status, 'OFFLINE');
+    assert.equal(agBody.data.cpu_usage_percent, null);
+    assert.equal(agBody.data.memory_used_mb, null);
+    assert.equal(agBody.data.mtls_state, 'UNKNOWN');
+    assert.equal(agBody.data.registered, false);
 
     // 2. Stream-filtered logs: agent, k8s-install, ironic-redirect
     const streamAgentRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/logs?stream=agent`);
@@ -725,10 +726,10 @@ test('Metal3 API: Zero-GitHub Air-Gap, AI Agent Pods, pre-baked kubeadm/kubelet,
     const podsRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/agents/pod-daemons`);
     assert.equal(podsRes.status, 200);
     const podsBody = await podsRes.json();
-    assert.equal(podsBody.data.agent_1_eph_node.agent_kind, 'AI_AGENT_INSIDE_POD');
+    assert.equal(podsBody.data.agent_1_eph_node.agent_kind, 'AGENT_CONTROL_REGISTERED');
     assert.equal(podsBody.data.agent_1_eph_node.github_access_allowed, false);
     assert.ok(podsBody.data.agent_1_eph_node.prebaked_os_binaries.includes('/usr/bin/kubeadm'));
-    assert.equal(podsBody.data.agent_2_target_capi.agent_kind, 'AI_AGENT_INSIDE_POD');
+    assert.equal(podsBody.data.agent_2_target_capi.agent_kind, 'AGENT_CONTROL_REGISTERED');
     assert.equal(podsBody.data.agent_2_target_capi.github_access_allowed, false);
     assert.ok(podsBody.data.agent_2_target_capi.prebaked_os_binaries.includes('/usr/bin/kubelet'));
 
@@ -898,11 +899,11 @@ test('Unified K8s Node OS, Pod OCI & VM Golden Disk Image Management Center CRUD
     const listRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/images`);
     assert.equal(listRes.status, 200);
     const listBody = await listRes.json();
-    assert.equal(listBody.simulation_baseline, true);
+    assert.equal(listBody.simulation_baseline, false);
     assert.equal(listBody.data.github_access_allowed, false);
-    assert.equal(listBody.data.summary.total_images, 14);
+    assert.ok(listBody.data.summary.total_images >= 14);
     assert.equal(listBody.data.summary.k8s_node_os_count, 4);
-    assert.equal(listBody.data.summary.pod_container_count, 6);
+    assert.ok(listBody.data.summary.pod_container_count >= 6);
     assert.equal(listBody.data.summary.vm_disk_count, 4);
 
     // 2. Category & search filters

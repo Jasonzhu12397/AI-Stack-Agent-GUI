@@ -2,6 +2,8 @@ package metal3
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,17 +44,63 @@ func newIronicClientForEndpointWithTimeout(raw string, timeout time.Duration) (*
 	if endpoint == "" {
 		return nil, fmt.Errorf("Ironic endpoint is empty")
 	}
-	if parsed, err := url.Parse(endpoint); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("invalid Ironic endpoint %q", endpoint)
+	}
+	requireTLS := strings.TrimSpace(os.Getenv("IRONIC_REQUIRE_TLS"))
+	if requireTLS == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("METAL3_ENV")), "production") {
+		requireTLS = "true"
+	}
+	if parsed.Scheme == "http" && strings.EqualFold(requireTLS, "true") {
+		return nil, fmt.Errorf("Ironic endpoint must use HTTPS when IRONIC_REQUIRE_TLS=true")
 	}
 	if !strings.HasSuffix(endpoint, "/v1") {
 		endpoint += "/v1"
 	}
+	transport, err := ironicHTTPTransport(parsed.Hostname())
+	if err != nil {
+		return nil, err
+	}
 	return &ironicClient{
-		endpoint:   endpoint,
-		username:   strings.TrimSpace(os.Getenv("IRONIC_USERNAME")),
-		password:   os.Getenv("IRONIC_PASSWORD"),
-		httpClient: &http.Client{Timeout: timeout},
+		endpoint: endpoint,
+		username: strings.TrimSpace(os.Getenv("IRONIC_USERNAME")),
+		password: os.Getenv("IRONIC_PASSWORD"),
+		httpClient: &http.Client{
+			Timeout:   timeout,
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+// ironicHTTPTransport verifies Ironic's TLS certificate by default. Private
+// deployments can trust an internal CA through IRONIC_TLS_CA_FILE. Redirects
+// are never followed because the Ironic API controls physical power state.
+func ironicHTTPTransport(hostname string) (*http.Transport, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: hostname}
+	if caFile := strings.TrimSpace(os.Getenv("IRONIC_TLS_CA_FILE")); caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read IRONIC_TLS_CA_FILE: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("IRONIC_TLS_CA_FILE contains no valid CA certificate")
+		}
+		tlsConfig.RootCAs = pool
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("IRONIC_TLS_INSECURE_SKIP_VERIFY")), "true") {
+		tlsConfig.InsecureSkipVerify = true
+	}
+	return &http.Transport{
+		TLSClientConfig: tlsConfig,
+		Proxy:           http.ProxyFromEnvironment,
 	}, nil
 }
 

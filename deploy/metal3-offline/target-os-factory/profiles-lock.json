@@ -33,7 +33,7 @@
     "EPH_LIVE_OS": {
       "profile": "EPH_LIVE_OS",
       "purpose": "Debian 12 Pure-RAM EPH Bootstrap Live OS (ISO + SquashFS + NoCloud Seed)",
-      "k8s_version": "v1.31.2",
+      "k8s_version": "v1.37.4",
       "preinstalled_components": [
         "systemd",
         "squashfs-tools",
@@ -63,7 +63,7 @@
     "TARGET_BAREMETAL_OS": {
       "profile": "TARGET_BAREMETAL_OS",
       "purpose": "Physical Target Bare-Metal OS (Control Plane / Pool 1 / Pool 2 via CAPI Machine Template)",
-      "k8s_version": "v1.31.2",
+      "k8s_version": "v1.37.4",
       "preinstalled_components": [
         "systemd",
         "cloud-init",
@@ -85,7 +85,7 @@
       "k8s_node_components_included": true,
       "qemu_guest_agent_required": false,
       "python_runtime_required": false,
-      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "8021q"]
+      "kernel_modules": ["overlay", "br_netfilter", "bridge", "ip_vs", "vfio-pci", "kvm", "8021q"]
     },
     "KUBEVIRT_WORKLOAD_VNF": {
       "profile": "KUBEVIRT_WORKLOAD_VNF",
@@ -111,7 +111,7 @@
     "KUBEVIRT_TARGET_K8S_NODE": {
       "profile": "KUBEVIRT_TARGET_K8S_NODE",
       "purpose": "KubeVirt VM acting as Target Kubernetes Control Plane or Worker Node (qcow2 via CDI PVC)",
-      "k8s_version": "v1.31.2",
+      "k8s_version": "v1.37.4",
       "preinstalled_components": [
         "systemd",
         "linux-virtio-drivers",

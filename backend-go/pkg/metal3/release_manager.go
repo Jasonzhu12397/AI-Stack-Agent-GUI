@@ -130,6 +130,90 @@ func releaseLockPath() string {
 	return filepath.Join(filepath.Dir(catalog), "release-lock.json")
 }
 
+func releaseCandidatePath() string {
+	if value := strings.TrimSpace(os.Getenv("METAL3_RELEASE_CANDIDATE_PATH")); value != "" {
+		return value
+	}
+	return filepath.Join(filepath.Dir(releaseLockPath()), "staged-releases", "release-lock.candidate.json")
+}
+
+// validateCandidateLock proves the candidate was fully staged and verified
+// before the active lock may be promoted. Compatibility alone is not enough:
+// a plan without verified binaries, provider manifests and pinned OCI digests
+// must never become the lock consumed by deployment.
+func validateCandidateLock(plan *ReleasePlan) (map[string]interface{}, error) {
+	raw, err := os.ReadFile(releaseCandidatePath())
+	if err != nil {
+		return nil, fmt.Errorf("candidate release lock is missing; stage and verify offline assets before activation: %w", err)
+	}
+	var candidate map[string]interface{}
+	if err := json.Unmarshal(raw, &candidate); err != nil {
+		return nil, fmt.Errorf("candidate release lock is invalid: %w", err)
+	}
+	expected := map[string]string{
+		"kubernetes_version":   plan.VersionByComponent("kubernetes"),
+		"cluster_api_version":  plan.VersionByComponent("capi"),
+		"clusterctl_version":   plan.VersionByComponent("clusterctl"),
+		"metal3_capm3_version": plan.VersionByComponent("capm3"),
+		"ipam_version":         plan.VersionByComponent("ipam"),
+		"bmo_version":          plan.VersionByComponent("bmo"),
+		"ironic_version":       plan.VersionByComponent("ironic"),
+		"calico_version":       plan.VersionByComponent("calico"),
+	}
+	for field, version := range expected {
+		if normalizeVersion(fmt.Sprint(candidate[field])) != normalizeVersion(version) {
+			return nil, fmt.Errorf("candidate release lock %s is %v but the plan requires %s", field, candidate[field], version)
+		}
+	}
+	bundle, _ := candidate["offline_bundle"].(map[string]interface{})
+	for _, flag := range []string{"manifests_staged", "kubernetes_binaries_verified", "oci_digests_pinned"} {
+		value, _ := bundle[flag].(bool)
+		if !value {
+			return nil, fmt.Errorf("candidate release lock is not fully verified: offline_bundle.%s is false", flag)
+		}
+	}
+	if strings.TrimSpace(fmt.Sprint(bundle["staged_manifest_sha256"])) == "" || strings.TrimSpace(fmt.Sprint(bundle["staged_manifest_sha256"])) == "nil" {
+		return nil, fmt.Errorf("candidate release lock has no staged manifest digest")
+	}
+	binaries, _ := candidate["binaries"].([]interface{})
+	seen := map[string]bool{}
+	for _, item := range binaries {
+		entry, _ := item.(map[string]interface{})
+		name := strings.TrimSpace(fmt.Sprint(entry["name"]))
+		sha := strings.TrimSpace(fmt.Sprint(entry["sha256_expected"]))
+		if name == "" || len(sha) != 64 || !isLowerHex(sha) {
+			return nil, fmt.Errorf("candidate binary %q has no verified SHA256", name)
+		}
+		seen[name] = true
+	}
+	for _, required := range []string{"kubeadm", "kubelet", "kubectl", "clusterctl", "containerd", "runc", "cni-plugins", "crictl"} {
+		if !seen[required] {
+			return nil, fmt.Errorf("candidate release lock is missing verified binary %s", required)
+		}
+	}
+	images, _ := candidate["oci_images"].([]interface{})
+	if len(images) < 11 {
+		return nil, fmt.Errorf("candidate release lock has %d pinned OCI images, want at least 11", len(images))
+	}
+	for _, item := range images {
+		entry, _ := item.(map[string]interface{})
+		digest := strings.TrimSpace(fmt.Sprint(entry["digest"]))
+		if len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") || !isLowerHex(digest[7:]) {
+			return nil, fmt.Errorf("candidate OCI image %v has no valid immovable digest", entry["reference"])
+		}
+	}
+	return candidate, nil
+}
+
+func isLowerHex(value string) bool {
+	for _, character := range value {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func loadReleaseCatalog() (*ReleaseCatalog, error) {
 	raw, err := os.ReadFile(releaseCatalogPath())
 	if err != nil {
@@ -312,8 +396,14 @@ func (e *Engine) PlanRelease(request map[string]string) (*ReleasePlan, error) {
 	}
 	recommended := catalog.Recommended
 	pick := func(key string) string {
-		if value := normalizeVersion(request[key]); value != "" {
-			return value
+		aliases := []string{key}
+		if key == "cluster_api" {
+			aliases = append(aliases, "capi")
+		}
+		for _, alias := range aliases {
+			if value := normalizeVersion(request[alias]); value != "" {
+				return value
+			}
 		}
 		if value := normalizeVersion(recommended[key]); value != "" {
 			return value
@@ -464,6 +554,15 @@ func (e *Engine) ActiveReleaseLock() (map[string]interface{}, error) {
 
 // ActivateRelease persists the plan as the active lock. It refuses to activate
 // an incompatible plan and always keeps the previous lock for rollback.
+func (plan *ReleasePlan) VersionByComponent(name string) string {
+	for _, component := range plan.Components {
+		if component.Name == name {
+			return component.Version
+		}
+	}
+	return ""
+}
+
 func (e *Engine) ActivateRelease(request map[string]string) (map[string]interface{}, error) {
 	plan, err := e.PlanRelease(request)
 	if err != nil {
@@ -471,6 +570,10 @@ func (e *Engine) ActivateRelease(request map[string]string) (map[string]interfac
 	}
 	if plan.Status != "COMPATIBLE" {
 		return map[string]interface{}{"activated": false, "plan": plan}, fmt.Errorf("release plan is incompatible: %s", strings.Join(plan.Blockers, "; "))
+	}
+	candidate, err := validateCandidateLock(plan)
+	if err != nil {
+		return map[string]interface{}{"activated": false, "plan": plan}, err
 	}
 	lockPath := releaseLockPath()
 	previous := ""
@@ -489,7 +592,7 @@ func (e *Engine) ActivateRelease(request map[string]string) (map[string]interfac
 		Components:    plan.Components,
 		Previous:      previous,
 		Catalog:       plan.CatalogAge,
-		Verified:      false,
+		Verified:      true,
 	}
 	for _, component := range plan.Components {
 		if component.Name == "kubernetes" {
@@ -508,7 +611,7 @@ func (e *Engine) ActivateRelease(request map[string]string) (map[string]interfac
 	if err := os.Rename(tmp, lockPath); err != nil {
 		return nil, fmt.Errorf("activate release lock: %w", err)
 	}
-	return map[string]interface{}{"activated": true, "lock": lock, "previous_backup": previous}, nil
+	return map[string]interface{}{"activated": true, "lock": lock, "previous_backup": previous, "candidate": candidate}, nil
 }
 
 // RollbackRelease restores release-lock.json.previous.json atomically.

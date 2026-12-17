@@ -172,3 +172,33 @@ func TestIronicProvisionFailsWhenNodeEntersDeployFailed(t *testing.T) {
 		t.Fatalf("expected deploy failed in error, got %v", err)
 	}
 }
+
+func TestIronicEndpointRequiresTLSWhenConfigured(t *testing.T) {
+	t.Setenv("IRONIC_REQUIRE_TLS", "true")
+	if _, err := newIronicClientForEndpoint("http://ironic.internal:6385"); err == nil {
+		t.Fatal("plaintext Ironic endpoint must be rejected when TLS is required")
+	}
+	t.Setenv("METAL3_ENV", "production")
+	t.Setenv("IRONIC_REQUIRE_TLS", "")
+	if _, err := newIronicClientForEndpoint("http://ironic.internal:6385"); err == nil {
+		t.Fatal("production must reject plaintext Ironic endpoints by default")
+	}
+	t.Setenv("IRONIC_REQUIRE_TLS", "false")
+	client, err := newIronicClientForEndpoint("https://ironic.internal:6385")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := client.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("Ironic client must use a dedicated transport")
+	}
+	if transport.TLSClientConfig == nil || transport.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("Ironic TLS certificate verification must be enabled by default")
+	}
+	if client.httpClient.CheckRedirect == nil {
+		t.Fatal("Ironic client must reject redirects explicitly")
+	}
+	if err := client.httpClient.CheckRedirect(nil, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("Ironic redirect policy = %v, want ErrUseLastResponse", err)
+	}
+}

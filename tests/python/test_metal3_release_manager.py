@@ -30,6 +30,7 @@ def _args(**overrides) -> Namespace:
         "ipam": None,
         "bmo": None,
         "ironic": None,
+        "calico": None,
         "allow_prerelease": False,
         "allow_unsupported": False,
     }
@@ -44,6 +45,7 @@ def _mock_releases():
         "ipam": [_release("ipam", "v1.14.3")],
         "bmo": [_release("bmo", "v0.14.3")],
         "ironic": [_release("ironic", "v39.0.1")],
+        "calico": [_release("calico", "v3.33.0")],
     }
 
 

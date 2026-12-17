@@ -7,6 +7,7 @@ package metal3
 // in place.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -28,14 +29,16 @@ type stagedFile struct {
 }
 
 type stageResult struct {
-	ReleaseID     string       `json:"release_id"`
-	State         string       `json:"state"`
-	Binaries      []stagedFile `json:"binaries"`
-	Manifests     []stagedFile `json:"manifests"`
-	BinaryMirror  string       `json:"binary_mirror"`
-	CandidateLock string       `json:"candidate_lock"`
-	ManifestPath  string       `json:"manifest_path"`
-	Warnings      []string     `json:"warnings"`
+	ReleaseID        string           `json:"release_id"`
+	State            string           `json:"state"`
+	Binaries         []stagedFile     `json:"binaries"`
+	Manifests        []stagedFile     `json:"manifests"`
+	BinaryMirror     string           `json:"binary_mirror"`
+	CandidateLock    string           `json:"candidate_lock"`
+	ManifestPath     string           `json:"manifest_path"`
+	OCIImages        []ociImageDigest `json:"oci_images"`
+	OCIDigestsPinned bool             `json:"oci_digests_pinned"`
+	Warnings         []string         `json:"warnings"`
 }
 
 type githubReleaseAsset struct {
@@ -396,6 +399,24 @@ func (e *Engine) StageRelease(request map[string]string) (*stageResult, error) {
 			"required_profiles": []string{"EPH_LIVE_OS", "TARGET_BAREMETAL_OS", "KUBEVIRT_TARGET_K8S_NODE"},
 		})
 	}
+	ociReferences := []string{
+		"registry.k8s.io/kube-apiserver:" + version,
+		"registry.k8s.io/kube-controller-manager:" + version,
+		"registry.k8s.io/kube-scheduler:" + version,
+		"registry.k8s.io/kube-proxy:" + version,
+		"registry.k8s.io/pause:3.10",
+		"registry.k8s.io/etcd:3.5.21-0",
+		"registry.k8s.io/coredns/coredns:v1.12.1",
+		"quay.io/metal3-io/cluster-api-provider-metal3:" + versionsByComponent["capm3"],
+		"quay.io/metal3-io/ip-address-manager:" + versionsByComponent["ipam"],
+		"quay.io/metal3-io/baremetal-operator:" + versionsByComponent["bmo"],
+		"quay.io/metal3-io/ironic:" + versionsByComponent["ironic"],
+	}
+	pinned, pinWarnings := pinOCIImages(context.Background(), ociReferences)
+	result.OCIImages = pinned
+	result.OCIDigestsPinned = len(pinned) == len(ociReferences)
+	result.Warnings = append(result.Warnings, pinWarnings...)
+
 	candidate := map[string]interface{}{
 		"schema_version":       "metal3.release-lock-candidate/v1",
 		"release_id":           result.ReleaseID,
@@ -413,7 +434,7 @@ func (e *Engine) StageRelease(request map[string]string) (*stageResult, error) {
 		"offline_bundle": map[string]interface{}{
 			"manifests_staged":             true,
 			"kubernetes_binaries_verified": true,
-			"oci_digests_pinned":           false,
+			"oci_digests_pinned":           result.OCIDigestsPinned,
 			"hardware_e2e_passed":          false,
 		},
 	}

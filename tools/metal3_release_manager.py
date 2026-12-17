@@ -389,17 +389,18 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         and not args.allow_unsupported
     ):
         raise ReleaseError(f"Ironic {selected['ironic']} is outside the upstream supported window")
+    capi_minor = version_minor(selected["capi"])
+    minimum = capi_k8s_matrix.get(k8s_minor, {}).get(capi_minor)
+    if minimum is None or not version_at_least(selected["capi"], minimum):
+        raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")  # noqa: E501
     calico_supported_k8s = CALICO_K8S_COMPATIBILITY.get(
         version_minor(selected["calico"]), set()
     )
     if k8s_minor not in calico_supported_k8s and not args.allow_unsupported:
         raise ReleaseError(
-            f"Calico {selected['calico']} has no verified compatibility entry for Kubernetes {k8s_minor}"
+            f"Calico {selected['calico']} has no verified compatibility entry "
+            f"for Kubernetes {k8s_minor}"
         )
-    capi_minor = version_minor(selected["capi"])
-    minimum = capi_k8s_matrix.get(k8s_minor, {}).get(capi_minor)
-    if minimum is None or not version_at_least(selected["capi"], minimum):
-        raise ReleaseError(f"CAPI {selected['capi']} has no verified Kubernetes {k8s_minor} compatibility entry in the release policy")  # noqa: E501
     if not args.allow_unsupported:
         for component in ("ipam", "bmo"):
             if version_minor(selected[component]) not in support_windows[component]:
@@ -450,7 +451,10 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         "schema_version": "metal3.release-lock-candidate/v1",
-        "release_id": f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}-calico-{selected['calico']}",
+        "release_id": (
+            f"metal3-k8s-{k8s}-{selected['capi']}-{selected['capm3']}"
+            f"-calico-{selected['calico']}"
+        ),
         "generated_at": datetime.now(UTC).isoformat(),
         "state": "CANDIDATE_NOT_STAGED",
         "kubernetes_version": k8s,
@@ -511,7 +515,10 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
         actual = download(url, destination)
         if actual != expected:
             destination.unlink(missing_ok=True)
-            raise ReleaseError(f"Kubernetes binary checksum mismatch for {name}: expected {expected}, got {actual}")
+            raise ReleaseError(
+                f"Kubernetes binary checksum mismatch for {name}: "
+                f"expected {expected}, got {actual}"
+            )
         destination.chmod(0o755)
         entry["version"] = version
         entry["staged_path"] = str(destination.relative_to(bundle_root.parent))
@@ -519,7 +526,14 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
         entry["sha256_expected"] = actual
         entry["transit_source"] = url
         updated.append(entry)
-    clusterctl_source = stage_root / "clusterctl-repo" / "providers" / "core-cluster-api" / plan["cluster_api_version"] / "clusterctl-linux-amd64"
+    clusterctl_source = (
+        stage_root
+        / "clusterctl-repo"
+        / "providers"
+        / "core-cluster-api"
+        / plan["cluster_api_version"]
+        / "clusterctl-linux-amd64"
+    )
     clusterctl_destination = bin_dir / "clusterctl"
     clusterctl_destination.write_bytes(clusterctl_source.read_bytes())
     clusterctl_destination.chmod(0o755)
@@ -535,10 +549,25 @@ def stage_kubernetes_binaries(plan: dict[str, Any], stage_root: Path) -> list[di
 
 
 SUPPORT_BINARIES = {
-    "containerd": ("containerd/containerd", "v1.7.23", "containerd-1.7.23-linux-amd64.tar.gz", "containerd-1.7.23-linux-amd64.tar.gz.sha256sum"),
+    "containerd": (
+        "containerd/containerd",
+        "v1.7.23",
+        "containerd-1.7.23-linux-amd64.tar.gz",
+        "containerd-1.7.23-linux-amd64.tar.gz.sha256sum",
+    ),
     "runc": ("opencontainers/runc", "v1.1.15", "runc.amd64", "runc.sha256sum"),
-    "cni-plugins": ("containernetworking/plugins", "v1.6.0", "cni-plugins-linux-amd64-v1.6.0.tgz", "cni-plugins-linux-amd64-v1.6.0.tgz.sha256"),
-    "crictl": ("kubernetes-sigs/cri-tools", "v1.31.1", "crictl-v1.31.1-linux-amd64.tar.gz", "crictl-v1.31.1-linux-amd64.tar.gz.sha256"),
+    "cni-plugins": (
+        "containernetworking/plugins",
+        "v1.6.0",
+        "cni-plugins-linux-amd64-v1.6.0.tgz",
+        "cni-plugins-linux-amd64-v1.6.0.tgz.sha256",
+    ),
+    "crictl": (
+        "kubernetes-sigs/cri-tools",
+        "v1.31.1",
+        "crictl-v1.31.1-linux-amd64.tar.gz",
+        "crictl-v1.31.1-linux-amd64.tar.gz.sha256",
+    ),
 }
 
 
@@ -683,7 +712,8 @@ def stage_plan(plan_path: Path, stage_root: Path) -> dict[str, Any]:
             f"quay.io/metal3-io/ip-address-manager:{plan['ipam_version']}",
             f"quay.io/metal3-io/baremetal-operator:{plan['bmo_version']}",
             f"quay.io/metal3-io/ironic:{plan['ironic_version']}",
-            f"quay.io/tigera/operator:{plan.get('tigera_operator_version', 'resolve-during-stage')}",
+            "quay.io/tigera/operator:"
+            f"{plan.get('tigera_operator_version', 'resolve-during-stage')}",
             f"docker.io/calico/node:{plan['calico_version']}",
             f"docker.io/calico/cni:{plan['calico_version']}",
             f"docker.io/calico/kube-controllers:{plan['calico_version']}",
