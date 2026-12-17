@@ -4676,7 +4676,13 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
     if (commands.length) {
       return res.status(207).json({
         success: false,
-        data: { deployment_id: deploymentId, commands },
+        data: {
+          deployment_id: deploymentId,
+          cluster_id: typeof req.body?.cluster_id === 'string' ? req.body.cluster_id : undefined,
+          execution_mode: executionMode,
+          target_agent_count: commands.length,
+          commands,
+        },
         error: {
           code: 'TARGET_HOST_NETWORK_PARTIAL_DISPATCH',
           message: err?.message || 'Some Target Agent commands could not be queued.',
