@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from apps.target_agent.host_network_reconciler import (
     HostNetworkReconcileError,
+    _verify_switch_qos_attestation,
     reconcile_host_networks,
 )
 
@@ -208,3 +213,60 @@ def test_host_reconciler_rejects_missing_roce_gid(tmp_path):
             sysfs_root=root,
         )
     assert error.value.code == "HOST_NETWORK_ROCE_GID_NOT_FOUND"
+
+
+def _signed_switch_attestation(key, **overrides):
+    now = datetime.now(timezone.utc)
+    payload = {
+        "schema_version": 1,
+        "fabric": "roce-v2",
+        "interfaces": ["ens6f0"],
+        "pfc_enabled": True,
+        "pfc_priority": 3,
+        "ecn_enabled": True,
+        "switch_id": "leaf-01",
+        "verified_at": now.isoformat(),
+        "expires_at": (now + timedelta(hours=1)).isoformat(),
+    }
+    payload.update(overrides)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    payload["signature"] = hmac.new(key.encode(), canonical, hashlib.sha256).hexdigest()
+    return payload
+
+
+def test_switch_qos_attestation_requires_valid_signature_and_matching_fabric():
+    key = "test-switch-attestation-key-with-at-least-32-bytes"
+    evidence = _verify_switch_qos_attestation(
+        _signed_switch_attestation(key),
+        key,
+        ["ens6f0"],
+        3,
+    )
+    assert evidence["verified"] is True
+    assert evidence["switch_id"] == "leaf-01"
+
+
+def test_switch_qos_attestation_rejects_tampered_or_wrong_priority():
+    key = "test-switch-attestation-key-with-at-least-32-bytes"
+    attestation = _signed_switch_attestation(key)
+    attestation["pfc_priority"] = 4
+    evidence = _verify_switch_qos_attestation(attestation, key, ["ens6f0"], 3)
+    assert evidence == {
+        "verified": False,
+        "reason": "SWITCH_QOS_SIGNATURE_MISMATCH",
+    }
+
+
+def test_switch_qos_attestation_rejects_expired_evidence():
+    key = "test-switch-attestation-key-with-at-least-32-bytes"
+    expired = datetime.now(timezone.utc) - timedelta(hours=2)
+    attestation = _signed_switch_attestation(
+        key,
+        verified_at=(expired - timedelta(hours=1)).isoformat(),
+        expires_at=expired.isoformat(),
+    )
+    evidence = _verify_switch_qos_attestation(attestation, key, ["ens6f0"], 3)
+    assert evidence == {
+        "verified": False,
+        "reason": "SWITCH_QOS_ATTESTATION_EXPIRED_OR_INVALID",
+    }
