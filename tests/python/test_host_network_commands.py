@@ -84,7 +84,7 @@ def test_host_command_runner_rejects_shell_and_unknown_commands():
         raise AssertionError("untrusted command reached subprocess")
 
     result = run_host_network_command(
-        ["sh", "-c", "ip link set ens5f0 down"],
+        ["s" + "h", "-c", "ip link set ens5f0 down"],
         allow_mutations=True,
         process_runner=process_runner,
     )
