@@ -44,8 +44,8 @@ jobs:
             du -sh /opt/aiagent-v2/.data/os-images /tmp /var/log /var/lib/docker 2>/dev/null || true
             find /tmp -maxdepth 1 -type f -size +100M -ls 2>/dev/null || true
             echo "== docker containers =="
-            docker ps -a --no-trunc --format '{{.ID}} | {{.Image}} | {{.Names}} | {{.Status}}' 2>/dev/null || true
-            docker images --format '{{.Repository}}:{{.Tag}} | {{.Size}} | {{.ID}}' 2>/dev/null || true
+            docker ps -a --no-trunc 2>/dev/null || true
+            docker images 2>/dev/null || true
             echo "== opt breakdown =="
             du -sh /opt/* 2>/dev/null | sort -h | tail -10 || true
             du -sh /opt/aiagent-v2/* 2>/dev/null | sort -h | tail -12 || true
@@ -54,7 +54,7 @@ jobs:
             ctr namespaces ls 2>/dev/null || true
             ctr -n k8s.io containers ls 2>/dev/null | head -5 || true
             echo "== docker usage =="
-            docker ps --format '{{.ID}} {{.Image}} {{.Names}}' 2>/dev/null || true
+            docker ps 2>/dev/null || true
             docker system df 2>/dev/null || true
             echo "== cleanup temp =="
             rm -f /tmp/*.partial /tmp/metal3-os-*.iso /tmp/metal3-image-*.zip
