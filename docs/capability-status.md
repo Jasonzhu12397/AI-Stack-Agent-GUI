@@ -16,3 +16,7 @@ Simulation Baseline: `simulation_baseline: true` (for physical bare-metal, KVM/K
 | **Zero-Trust RBAC, OAuth 2.0 (PKCE) & GitHub PAT Vault** | `VERIFIED` | Four-way RBAC intersection, OTP/Password/PKCE auth, server-side Token Vault, PAT live verification without requiring Secrets | Connect enterprise SSO / OIDC IdP |
 | **Billing / Payment Gateways (Alipay / WeChat Pay / Stripe)** | `SANDBOX_TESTED` | Idempotent orders, Vault redaction, Plan-Hash refunds, HMAC-SHA256 webhook verification & ledger reconciliation | Wire real production merchant certificates & KMS |
 
+
+## Repository scope and acceptance clarification (2026-12-17)
+
+This capability inventory contains product-level features and simulated/tested paths. Do not read `IMPLEMENTED` or `VERIFIED` in isolation as proof of production deployment. The current GUI repository runtime is React/Vite + TypeScript/Express, a separate Go Metal3 service, and Python EPH/Target Agents. Rust is not this repository's current backend runtime. Django is deprecated. For the authoritative readiness gates and current known gaps, see [`current-implementation-status.md`](./current-implementation-status.md). Real ISO/QCOW2 boot, full Metal3/CAPI/BMH lifecycle, EPH-to-Target pivot and physical BMC acceptance remain separate evidence requirements.
