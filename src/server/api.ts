@@ -4579,8 +4579,19 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
       execution_mode: executionMode,
       ...(executionMode === 'execute' ? { change_approval_id: changeApprovalId } : {}),
     };
+    const dispatchNonce = executionMode === 'execute'
+      ? changeApprovalId
+      : (typeof req.body?.request_id === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(req.body.request_id)
+        ? req.body.request_id
+        : crypto.randomBytes(12).toString('hex'));
     const approvalDigest = crypto.createHash('sha256')
-      .update(JSON.stringify({ cluster_id: clusterId, site_name: lld.site_name, payload }))
+      .update(JSON.stringify({
+        cluster_id: clusterId,
+        site_name: lld.site_name,
+        execution_mode: executionMode,
+        dispatch_nonce: dispatchNonce,
+        payload,
+      }))
       .digest('hex');
     deploymentId = `network-reconcile-${approvalDigest.slice(0, 20)}`;
     await requestAgentControlApi('/api/v1/control/deployments', 'POST', {
