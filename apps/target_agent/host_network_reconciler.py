@@ -6,9 +6,12 @@ after explicit maintenance approval. RoCE switch QoS remains an external gate.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -468,6 +471,65 @@ def _apply_ovs_dpdk(
     return changed
 
 
+def _verify_switch_qos_attestation(
+    attestation: Any,
+    key: str | None,
+    interfaces: list[str],
+    pfc_priority: int,
+) -> dict[str, Any]:
+    """Verify a short-lived HMAC attestation emitted by the trusted switch controller."""
+    if not isinstance(key, str) or len(key) < 32 or not isinstance(attestation, dict):
+        return {"verified": False, "reason": "SWITCH_QOS_ATTESTATION_UNAVAILABLE"}
+    signature = attestation.get("signature")
+    if not isinstance(signature, str) or not re.fullmatch(r"[a-f0-9]{64}", signature):
+        return {"verified": False, "reason": "SWITCH_QOS_SIGNATURE_INVALID"}
+    signed_fields = {name: value for name, value in attestation.items() if name != "signature"}
+    canonical = json.dumps(
+        signed_fields,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    expected_signature = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected_signature):
+        return {"verified": False, "reason": "SWITCH_QOS_SIGNATURE_MISMATCH"}
+    if (
+        attestation.get("schema_version") != 1
+        or attestation.get("fabric") != "roce-v2"
+        or attestation.get("interfaces") != sorted(interfaces)
+        or attestation.get("pfc_enabled") is not True
+        or attestation.get("pfc_priority") != pfc_priority
+        or attestation.get("ecn_enabled") is not True
+        or not isinstance(attestation.get("switch_id"), str)
+        or not attestation["switch_id"]
+    ):
+        return {"verified": False, "reason": "SWITCH_QOS_ATTESTATION_CONTENT_INVALID"}
+    try:
+        verified_at = datetime.fromisoformat(
+            str(attestation["verified_at"]).replace("Z", "+00:00")
+        )
+        expires_at = datetime.fromisoformat(
+            str(attestation["expires_at"]).replace("Z", "+00:00")
+        )
+    except (KeyError, TypeError, ValueError):
+        return {"verified": False, "reason": "SWITCH_QOS_ATTESTATION_TIME_INVALID"}
+    now = datetime.now(timezone.utc)
+    if (
+        verified_at.tzinfo is None
+        or expires_at.tzinfo is None
+        or verified_at > now
+        or expires_at <= now
+        or expires_at <= verified_at
+        or expires_at - verified_at > timedelta(hours=24)
+    ):
+        return {"verified": False, "reason": "SWITCH_QOS_ATTESTATION_EXPIRED_OR_INVALID"}
+    return {
+        "verified": True,
+        "switch_id": attestation["switch_id"],
+        "verified_at": verified_at.isoformat(),
+        "expires_at": expires_at.isoformat(),
+    }
+
+
 def _validate_profile(profile: Any) -> dict[str, Any]:
     if isinstance(profile, dict) and isinstance(profile.get("planes"), dict):
         planes = profile["planes"]
@@ -556,6 +618,8 @@ def reconcile_host_networks(
     sysfs_root: Path = Path("/sys"),
     driver_bind: Callable[[Path, str, str, Callable[..., dict[str, Any]], Any], None]
     | None = None,
+    switch_qos_attestation: Any = None,
+    switch_qos_hmac_key: str | None = None,
 ) -> dict[str, Any]:
     """Plan or execute the DPDK driver transition and verify all three fabrics."""
     if execution_mode not in {"plan", "execute"}:
@@ -854,7 +918,19 @@ def reconcile_host_networks(
         dpdk_numa_node,
     )
     roce = by_role["roce-v2"].get("rdma", {})
+    roce_interfaces = _interfaces(by_role["roce-v2"])
     switch_qos_required = bool(roce.get("pfc_enabled") or roce.get("ecn_enabled"))
+    switch_qos_evidence = (
+        _verify_switch_qos_attestation(
+            switch_qos_attestation,
+            switch_qos_hmac_key,
+            roce_interfaces,
+            roce.get("pfc_priority", -1),
+        )
+        if switch_qos_required
+        else {"verified": True, "reason": None}
+    )
+    switch_qos_verified = switch_qos_evidence["verified"]
     return {
         "network_contract_version": NETWORK_SPEC_VERSION,
         "fabric_assignments": [
@@ -872,12 +948,13 @@ def reconcile_host_networks(
         "planned_driver_actions": actions,
         "ovs_dpdk": ovs_evidence,
         "switch_qos_attestation_required": switch_qos_required,
-        "switch_qos_verified": False,
+        "switch_qos_verified": switch_qos_verified,
+        "switch_qos_evidence": switch_qos_evidence,
         "deployment_gate_ready": (
             not actions
             and all(item["status"] == "pass" for item in findings)
             and ovs_evidence["ready"]
-            and not switch_qos_required
+            and (not switch_qos_required or switch_qos_verified)
         ),
         "execution_mode": execution_mode,
         "change_approval_id": change_approval_id if execution_mode == "execute" else None,
