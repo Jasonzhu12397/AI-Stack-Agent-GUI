@@ -18,12 +18,6 @@ spec:
         app.kubernetes.io/runtime: python-3.12
         metal3.io/offline: "true"
     spec:
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        fsGroupChangePolicy: OnRootMismatch
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       serviceAccountName: capm3-target-agent-sa
@@ -113,6 +107,8 @@ spec:
               cpu: "2"
               memory: 1Gi
           securityContext:
+            runAsUser: 0
+            runAsGroup: 0
             privileged: true
             readOnlyRootFilesystem: true
             capabilities:
