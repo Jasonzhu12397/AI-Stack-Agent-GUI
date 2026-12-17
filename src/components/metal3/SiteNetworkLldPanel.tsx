@@ -187,10 +187,17 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
       if (res?.ok && res?.data?.active) {
         const imported: SiteNetworkLLD = res.data.active;
         setShowRawPaste(false);
+        const threeFabricReady = (['external_data', 'ovs_dpdk', 'roce_v2'] as const).every(
+          (key) => imported.planes[key].interfaces.length > 0 && (imported.planes[key].pci_addresses || []).length > 0,
+        );
         setNotice({
           type: 'success',
-          zh: `已从 ${imported.imported_format} 导入现场网络 LLD「${imported.site_name}」，所有 8 平面 VLAN/CIDR/MTU 校验通过并已生效。`,
-          en: `Imported Site Network LLD '${imported.site_name}' (${imported.imported_format}); all 8 planes validated and active.`,
+          zh: threeFabricReady
+            ? `已导入现场网络 LLD「${imported.site_name}」；普通业务、OVS-DPDK、RoCEv2 三个数据平面已分别绑定独立网卡与 PCI BDF。`
+            : `已导入现场网络 LLD「${imported.site_name}」。当前保留兼容旧配置；在部署启用 OVS-DPDK/RoCEv2 的节点前，必须分别补齐三个数据平面的独立网卡名称和 PCI BDF。`,
+          en: threeFabricReady
+            ? `Imported '${imported.site_name}'; workload data, OVS-DPDK and RoCEv2 have separate NIC and PCI bindings.`
+            : `Imported '${imported.site_name}' in legacy-compatible mode. Assign separate NIC names and PCI BDFs to all three data fabrics before deploying OVS-DPDK/RoCEv2 workloads.`,
         });
         await onUpdated();
       } else {
@@ -494,7 +501,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 uppercase tracking-wider font-mono">
-                <th className="py-2.5 px-3">{language === 'zh' ? '网络平面 (6-Plane)' : 'Network Plane'}</th>
+                <th className="py-2.5 px-3">{language === 'zh' ? '网络平面 (8-Plane)' : 'Network Plane'}</th>
                 <th className="py-2.5 px-3 w-24">VLAN ID</th>
                 <th className="py-2.5 px-3 w-44">Subnet CIDR</th>
                 <th className="py-2.5 px-3 w-40">Gateway</th>
