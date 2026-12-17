@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -216,7 +216,7 @@ def test_host_reconciler_rejects_missing_roce_gid(tmp_path):
 
 
 def _signed_switch_attestation(key, **overrides):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "schema_version": 1,
         "fabric": "roce-v2",
