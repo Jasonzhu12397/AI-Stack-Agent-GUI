@@ -253,6 +253,45 @@ def _hugepage_count(sysfs_root: Path, numa_node: int | None) -> int | None:
         return None
 
 
+def _preflight_ovs_dpdk(
+    runner: Callable[..., dict[str, Any]],
+    config: dict[str, Any],
+    pci_addresses: list[str],
+) -> tuple[bool, set[str]]:
+    bridge = config["bridge_name"]
+    bridge_exists = _probe(runner, ["ovs-vsctl", "br-exists", bridge]) is not None
+    if bridge_exists:
+        datapath = _probe(
+            runner, ["ovs-vsctl", "get", "Bridge", bridge, "datapath_type"]
+        )
+        if datapath != "netdev":
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_EXISTING_BRIDGE_CONFLICT"
+            )
+    existing_ports: set[str] = set()
+    for index, pci in enumerate(pci_addresses):
+        port = f"dpdk{index}"
+        attached_bridge = _probe(runner, ["ovs-vsctl", "port-to-br", port])
+        if attached_bridge is None:
+            continue
+        if attached_bridge != bridge:
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_PORT_ATTACHED_ELSEWHERE"
+            )
+        port_type = _probe(
+            runner, ["ovs-vsctl", "get", "Interface", port, "type"]
+        )
+        devargs = _probe(
+            runner, ["ovs-vsctl", "get", "Interface", port, "options:dpdk-devargs"]
+        )
+        if port_type != "dpdk" or devargs != pci:
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_EXISTING_PORT_CONFLICT"
+            )
+        existing_ports.add(port)
+    return bridge_exists, existing_ports
+
+
 def _verify_ovs_dpdk(
     runner: Callable[..., dict[str, Any]],
     sysfs_root: Path,
@@ -528,6 +567,8 @@ def reconcile_host_networks(
         else None
     )
     ovs_config = by_role["ovs-dpdk"].get("ovs_dpdk")
+    bridge_preexisting = False
+    preexisting_ovs_ports: set[str] = set()
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CONFIG_REQUIRED")
@@ -541,6 +582,9 @@ def reconcile_host_networks(
             raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
         if _probe(runner, ["ovs-vsctl", "show"]) is None:
             raise HostNetworkReconcileError("HOST_NETWORK_OVSDB_UNAVAILABLE")
+        bridge_preexisting, preexisting_ovs_ports = _preflight_ovs_dpdk(
+            runner, ovs_config, dpdk_pci_addresses
+        )
         if _probe(runner, ["ip", "-Version"]) is None:
             raise HostNetworkReconcileError("HOST_NETWORK_IP_TOOL_UNAVAILABLE")
     findings: list[dict[str, Any]] = []
@@ -738,11 +782,27 @@ def reconcile_host_networks(
             )
         except HostNetworkReconcileError as exc:
             try:
-                _run(
-                    runner,
-                    ["ovs-vsctl", "--if-exists", "del-br", ovs_config["bridge_name"]],
-                    timeout=60,
-                )
+                if bridge_preexisting:
+                    for index in range(len(dpdk_pci_addresses)):
+                        port = f"dpdk{index}"
+                        if port not in preexisting_ovs_ports:
+                            _run(
+                                runner,
+                                [
+                                    "ovs-vsctl",
+                                    "--if-exists",
+                                    "del-port",
+                                    ovs_config["bridge_name"],
+                                    port,
+                                ],
+                                timeout=60,
+                            )
+                else:
+                    _run(
+                        runner,
+                        ["ovs-vsctl", "--if-exists", "del-br", ovs_config["bridge_name"]],
+                        timeout=60,
+                    )
                 for action in reversed(actions):
                     bind_driver(
                         sysfs_root,
