@@ -43,7 +43,7 @@ def _validate_ovs_command(argv: list[str], allow_mutations: bool) -> bool:
         and argv[1] == "get"
         and argv[2] == "Interface"
         and _PORT.fullmatch(argv[3])
-        and argv[4] in {"type", "options:dpdk-devargs"}
+        and argv[4] in {"type", "options:dpdk-devargs", "mtu_request"}
     ):
         return False
     if (
@@ -96,6 +96,14 @@ def _validate_ovs_command(argv: list[str], allow_mutations: bool) -> bool:
         and argv[9] == "type=dpdk"
         and argv[10].startswith("options:dpdk-devargs=")
         and _PCI.fullmatch(argv[10].split("=", 1)[1])
+    ):
+        return True
+    if (
+        len(argv) == 5
+        and argv[1:3] == ["set", "Interface"]
+        and _PORT.fullmatch(argv[3])
+        and re.fullmatch(r"mtu_request=[0-9]{3,4}", argv[4])
+        and 576 <= int(argv[4].split("=", 1)[1]) <= 9216
     ):
         return True
     if (
