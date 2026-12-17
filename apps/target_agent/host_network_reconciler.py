@@ -550,6 +550,35 @@ def reconcile_host_networks(
                 "status": "pass",
             })
 
+    dpdk_network = by_role["ovs-dpdk"]
+    dpdk_pci_addresses = dpdk_network["pci_addresses"]
+    ovs_config = dpdk_network.get("ovs_dpdk")
+    if execution_mode == "execute":
+        if not isinstance(ovs_config, dict):
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_CONFIG_REQUIRED",
+                side_effects=side_effects,
+            )
+        try:
+            side_effects = (
+                _apply_ovs_dpdk(
+                    runner,
+                    sysfs_root,
+                    ovs_config,
+                    dpdk_pci_addresses,
+                    lease_lost_event,
+                )
+                or side_effects
+            )
+        except HostNetworkReconcileError as exc:
+            exc.side_effects = exc.side_effects or side_effects
+            raise
+    ovs_evidence = _verify_ovs_dpdk(
+        runner,
+        sysfs_root,
+        ovs_config,
+        dpdk_pci_addresses,
+    )
     roce = by_role["roce-v2"].get("rdma", {})
     switch_qos_required = bool(roce.get("pfc_enabled") or roce.get("ecn_enabled"))
     return {
@@ -567,11 +596,13 @@ def reconcile_host_networks(
         ],
         "findings": findings,
         "planned_driver_actions": actions,
+        "ovs_dpdk": ovs_evidence,
         "switch_qos_attestation_required": switch_qos_required,
         "switch_qos_verified": False,
         "deployment_gate_ready": (
             not actions
             and all(item["status"] == "pass" for item in findings)
+            and ovs_evidence["ready"]
             and not switch_qos_required
         ),
         "execution_mode": execution_mode,
