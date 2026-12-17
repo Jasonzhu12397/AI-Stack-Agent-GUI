@@ -83,6 +83,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
   const [hostReconcileError, setHostReconcileError] = useState<string>('');
   const [targetClusterId, setTargetClusterId] = useState<string>('');
   const [changeApprovalId, setChangeApprovalId] = useState<string>('');
+  const [switchQosAttestationJson, setSwitchQosAttestationJson] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -299,12 +300,21 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     setHostReconcileBusy(true);
     setHostReconcileError('');
     try {
+      let switchQosAttestation: Record<string, unknown> | undefined;
+      if (switchQosAttestationJson.trim()) {
+        const parsed = JSON.parse(switchQosAttestationJson);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Switch QoS attestation must be a JSON object.');
+        }
+        switchQosAttestation = parsed as Record<string, unknown>;
+      }
       const response = await safeJsonFetch('/api/v1/metal3/network/host/reconcile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           execution_mode: executionMode,
           request_id: crypto.randomUUID(),
+          ...(switchQosAttestation ? { switch_qos_attestation: switchQosAttestation } : {}),
           ...(targetClusterId.trim() ? { cluster_id: targetClusterId.trim() } : {}),
           ...(executionMode === 'execute'
             ? { confirm_host_changes: true, change_approval_id: changeApprovalId.trim() }
@@ -495,6 +505,16 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
             {hostReconcileBusy ? '...' : language === 'zh' ? '生成只读 Plan' : 'Generate Plan'}
           </button>
         </div>
+        <textarea
+          value={switchQosAttestationJson}
+          onChange={(event) => setSwitchQosAttestationJson(event.target.value)}
+          placeholder={language === 'zh'
+            ? '粘贴交换机控制器签名的 RoCEv2 PFC/ECN JSON attestation（HMAC-SHA256）'
+            : 'Paste switch-controller signed RoCEv2 PFC/ECN JSON attestation (HMAC-SHA256)'}
+          aria-label="Switch QoS attestation JSON"
+          rows={3}
+          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
+        />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           <input
             value={targetClusterId}
@@ -549,6 +569,17 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
                     <div className="text-[11px] text-slate-600">
                       {language === 'zh' ? '部署门禁：' : 'Deployment gate: '}
                       {command.result.output.deployment_gate_ready ? 'READY' : 'BLOCKED'}
+                    </div>
+                  )}
+                  {command.result?.output?.switch_qos_evidence?.reason && (
+                    <div className="text-[11px] text-amber-700">
+                      {language === 'zh' ? '交换机 QoS 证明：' : 'Switch QoS attestation: '}
+                      {command.result.output.switch_qos_evidence.reason}
+                    </div>
+                  )}
+                  {command.result?.output?.switch_qos_verified === true && (
+                    <div className="text-[11px] text-emerald-700">
+                      {language === 'zh' ? '交换机 PFC/ECN 签名证明已验证' : 'Signed switch PFC/ECN attestation verified'}
                     </div>
                   )}
                   {command.result?.output?.ovs_dpdk?.restart_required && (
