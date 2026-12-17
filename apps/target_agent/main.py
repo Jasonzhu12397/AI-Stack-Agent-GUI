@@ -99,11 +99,11 @@ from .handoff import (
     evaluate_transition,
     validate_phase_evidence,
 )
+from .host_network_commands import run_host_network_command
 from .host_network_reconciler import (
     HostNetworkReconcileError,
     reconcile_host_networks,
 )
-from .host_network_commands import run_host_network_command
 from .ironic_client import (
     IronicObservationError,
     get_ironic_node,
