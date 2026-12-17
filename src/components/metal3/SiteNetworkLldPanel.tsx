@@ -150,7 +150,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           gateway: d.gateway.trim(),
           mtu: Number(d.mtu),
           interfaces: d.interfaces.split(/[,|\\s]+/).map((s) => s.trim()).filter(Boolean),
-          pci_addresses: d.pci_addresses.split(/[,|\\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
+          pci_addresses: d.pci_addresses.split(/[,|\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
           ...(key === 'roce_v2' ? {
             rdma: {
               transport: 'RoCEv2',
