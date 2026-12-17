@@ -249,64 +249,67 @@ def _apply_ovs_dpdk(
     current = _hugepage_count(sysfs_root, numa_node)
     if current is None:
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
-    if current < hugepages:
-        try:
+    changed = False
+    try:
+        if current < hugepages:
             hugepage_file.write_text(str(hugepages), encoding="ascii")
-        except OSError as exc:
-            raise HostNetworkReconcileError(
-                "HOST_NETWORK_OVS_DPDK_HUGEPAGES_ALLOCATION_FAILED"
-            ) from exc
-    _run(
-        runner,
-        ["ovs-vsctl", "set", "Open_vSwitch", ".", "other_config:dpdk-init=true"],
-        lease_lost_event=lease_lost_event,
-    )
-    _run(
-        runner,
-        [
-            "ovs-vsctl",
-            "set",
-            "Open_vSwitch",
-            ".",
-            f"other_config:dpdk-pmd-cpu-mask={mask}",
-        ],
-        lease_lost_event=lease_lost_event,
-    )
-    _run(
-        runner,
-        [
-            "ovs-vsctl",
-            "--may-exist",
-            "add-br",
-            bridge,
-            "--",
-            "set",
-            "Bridge",
-            bridge,
-            "datapath_type=netdev",
-        ],
-        lease_lost_event=lease_lost_event,
-    )
-    for index, pci in enumerate(pci_addresses):
-        port = f"dpdk{index}"
-        _run(
-            runner,
+            changed = True
+        commands = [
+            [
+                "ovs-vsctl",
+                "set",
+                "Open_vSwitch",
+                ".",
+                "other_config:dpdk-init=true",
+            ],
+            [
+                "ovs-vsctl",
+                "set",
+                "Open_vSwitch",
+                ".",
+                f"other_config:dpdk-pmd-cpu-mask={mask}",
+            ],
             [
                 "ovs-vsctl",
                 "--may-exist",
-                "add-port",
+                "add-br",
                 bridge,
-                port,
                 "--",
                 "set",
-                "Interface",
-                port,
-                "type=dpdk",
-                f"options:dpdk-devargs={pci}",
+                "Bridge",
+                bridge,
+                "datapath_type=netdev",
             ],
-            lease_lost_event=lease_lost_event,
-        )
-    return True
+        ]
+        for index, pci in enumerate(pci_addresses):
+            port = f"dpdk{index}"
+            commands.append(
+                [
+                    "ovs-vsctl",
+                    "--may-exist",
+                    "add-port",
+                    bridge,
+                    port,
+                    "--",
+                    "set",
+                    "Interface",
+                    port,
+                    "type=dpdk",
+                    f"options:dpdk-devargs={pci}",
+                ]
+            )
+        for command in commands:
+            _run(runner, command, lease_lost_event=lease_lost_event)
+            changed = True
+    except (HostNetworkReconcileError, OSError) as exc:
+        if isinstance(exc, HostNetworkReconcileError):
+            exc.side_effects = exc.side_effects or changed
+            raise
+        raise HostNetworkReconcileError(
+            "HOST_NETWORK_OVS_DPDK_APPLY_FAILED",
+            side_effects=changed,
+        ) from exc
+    return changed
 
 
 def _validate_profile(profile: Any) -> dict[str, Any]:
