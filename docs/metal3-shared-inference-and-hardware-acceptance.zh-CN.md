@@ -144,3 +144,5 @@ rdma link show
 dcb pfc show dev <roce-interface>
 ```
 完成后重新执行只读 Plan；只有 OVS-DPDK、RoCEv2 和交换机侧 QoS 证据齐全，部署门禁才可能放行。
+
+Target OS 的真实 rootfs 构建阶段需要通过 `TARGET_OS_BUILD_NETWORK=default` 或 `host` 下载并安装 Ubuntu apt 包；生成的 OCI image tar 可在断网环境导入和部署。当前尚未实现完全隔离构建所需的本地 apt mirror/`.deb` 依赖仓库，因此不能把“离线部署产物”误称为“完全断网构建”。
