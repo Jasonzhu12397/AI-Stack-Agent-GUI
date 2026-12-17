@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,37 +99,49 @@ func TestDirectClusterPipelineReachesReadyOnlyWithLiveEvidence(t *testing.T) {
 	for _, name := range selected {
 		states[name] = "enroll"
 	}
+	var statesMu sync.RWMutex
 	ironicServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/nodes":
 			nodes := []interface{}{}
+			statesMu.RLock()
 			for _, name := range selected {
 				nodes = append(nodes, map[string]interface{}{"uuid": "uuid-" + name, "name": name, "provision_state": states[name]})
 			}
+			statesMu.RUnlock()
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"nodes": nodes})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/nodes/uuid-"):
 			name := strings.TrimPrefix(r.URL.Path, "/v1/nodes/uuid-")
+			statesMu.RLock()
+			provisionState := states[name]
+			statesMu.RUnlock()
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"uuid": "uuid-" + name, "name": name, "provision_state": states[name], "power_state": "power on",
+				"uuid": "uuid-" + name, "name": name, "provision_state": provisionState, "power_state": "power on",
 				"properties":    map[string]interface{}{"cpus": 32, "cpu_arch": "x86_64", "memory_mb": 65536, "local_gb": 480},
 				"instance_info": map[string]interface{}{"image_source": "https://images.metal3.local/node-os-v1.35.0.qcow2"},
 			})
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/states/manage"):
 			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/nodes/uuid-"), "/states/manage")
+			statesMu.Lock()
 			states[name] = "manageable"
+			statesMu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/states/inspect"):
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/states/provide"):
 			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/nodes/uuid-"), "/states/provide")
+			statesMu.Lock()
 			states[name] = "available"
+			statesMu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/v1/nodes/uuid-"):
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/states/provision"):
 			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/nodes/uuid-"), "/states/provision")
+			statesMu.Lock()
 			states[name] = "active"
+			statesMu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			w.WriteHeader(http.StatusNotFound)
