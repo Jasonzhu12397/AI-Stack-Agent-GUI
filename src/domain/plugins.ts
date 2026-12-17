@@ -152,7 +152,7 @@ function buildConsumerPlugin(spec: ConsumerPluginSpec): PluginItem {
       idempotency_mode: 'IDEMPOTENT',
       timeout_ms: 8000,
       retry_policy: { max_retries: 1, backoff_ms: 200 },
-      network_targets: [new URL(spec.endpoint).hostname],
+      network_targets: [new URL(spec.endpoint, 'http://localhost').hostname].filter((host) => host !== 'localhost'),
       is_active: true,
       is_fake: false,
     })),
