@@ -148,3 +148,5 @@ Run the read-only Plan again afterward. The deployment gate can open only when O
 The real Target OS rootfs build needs `TARGET_OS_BUILD_NETWORK=default` or `host` to download and install Ubuntu apt packages. The resulting OCI image tar can be imported and deployed offline. A fully air-gapped build still requires a local apt mirror or staged `.deb` dependency repository, which is not implemented yet; do not describe the current builder as fully network-isolated.
 
 The Offline OS Image Factory validates staging on push/PR; it does not build a real Target OS disk image or publish a public release. A real rootfs build runs only when the workflow is manually dispatched with `execute_real_disk_build=true`. `publish_release` defaults to false and must be explicitly enabled only after the real build is reviewed and accepted.
+
+OVS-DPDK physical PFs are bound to `vfio-pci` by the Host Network Reconciler through host PCI/sysfs and must not be emitted as `SriovNetworkNodePolicy`. SR-IOV NodePolicies apply only to the `sriov` role, preventing the SR-IOV Operator and OVS-DPDK reconciler from competing for the same NIC.
