@@ -3,6 +3,7 @@ package agentcontrol
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func newTestService(t *testing.T) *Service {
@@ -142,7 +143,7 @@ func TestCommandStatusReturnsResultWithoutPayloadOrLease(t *testing.T) {
 		"network-idempotency-key",
 		map[string]interface{}{"execution_mode": "plan"},
 		"0123456789012345678901234567890123456789012345678901234567890123",
-		600,
+		600*time.Second,
 	)
 	if err != nil {
 		t.Fatal(err)
