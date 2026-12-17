@@ -318,6 +318,7 @@ def _verify_ovs_dpdk(
         "bridge": bridge,
         "datapath_type": datapath,
         "dpdk_initialized": initialized == "true",
+        "restart_required": initialized != "true",
         "pmd_cpu_mask": mask,
         "observed_pmd_cpu_mask": observed_mask,
         "numa_node": numa_node,
@@ -736,8 +737,42 @@ def reconcile_host_networks(
                 or side_effects
             )
         except HostNetworkReconcileError as exc:
-            exc.side_effects = exc.side_effects or side_effects
-            raise
+            try:
+                _run(
+                    runner,
+                    ["ovs-vsctl", "--if-exists", "del-br", ovs_config["bridge_name"]],
+                    timeout=60,
+                )
+                for action in reversed(actions):
+                    bind_driver(
+                        sysfs_root,
+                        action["pci_address"],
+                        action["from_driver"],
+                        runner,
+                        None,
+                    )
+                    nic = nic_index.get(action["interface"])
+                    if nic is not None and str(nic.get("state", "")).upper() == "UP":
+                        _run(
+                            runner,
+                            [
+                                "ip",
+                                "link",
+                                "set",
+                                "dev",
+                                action["interface"],
+                                "up",
+                            ],
+                        )
+            except HostNetworkReconcileError as rollback_error:
+                raise HostNetworkReconcileError(
+                    "HOST_NETWORK_OVS_DPDK_ROLLBACK_FAILED",
+                    side_effects=True,
+                ) from rollback_error
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_APPLY_FAILED_ROLLED_BACK",
+                side_effects=True,
+            ) from exc
     ovs_evidence = _verify_ovs_dpdk(
         runner,
         sysfs_root,
