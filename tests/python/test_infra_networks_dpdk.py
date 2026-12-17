@@ -54,7 +54,12 @@ def test_unknown_data_plane_is_rejected():
 
 def test_ovs_dpdk_uses_host_reconciler_not_sriov_node_policy():
     network = _network(
-        _network_payload(role="ovs-dpdk", data_plane="dpdk"),
+        _network_payload(
+            role="ovs-dpdk",
+            data_plane="dpdk",
+            cidr=None,
+            ip_pools=[],
+        ),
         0,
     )
     assert network["role"] == "ovs-dpdk"
@@ -102,6 +107,8 @@ def test_three_fabrics_reject_reused_physical_nic():
         interface="ens5f0",
         data_plane="dpdk",
         pci_addresses=["0000:05:00.0"],
+        cidr=None,
+        ip_pools=[],
     )
     roce = _network_payload(
         name="roce-v2",
@@ -142,6 +149,8 @@ def test_ovs_dpdk_requires_valid_bridge_hugepages_and_cpu_set():
         _network_payload(
             role="ovs-dpdk",
             data_plane="dpdk",
+            cidr=None,
+            ip_pools=[],
             ovs_dpdk={
                 "bridge_name": "br-dpdk",
                 "hugepages_1g": 2,
@@ -169,3 +178,50 @@ def test_ovs_dpdk_rejects_zero_hugepages():
             0,
         )
     assert error.value.args[0] == "INFRA_NETWORK_OVS_DPDK_HUGEPAGES_INVALID"
+
+
+def test_ovs_dpdk_rejects_ip_vlan_and_default_route_configuration():
+    with pytest.raises(InfraNetworkError) as error:
+        _network(
+            _network_payload(
+                role="ovs-dpdk",
+                data_plane="dpdk",
+                vlan=120,
+            ),
+            0,
+        )
+    assert error.value.args[0] == "INFRA_NETWORK_OVS_DPDK_L3_CONFIG_FORBIDDEN"
+
+
+def test_data_fabric_cannot_own_the_default_route():
+    with pytest.raises(InfraNetworkError) as error:
+        plan_infra_networks(
+            {
+                "networks": [
+                    {
+                        "name": "control",
+                        "role": "control",
+                        "interface": "eno1",
+                        "cidr": "10.10.0.0/24",
+                        "ip_pools": [
+                            {"start": "10.10.0.10", "end": "10.10.0.20"}
+                        ],
+                        "gateway_ipv4": "10.10.0.1",
+                        "host_roles": ["control_plane", "worker"],
+                    },
+                    {
+                        "name": "data",
+                        "role": "data",
+                        "interface": "ens4f0",
+                        "cidr": "10.20.0.0/24",
+                        "ip_pools": [
+                            {"start": "10.20.0.10", "end": "10.20.0.20"}
+                        ],
+                        "gateway_ipv4": "10.20.0.1",
+                        "default_route": True,
+                        "host_roles": ["worker"],
+                    },
+                ]
+            }
+        )
+    assert error.value.args[0] == "INFRA_NETWORK_DEFAULT_ROUTE_ROLE_INVALID"
