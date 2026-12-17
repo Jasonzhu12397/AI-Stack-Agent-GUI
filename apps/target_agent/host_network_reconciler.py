@@ -298,6 +298,13 @@ def _preflight_ovs_dpdk(
             raise HostNetworkReconcileError(
                 "HOST_NETWORK_OVS_DPDK_EXISTING_PORT_CONFLICT"
             )
+        vlan_id = config.get("vlan_id")
+        if vlan_id is not None:
+            tag = _probe(runner, ["ovs-vsctl", "get", "Port", port, "tag"])
+            if tag != str(vlan_id):
+                raise HostNetworkReconcileError(
+                    "HOST_NETWORK_OVS_DPDK_EXISTING_VLAN_CONFLICT"
+                )
         existing_ports.add(port)
     return bridge_exists, existing_ports
 
@@ -351,7 +358,17 @@ def _verify_ovs_dpdk(
         devargs = _probe(
             runner, ["ovs-vsctl", "get", "Interface", port, "options:dpdk-devargs"]
         )
-        devices_ready = devices_ready and port_type == "dpdk" and devargs == pci
+        vlan_id = config.get("vlan_id")
+        tag_ready = True
+        if vlan_id is not None:
+            tag = _probe(runner, ["ovs-vsctl", "get", "Port", port, "tag"])
+            tag_ready = tag == str(vlan_id)
+        devices_ready = (
+            devices_ready
+            and port_type == "dpdk"
+            and devargs == pci
+            and tag_ready
+        )
     ready = (
         initialized == "true"
         and datapath == "netdev"
@@ -378,6 +395,7 @@ def _verify_ovs_dpdk(
         "ports": ports.splitlines() if ports is not None else [],
         "ports_ready": ports_ready,
         "devices_ready": devices_ready,
+        "vlan_id": config.get("vlan_id"),
     }
 
 
@@ -453,6 +471,11 @@ def _apply_ovs_dpdk(
                     f"options:dpdk-devargs={pci}",
                 ]
             )
+            vlan_id = config.get("vlan_id")
+            if vlan_id is not None:
+                commands.append(
+                    ["ovs-vsctl", "set", "Port", port, f"tag={vlan_id}"]
+                )
         for command in commands:
             _run(runner, command, lease_lost_event=lease_lost_event)
             changed = True
@@ -552,6 +575,11 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
             plane = planes.get(plane_key)
             if not isinstance(plane, dict):
                 raise HostNetworkReconcileError("HOST_NETWORK_THREE_FABRIC_PROFILE_REQUIRED")
+            ovs_config = plane.get("ovs_dpdk")
+            if isinstance(ovs_config, dict):
+                ovs_config = dict(ovs_config)
+                if plane.get("vlan_id") is not None:
+                    ovs_config["vlan_id"] = plane["vlan_id"]
             networks.append({
                 "name": plane_key,
                 "role": role,
@@ -569,7 +597,7 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
                     {"data": "kernel", "ovs-dpdk": "vfio-pci", "roce-v2": "mlx5_core"}[role],
                 ),
                 "rdma": plane.get("rdma"),
-                "ovs_dpdk": plane.get("ovs_dpdk"),
+                "ovs_dpdk": ovs_config,
             })
         plan = {"networks": networks}
     else:
@@ -596,7 +624,6 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
                 "cidr",
                 "gateway_ipv4",
                 "ip_pools",
-                "vlan",
                 "dhcp",
             )
         ):
