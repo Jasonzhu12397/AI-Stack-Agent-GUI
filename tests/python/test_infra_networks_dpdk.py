@@ -136,3 +136,37 @@ def test_rocev2_requires_real_boolean_pfc_and_ecn_flags():
     with pytest.raises(InfraNetworkError) as error:
         _network(payload, 0)
     assert error.value.args[0] == "INFRA_NETWORK_ROCE_V2_LOSSLESS_CONFIG_INVALID"
+
+
+def test_ovs_dpdk_requires_valid_bridge_hugepages_and_cpu_set():
+    network = _network(
+        _network_payload(
+            role="ovs-dpdk",
+            data_plane="dpdk",
+            ovs_dpdk={
+                "bridge_name": "br-dpdk",
+                "hugepages_1g": 2,
+                "cpu_cores": "2-5,10-13",
+            },
+        ),
+        0,
+    )
+    assert network["driver_binding"] == "vfio-pci"
+    assert network["ovs_dpdk"]["hugepages_1g"] == 2
+
+
+def test_ovs_dpdk_rejects_zero_hugepages():
+    with pytest.raises(InfraNetworkError) as error:
+        _network(
+            _network_payload(
+                role="ovs-dpdk",
+                data_plane="dpdk",
+                ovs_dpdk={
+                    "bridge_name": "br-dpdk",
+                    "hugepages_1g": 0,
+                    "cpu_cores": "2-5",
+                },
+            ),
+            0,
+        )
+    assert error.value.args[0] == "INFRA_NETWORK_OVS_DPDK_HUGEPAGES_INVALID"
