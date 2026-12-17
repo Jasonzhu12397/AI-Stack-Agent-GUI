@@ -119,7 +119,10 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
                 "role": role,
                 "interfaces": plane.get("interfaces"),
                 "pci_addresses": plane.get("pci_addresses"),
-                "driver_binding": plane.get("driver_binding"),
+                "driver_binding": plane.get(
+                    "driver_binding",
+                    {"data": "kernel", "ovs-dpdk": "vfio-pci", "roce-v2": "mlx5_core"}[role],
+                ),
                 "rdma": plane.get("rdma"),
                 "ovs_dpdk": plane.get("ovs_dpdk"),
             })
@@ -212,11 +215,11 @@ def reconcile_host_networks(
         ports = _interfaces(network)
         for port, pci in zip(ports, network["pci_addresses"], strict=True):
             nic = nic_index.get(port)
-            if nic is None:
-                raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_NIC_NOT_PRESENT")
-            if str(nic.get("pci_address") or "").lower() != pci:
-                raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_PCI_MISMATCH")
             current_driver = _pci_driver(runner, pci)
+            if nic is None and not (role == "ovs-dpdk" and current_driver == "vfio-pci"):
+                raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_NIC_NOT_PRESENT")
+            if nic is not None and str(nic.get("pci_address") or "").lower() != pci:
+                raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_PCI_MISMATCH")
             if port in defaults:
                 raise HostNetworkReconcileError("HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_CONFLICT")
             if role == "data":
@@ -233,7 +236,7 @@ def reconcile_host_networks(
                 })
                 continue
             if role == "ovs-dpdk":
-                if nic.get("address_families"):
+                if nic is not None and nic.get("address_families"):
                     raise HostNetworkReconcileError("HOST_NETWORK_DPDK_INTERFACE_HAS_IP")
                 if current_driver != expected_driver:
                     actions.append({
