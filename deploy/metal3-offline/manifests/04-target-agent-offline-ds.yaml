@@ -52,6 +52,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
+            - name: ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: target-network-secrets
+                  key: roce-switch-qos-attestation-hmac-key
+                  optional: true
             - name: AGENT_ROLE
               value: "target"
             - name: AGENT_TLS_CA_FILE
