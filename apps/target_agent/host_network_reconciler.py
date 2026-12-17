@@ -104,17 +104,15 @@ def _cpu_mask(value: str) -> str:
     for token in value.split(","):
         parts = [int(part) for part in token.split("-")]
         if len(parts) == 1:
-            cpus.add(parts[0])
+            selected = {parts[0]}
         elif len(parts) == 2 and parts[0] <= parts[1]:
-            cpus.update(range(parts[0], parts[1] + 1))
+            selected = set(range(parts[0], parts[1] + 1))
         else:
             raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
-    if not cpus or len(cpus) != sum(
-        len(range(*([int(part) for part in token.split("-")[:1]] + [int(token.split("-")[1]) + 1] if "-" in token else [int(token), int(token) + 1])))
-        for token in value.split(",")
-    ):
-        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
-    if max(cpus) > 4095:
+        if cpus.intersection(selected):
+            raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
+        cpus.update(selected)
+    if not cpus or min(cpus) < 0 or max(cpus) > 4095:
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
     return hex(sum(1 << cpu for cpu in cpus))
 
