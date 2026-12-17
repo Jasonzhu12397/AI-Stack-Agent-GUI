@@ -103,6 +103,7 @@ from .host_network_reconciler import (
     HostNetworkReconcileError,
     reconcile_host_networks,
 )
+from .host_network_commands import run_host_network_command
 from .ironic_client import (
     IronicObservationError,
     get_ironic_node,
@@ -1216,6 +1217,23 @@ def execute(
             )
             if not isinstance(profile, dict):
                 raise HostNetworkReconcileError("HOST_NETWORK_PROFILE_REQUIRED")
+            execution_mode = payload.get("execution_mode", "plan")
+            mutations_enabled = (
+                execution_mode == "execute"
+                and os.environ.get("TARGET_HOST_NETWORK_MUTATIONS_ENABLED", "").lower()
+                == "true"
+            )
+            if execution_mode == "execute":
+                if os.geteuid() != 0:
+                    raise HostNetworkReconcileError("HOST_NETWORK_ROOT_PRIVILEGE_REQUIRED")
+                if not mutations_enabled:
+                    raise HostNetworkReconcileError(
+                        "HOST_NETWORK_MUTATIONS_DISABLED_BY_POLICY"
+                    )
+                if not payload.get("change_approval_id"):
+                    raise HostNetworkReconcileError(
+                        "HOST_NETWORK_CHANGE_APPROVAL_REQUIRED"
+                    )
             observed = collect_local_host_networks(
                 lambda argv: _run_read_only(argv, timeout=20)
             )
@@ -1223,22 +1241,21 @@ def execute(
             def host_runner(argv, timeout=30, max_output_bytes=256 * 1024):
                 if lease_lost_event is not None and lease_lost_event.is_set():
                     return {"available": False, "error": "COMMAND_LEASE_LOST"}
-                result = _run_read_only(argv, timeout=timeout)
+                result = run_host_network_command(
+                    argv,
+                    timeout=timeout,
+                    max_output_bytes=max_output_bytes,
+                    allow_mutations=mutations_enabled,
+                )
                 if lease_lost_event is not None and lease_lost_event.is_set():
                     return {"available": False, "error": "COMMAND_LEASE_LOST"}
-                output_size = (
-                    len(str(result.get("stdout", "")).encode("utf-8"))
-                    + len(str(result.get("stderr", "")).encode("utf-8"))
-                )
-                if output_size > max_output_bytes:
-                    return {"available": False, "error": "HOST_NETWORK_OUTPUT_LIMIT"}
                 return result
 
             evidence = reconcile_host_networks(
                 profile,
                 observed=observed,
                 runner=host_runner,
-                execution_mode=payload.get("execution_mode", "plan"),
+                execution_mode=execution_mode,
                 change_approval_id=payload.get("change_approval_id"),
                 lease_lost_event=lease_lost_event,
             )
