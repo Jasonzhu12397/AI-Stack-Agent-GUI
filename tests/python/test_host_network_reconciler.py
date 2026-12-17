@@ -378,6 +378,7 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
         driver_bind=bind_driver,
         switch_qos_attestation=_signed_switch_attestation(key),
         switch_qos_hmac_key=key,
+        effective_uid=lambda: 0,
     )
     assert result["execution_mode"] == "execute"
     assert result["pending_driver_actions"] == []
@@ -385,3 +386,16 @@ def test_execute_reconciles_dpdk_and_opens_gate_only_with_switch_attestation(tmp
     assert result["switch_qos_verified"] is True
     assert result["deployment_gate_ready"] is True
     assert result["side_effects"] is True
+
+
+def test_host_reconciler_rejects_execute_without_root_privilege():
+    with pytest.raises(HostNetworkReconcileError) as error:
+        reconcile_host_networks(
+            _profile(),
+            observed=_observed(),
+            runner=FakeRunner(),
+            execution_mode="execute",
+            change_approval_id="maintenance-2026-12-17-002",
+            effective_uid=lambda: 10001,
+        )
+    assert error.value.code == "HOST_NETWORK_ROOT_PRIVILEGE_REQUIRED"
