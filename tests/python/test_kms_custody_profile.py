@@ -43,7 +43,7 @@ def test_bootstrap_generates_private_hex_credentials_and_is_idempotent(tmp_path)
         "KMS_SECRET_DIR": str(tmp_path),
     }
     first = subprocess.run(
-        ["/bin/sh", str(SCRIPT)],
+        ["/bin/bash", str(SCRIPT)],
         env=environment,
         text=True,
         capture_output=True,
@@ -58,7 +58,7 @@ def test_bootstrap_generates_private_hex_credentials_and_is_idempotent(tmp_path)
     assert stat.S_IMODE((tmp_path / "token").stat().st_mode) == 0o600
 
     second = subprocess.run(
-        ["/bin/sh", str(SCRIPT)],
+        ["/bin/bash", str(SCRIPT)],
         env=environment,
         text=True,
         capture_output=True,
@@ -72,7 +72,7 @@ def test_bootstrap_generates_private_hex_credentials_and_is_idempotent(tmp_path)
 def _fake_wget(directory: Path, exit_code: int) -> None:
     script = directory / "wget"
     script.write_text(
-        "#!/bin/sh\n"
+        "#!/bin/bash\n"
         "while [ $# -gt 0 ]; do\n"
         "  if [ \"$1\" = \"-O\" ]; then shift; output=\"$1\"; fi\n"
         "  shift\n"
@@ -99,7 +99,7 @@ def test_rotate_script_rewrites_the_kek_and_restores_on_failure(tmp_path):
     }
     rotate = ROOT / "deploy" / "kms" / "rotate.sh"
     first = subprocess.run(
-        ["/bin/sh", str(rotate)], env=environment, text=True, capture_output=True
+        ["/bin/bash", str(rotate)], env=environment, text=True, capture_output=True
     )
     assert first.returncode == 0, first.stderr
     rotated = (secrets / "kek").read_text().strip()
@@ -109,7 +109,7 @@ def test_rotate_script_rewrites_the_kek_and_restores_on_failure(tmp_path):
 
     _fake_wget(fake_bin, 1)
     second = subprocess.run(
-        ["/bin/sh", str(rotate)], env=environment, text=True, capture_output=True
+        ["/bin/bash", str(rotate)], env=environment, text=True, capture_output=True
     )
     assert second.returncode != 0
     assert (secrets / "kek").read_text().strip() == rotated

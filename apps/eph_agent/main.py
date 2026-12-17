@@ -44,6 +44,10 @@ from packages.agent_transport import (
     AgentTransportError,
     CommandLeaseGuard,
     ConfigurationError,
+    OfflinePlanError,
+    emit_failure,
+    load_offline_plan,
+    run_offline_plan,
 )
 from packages.node_files_runner import NodeFilesError
 from packages.node_files_runner import execute as execute_node_files
@@ -1032,7 +1036,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="eph-agent")
     parser.add_argument("--healthcheck", action="store_true")
     parser.add_argument("--readiness-check", action="store_true")
+    parser.add_argument(
+        "--offline-plan",
+        help="run a deterministic local deployment plan without AI or the control plane",
+    )
     args = parser.parse_args()
+    offline_plan = args.offline_plan or os.environ.get("AGENT_OFFLINE_PLAN")
+    if offline_plan:
+        try:
+            plan = load_offline_plan(offline_plan, "eph")
+            result = run_offline_plan(plan, "eph", execute)
+        except OfflinePlanError as exc:
+            return emit_failure(exc)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        return 0
     if args.healthcheck:
         print(json.dumps({"service": "eph-agent", "status": "healthy"}))
         return 0

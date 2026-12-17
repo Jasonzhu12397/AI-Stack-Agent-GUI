@@ -273,10 +273,9 @@ class EtcdBackupExecutor:
 
     def _write_text(self, path: str, body: str) -> bool:
         outcome = self._runner(
-            self._pod_shell(
-                ["sh", "-c", 'printf "%s" "$1" > "$2"', "sh", body, path]
-            ),
+            self._pod_shell(["tee", path]),
             timeout=STEP_TIMEOUT_SECONDS,
+            stdin=body.encode("utf-8"),
         )
         return _ok(outcome)
 

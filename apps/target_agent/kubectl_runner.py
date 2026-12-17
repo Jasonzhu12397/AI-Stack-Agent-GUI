@@ -34,6 +34,7 @@ def run_kubectl(
     max_output_bytes: int = 512 * 1024,
     kubeconfig: str | None = None,
     lease_lost_event: Any = None,
+    stdin: bytes | None = None,
 ) -> dict[str, Any]:
     allowed_environment = (
         "PATH",
@@ -59,6 +60,7 @@ def run_kubectl(
     try:
         process = subprocess.Popen(
             ["kubectl", *arguments],
+            stdin=subprocess.PIPE if stdin is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=False,
@@ -67,6 +69,12 @@ def run_kubectl(
         )
     except OSError as exc:
         return {"available": False, "error": type(exc).__name__}
+    if stdin is not None and process.stdin is not None:
+        try:
+            process.stdin.write(stdin)
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
     selector = selectors.DefaultSelector()
     buffers: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
     total = 0

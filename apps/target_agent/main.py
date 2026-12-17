@@ -81,6 +81,10 @@ from packages.agent_transport import (
     AgentTransportError,
     CommandLeaseGuard,
     ConfigurationError,
+    OfflinePlanError,
+    emit_failure,
+    load_offline_plan,
+    run_offline_plan,
 )
 
 from .capi_pivot import execute_capi_pivot
@@ -2496,7 +2500,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="target-agent")
     parser.add_argument("--healthcheck", action="store_true")
     parser.add_argument("--readiness-check", action="store_true")
+    parser.add_argument(
+        "--offline-plan",
+        help="run a deterministic local deployment plan without AI or the control plane",
+    )
     args = parser.parse_args()
+    offline_plan = args.offline_plan or os.environ.get("AGENT_OFFLINE_PLAN")
+    if offline_plan:
+        try:
+            plan = load_offline_plan(offline_plan, "target")
+            result = run_offline_plan(plan, "target", execute)
+        except OfflinePlanError as exc:
+            return emit_failure(exc)
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        return 0
     if args.healthcheck:
         print(json.dumps({"service": "target-agent", "status": "healthy"}))
         return 0

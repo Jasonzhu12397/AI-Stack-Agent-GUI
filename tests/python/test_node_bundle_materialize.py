@@ -38,7 +38,7 @@ def test_an_installed_image_bundle_is_used_without_a_url(tmp_path):
     (bundle / "manifest.yaml").write_text(
         "stages:\n  - phase: preinit\n    script: pre.sh\n", encoding="utf-8"
     )
-    (bundle / "pre.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bundle / "pre.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
     result = node_files.inspect_bundle({"bundle_sha256": digest})
     assert result["manifest"] == "manifest.yaml"
     assert any(item["script"] == "pre.sh" for item in result["scripts"])

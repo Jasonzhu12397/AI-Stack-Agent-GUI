@@ -28,7 +28,7 @@ func TestParseTrivyReportRejectsInvalidJSON(t *testing.T) {
 
 func TestResolveTrivyBinaryHonoursExplicitPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "trivy")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n"), 0o755); err != nil {
 		t.Fatalf("write fake trivy: %v", err)
 	}
 	t.Setenv("TRIVY_BIN", path)

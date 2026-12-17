@@ -11,7 +11,7 @@ def _bundle(tmp_path, monkeypatch):
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     (bundle / "manifest.yaml").write_text("stages: []\n", encoding="utf-8")
-    (bundle / "preinit.sh").write_text("#!/bin/sh\necho target-ok\n", encoding="utf-8")
+    (bundle / "preinit.sh").write_text("#!/bin/bash\necho target-ok\n", encoding="utf-8")
     monkeypatch.setenv(node_files_runner.STATE_ENV, str(tmp_path / "state"))
     monkeypatch.setenv(node_files_runner.ROOTS_ENV, str(tmp_path))
     return bundle

@@ -20,7 +20,7 @@ def _archive(path: Path, *, include_manifest: bool = True, name: str = "preinit.
             info = tarfile.TarInfo("manifest.yaml")
             info.size = len(manifest)
             archive.addfile(info, io.BytesIO(manifest))
-        script = b"#!/bin/sh\necho image\n"
+        script = b"#!/bin/bash\necho image\n"
         info = tarfile.TarInfo(name)
         info.size = len(script)
         info.mode = 0o755

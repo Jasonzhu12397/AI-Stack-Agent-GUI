@@ -332,7 +332,7 @@ def build_plan(
 def render_postflight_script(profile: dict[str, Any]) -> str:
     """Return a guest-side check that fails when a baked component is missing."""
     lines = [
-        "#!/bin/sh",
+        "#!/bin/bash",
         "set -eu",
         "PATH=/usr/local/sbin:/usr/sbin:/usr/local/bin:/usr/bin:/sbin:/bin:/opt/cni/bin",
         "export PATH",
@@ -714,7 +714,7 @@ def _write_image_files(
     postflight.write_text(render_postflight_script(profile), encoding="utf-8")
     uploads.append((postflight, "/usr/local/sbin/os-image-postflight"))
     sbom = stage / "os-image-sbom.sh"
-    sbom.write_text("#!/bin/sh\nset -eu\n" + sbom_command + "\n", encoding="utf-8")
+    sbom.write_text("#!/bin/bash\nset -eu\n" + sbom_command + "\n", encoding="utf-8")
     uploads.append((sbom, "/usr/local/sbin/os-image-sbom"))
     return uploads
 
@@ -836,7 +836,7 @@ def _assemble_disk_image(
         )
         install = (
             "export DEBIAN_FRONTEND=noninteractive; "
-            "printf '#!/bin/sh\\nexit 101\\n' > /usr/sbin/policy-rc.d; "
+            "printf '#!/bin/bash\\nexit 101\\n' > /usr/sbin/policy-rc.d; "
             "apt-get update; "
             "apt-get install -y --no-install-recommends "
             "-o Dpkg::Options::=--force-confdef "
@@ -923,7 +923,7 @@ def _assemble_live_iso(
             shutil.copy2(source, target)
         hook = config / "hooks" / "live" / "0100-install.chroot"
         hook.write_text(
-            "#!/bin/sh\nset -eu\n" + "\n".join(run_commands) + "\n",
+            "#!/bin/bash\nset -eu\n" + "\n".join(run_commands) + "\n",
             encoding="utf-8",
         )
         hook.chmod(0o755)

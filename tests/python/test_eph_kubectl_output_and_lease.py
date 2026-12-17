@@ -13,7 +13,7 @@ from apps.target_agent import eph_cleanup
 
 def _fake_kubectl(directory: str, body: str) -> None:
     path = Path(directory) / "kubectl"
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 

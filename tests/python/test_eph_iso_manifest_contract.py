@@ -72,7 +72,7 @@ def test_iso_bootstrap_replaces_only_a_digest_pinned_image() -> None:
 def test_iso_manifest_installer_populates_the_bootstrap_runtime_directory(tmp_path: Path) -> None:
     script = ROOT / "eph-iso" / "install-runtime.sh"
     environment = {**os.environ, "DESTDIR": str(tmp_path)}
-    subprocess.run(["sh", str(script)], check=True, env=environment)
+    subprocess.run(["bash", str(script)], check=True, env=environment)
 
     installed = tmp_path / "usr" / "share" / "ai-agent-studio" / "eph-manifests"
     assert {path.name for path in installed.iterdir()} == {
