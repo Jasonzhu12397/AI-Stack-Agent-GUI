@@ -125,3 +125,5 @@ The Express API dispatches host-network work through Go Agent Control. Configure
 The Target Agent image must include `iproute2`, `pciutils`, `kmod`, `rdma-core`, `ethtool` and OVS client tools. Its DaemonSet mounts host `/sys`, `/lib/modules` and `/run/openvswitch`; the host OS must run the Open vSwitch service. Missing Agent Control URL/key, host mounts or the OVSDB socket must fail closed rather than falling back to local simulation.
 
 With Docker Compose, copy `.env.example` to `.env`, set `AGENT_CONTROL_PLATFORM_KEY`, then run `docker compose --profile go up -d agent-studio-backend agent-studio-go-backend`. Compose points the Express `AGENT_CONTROL_API_URL` at the Go service container.
+
+The target OS must also enable `dev-hugepages.mount` (1GiB hugetlbfs) and order `openvswitch-switch.service` after that mount. Allocating HugePages in sysfs without the hugetlbfs mount does not qualify as OVS-DPDK readiness.
