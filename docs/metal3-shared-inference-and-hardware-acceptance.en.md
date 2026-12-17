@@ -95,3 +95,25 @@ The contract is not yet hardware-accepted. Python mTLS Agent transport and manif
 ## Version policy
 
 EPH, Target bare-metal and KubeVirt Target node images must derive from one authoritative Release Lock. It pins Kubernetes binaries/runtime, CAPI, CAPM3, IPAM, BMO, Ironic and all OCI digests. A version string or UI default change is not an upgrade. Keep the workflow in PARTIAL / SIMULATION until lock, manifests, images, checksums, OS builds and boot/integration evidence agree.
+
+## Three independent data fabrics and host reconciliation
+
+Metal3 target nodes must model three separate physical NIC assignments. They must not be collapsed into one external_data network:
+
+| Fabric | LLD key | PCI driver | Responsibility |
+| --- | --- | --- | --- |
+| Ordinary workload data | external_data | Linux kernel netdevice | Standard Pod and workload IP traffic |
+| OVS-DPDK | ovs_dpdk | vfio-pci | OVS userspace DPDK forwarding |
+| RoCEv2 high-speed fabric | roce_v2 | mlx5_core | RDMA/RoCEv2, PFC and ECN |
+
+Each fabric requires its own NIC names and PCI BDFs with one-to-one mapping. Duplicate interface or PCI assignments are rejected. None of the data fabrics may carry the node's default management route. DPDK NICs must have no IP addresses and must pass IOMMU-group isolation checks; a group containing an unassigned device blocks vfio-pci binding.
+
+The Target Agent exposes a host reconciliation action:
+- `target.network.host.reconcile` is read-only by default.
+- DPDK driver changes require a change approval ID. The reconciler checks management routes, IP addresses, IOMMU groups and the previous driver before bringing the interface down and binding vfio-pci. A failed bind attempts to restore the original driver and link state.
+- OVS-DPDK readiness checks the bridge `datapath_type=netdev`, DPDK initialization, PCI devargs, PMD CPU mask, and 1G HugePages and CPU locality on the NIC's NUMA node.
+- RoCEv2 checks mlx5_core, an ACTIVE RDMA link, the configured GID and host PFC priority. Switch-side ECN/PFC still requires independent switch acceptance evidence; host checks cannot prove switch configuration.
+
+The target OS must preinstall Open vSwitch, DPDK, RDMA tools and the vfio-pci kernel module. The Target Agent DaemonSet must access host `/sys`, `/lib/modules` and `/run/openvswitch`, with constrained host-network privileges. Missing OVS services, tools, NUMA/IOMMU evidence or switch QoS evidence must keep the deployment gate closed.
+
+The reconciler and automated tests are implemented, but this is not evidence of acceptance on real NICs, switches or physical nodes. `deployment_gate_ready` can become true only after OVS-DPDK, RoCEv2 and switch-side QoS evidence all pass.
