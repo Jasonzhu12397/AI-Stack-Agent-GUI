@@ -120,3 +120,19 @@ def test_three_fabrics_reject_reused_physical_nic():
     with pytest.raises(InfraNetworkError) as error:
         plan_infra_networks({"networks": [control, data, dpdk, roce]})
     assert error.value.args[0] == "INFRA_NETWORK_THREE_FABRIC_INTERFACE_CONFLICT"
+
+
+def test_rocev2_requires_real_boolean_pfc_and_ecn_flags():
+    payload = _network_payload(
+        role="roce-v2",
+        rdma={
+            "transport": "RoCEv2",
+            "gid_index": 3,
+            "pfc_enabled": "false",
+            "pfc_priority": 3,
+            "ecn_enabled": True,
+        },
+    )
+    with pytest.raises(InfraNetworkError) as error:
+        _network(payload, 0)
+    assert error.value.args[0] == "INFRA_NETWORK_ROCE_V2_LOSSLESS_CONFIG_INVALID"
