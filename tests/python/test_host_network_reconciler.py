@@ -99,6 +99,8 @@ class FakeRunner:
             driver = self.drivers.get(pci, "")
             stdout = f"Kernel driver in use: {driver}" if driver else ""
             return {"available": True, "returncode": 0, "stdout": stdout}
+        if argv[:4] == ["dcb", "pfc", "show", "dev"]:
+            return {"available": True, "returncode": 0, "stdout": "prio-pfc 3:on"}
         if argv == ["rdma", "link", "show"]:
             return {
                 "available": True,
@@ -108,12 +110,30 @@ class FakeRunner:
         return {"available": True, "returncode": 0, "stdout": ""}
 
 
+def _bind_sysfs_driver(root: Path, pci_address: str, driver: str) -> None:
+    device = root / "bus/pci/devices" / pci_address
+    device.mkdir(parents=True, exist_ok=True)
+    driver_dir = root / "bus/pci/drivers" / driver
+    driver_dir.mkdir(parents=True, exist_ok=True)
+    (device / "driver").symlink_to(driver_dir, target_is_directory=True)
+
+
+def _iommu_group(root: Path, pci_address: str) -> None:
+    group_devices = root / "bus/pci/devices" / pci_address / "iommu_group/devices"
+    group_devices.mkdir(parents=True, exist_ok=True)
+    (group_devices / pci_address).mkdir(exist_ok=True)
+
+
 def _sysfs(root: Path):
     netdev = root / "class/net/ens6f0/device/infiniband/mlx5_0"
     gid = root / "class/infiniband/mlx5_0/ports/1/gids/3"
     netdev.mkdir(parents=True)
     gid.parent.mkdir(parents=True)
     gid.write_text("fe80::1", encoding="ascii")
+    _iommu_group(root, "0000:05:00.0")
+    _bind_sysfs_driver(root, "0000:05:00.0", "ice")
+    _bind_sysfs_driver(root, "0000:04:00.0", "ice")
+    _bind_sysfs_driver(root, "0000:06:00.0", "mlx5_core")
     return root
 
 
@@ -177,6 +197,9 @@ def test_host_reconciler_requires_change_approval_for_execute():
 def test_host_reconciler_rejects_missing_roce_gid(tmp_path):
     root = tmp_path
     (root / "class/net/ens6f0/device/infiniband/mlx5_0").mkdir(parents=True)
+    _iommu_group(root, "0000:05:00.0")
+    _bind_sysfs_driver(root, "0000:05:00.0", "ice")
+    _bind_sysfs_driver(root, "0000:06:00.0", "mlx5_core")
     with pytest.raises(HostNetworkReconcileError) as error:
         reconcile_host_networks(
             _profile(),
