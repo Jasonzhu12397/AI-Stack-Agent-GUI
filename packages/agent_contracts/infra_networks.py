@@ -422,12 +422,18 @@ def _network(value: Any, index: int) -> dict[str, Any]:
             or not 0 <= pfc_priority <= 7
         ):
             raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_PFC_PRIORITY_INVALID")
+        pfc_enabled = rdma.get("pfc_enabled", True)
+        ecn_enabled = rdma.get("ecn_enabled", True)
+        if not isinstance(pfc_enabled, bool) or not isinstance(ecn_enabled, bool):
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_LOSSLESS_CONFIG_INVALID")
+        if not pfc_enabled or not ecn_enabled:
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_LOSSLESS_CONFIG_REQUIRED")
         rdma = {
             "transport": "RoCEv2",
             "gid_index": gid_index,
-            "pfc_enabled": bool(rdma.get("pfc_enabled", True)),
+            "pfc_enabled": pfc_enabled,
             "pfc_priority": pfc_priority,
-            "ecn_enabled": bool(rdma.get("ecn_enabled", True)),
+            "ecn_enabled": ecn_enabled,
         }
     elif rdma is not None:
         raise InfraNetworkError("INFRA_NETWORK_RDMA_ROLE_INVALID")
