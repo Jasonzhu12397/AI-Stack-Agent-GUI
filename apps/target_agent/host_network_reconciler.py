@@ -548,6 +548,13 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
                 "role": role,
                 "interfaces": plane.get("interfaces"),
                 "pci_addresses": plane.get("pci_addresses"),
+                "mtu": plane.get("mtu", 1500),
+                "cidr": plane.get("cidr"),
+                "gateway_ipv4": plane.get("gateway_ipv4", plane.get("gateway")),
+                "ip_pools": plane.get("ip_pools", []),
+                "vlan": plane.get("vlan_id", plane.get("vlan")),
+                "dhcp": plane.get("dhcp", False),
+                "default_route": plane.get("default_route", False),
                 "driver_binding": plane.get(
                     "driver_binding",
                     {"data": "kernel", "ovs-dpdk": "vfio-pci", "roce-v2": "mlx5_core"}[role],
@@ -570,6 +577,23 @@ def _validate_profile(profile: Any) -> dict[str, Any]:
     claimed_pci: dict[str, str] = {}
     for role in required:
         network = by_role[role]
+        if network.get("default_route") is True:
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_FORBIDDEN"
+            )
+        if role == "ovs-dpdk" and any(
+            network.get(field) not in (None, "", [], False)
+            for field in (
+                "cidr",
+                "gateway_ipv4",
+                "ip_pools",
+                "vlan",
+                "dhcp",
+            )
+        ):
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_OVS_DPDK_L3_CONFIG_FORBIDDEN"
+            )
         if network.get("driver_binding") != expected_drivers[role]:
             raise HostNetworkReconcileError("HOST_NETWORK_DRIVER_BINDING_INVALID")
         ports = _interfaces(network)
@@ -690,6 +714,16 @@ def reconcile_host_networks(
                     else "HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_CONFLICT"
                 )
                 raise HostNetworkReconcileError(code)
+            if role in {"data", "roce-v2"}:
+                if str(nic.get("state", "")).upper() != "UP":
+                    raise HostNetworkReconcileError(
+                        "HOST_NETWORK_FABRIC_LINK_NOT_UP"
+                    )
+                expected_mtu = network.get("mtu", 1500)
+                if nic.get("mtu") != expected_mtu:
+                    raise HostNetworkReconcileError(
+                        "HOST_NETWORK_FABRIC_MTU_MISMATCH"
+                    )
             if role == "data":
                 if current_driver == "vfio-pci":
                     raise HostNetworkReconcileError(
