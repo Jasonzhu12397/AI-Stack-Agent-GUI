@@ -1,52 +1,41 @@
-# ADR 0001: 技术栈选型、执行契约与可运行架构骨架
+# ADR 0001：技术栈选型、执行契约与可运行架构骨架
 
-## 状态
-已接受 (Accepted) - 2026-11-01
+**状态：历史决策（Accepted，2026-11-01；后续实现与架构边界已演进）**
 
-## 背景与目标
-需要为《AI Agent Studio》搭建一个真实可运行、可测试、可审计的初始工程骨架。平台要求具备清晰的模块边界：
-- 控制面 API (Control Plane API)
-- Agent & Workflow 执行 Worker (Task Engine & Worker)
-- 前端 Web Studio 编排与管控界面 (Builder, Runs, Governance, Trace)
-- 模拟 Provider (FakeModel, FakeTool, FakeMCPServer)，隔绝未授权外部依赖
-- 不可变发布、租户隔离、审计追踪与执行安全状态机
+> 本 ADR 记录初始技术选型背景，不覆盖当前仓库事实。当前运行结构请看 [README](../../README.zh-CN.md) 和 [当前实现状态](../current-implementation-status.zh-CN.md)。若与当前代码或后续 ADR 冲突，以更新的决策和实际代码为准。
 
-## 备选方案及权衡
-1. **方案 A：纯 Python FastAPI + Celery/ARQ + React 前端**
-   - 优点：与 Python 数据科学生态契合。
-   - 缺点：在容器与单进程集成开发环境中，多进程协同、热装配及前后端即时联调需要额外复杂的多层代理与外部进程调度，单容器轻量体验较重。
-2. **方案 B：Node.js / TypeScript 全栈 (Express + Vite + TSX) + 模块化契约单体架构**
-   - 优点：
-     - 完全统一的 TypeScript 强类型体系（共享 OpenAPI JSON Schema、DTO 与领域模型契约）。
-     - 支持作为 Vite 中间件（在端口 3000 单一端口无缝提供完整 REST API `/api/v1` 和前端 UI），同时模块化解耦 Control Plane、Worker Engine 与 Plugin Sandbox。
-     - 支持使用 `node:test` 进行毫秒级、免外部依赖的高速逻辑单元测试。
-     - 具备开箱即用的高并发与流式通信优势，未来无缝对接分布式部署。
-3. **方案 C：混合微服务 (Docker Compose)**
-   - 缺点：违反手册“先模块化单体控制面 + 独立 Worker，不以过早微服务化替代模块边界”的不变量。
+## 背景
 
-## 选择及理由
-选择 **方案 B**，采用具备明确包边界的 TypeScript 模块化工程架构：
-- 严格遵循 `/api/v1` OpenAPI 3.1 规范与 JSON Schema 契约；
-- 后端提供完整的 `Principal` 鉴权中间件、`RunStateMachine` 原子租约与心跳、`AuditEvent` 审计日志，以及 `FakeModel` / `FakeTool` / `FakeMCPServer`；
-- 前端通过 React 19 + Tailwind CSS 构建高保真 Studio，集成系统概览、Agent 编排与调试、工作流 DAG 画布、审批队列、工具连接与审计流；
-- 预留标准 Dockerfile 与 docker-compose.yml 供生产容器化部署。
+初始目标是建立可运行、可测试、可审计的 AI Agent Studio 骨架，包含 Control Plane API、Agent/Workflow Worker、Web Studio、Fake Provider、不可变发布、租户隔离、审计和安全状态机。
 
-## 安全/数据保留/成本影响
-- **数据存储**：默认权威持久存储与状态锁采用 ACID 事务存储驱动，配合内存/文件 WAL 支持本地无门槛启动与幂等写入；
-- **凭据管理**：零明文 Secret 存储，只存短期引用；
-- **成本**：开发态全部默认接入 FakeModel 和 FakeTool，零公网 API 调用费用。
+## 历史备选方案
 
-## 验证环境与实测证据
-- Node.js v22+
-- TypeScript 5.8+ / ES2022
-- `node:test` 单元测试通过
-- `http://localhost:3000/api/v1/health` 健康检查契约验证通过
+1. **Python FastAPI + Celery/ARQ + React：** Python 生态丰富，但在单容器开发体验中需要处理多进程协调。
+2. **Node.js/TypeScript + Express/Vite：** 共享类型、OpenAPI/JSON Schema 契约和快速本地测试较方便。
+3. **过早拆分微服务：** 当时认为会增加部署和开发复杂度，因此优先模块化边界。
 
-## 回滚方案与负责人
-- 回滚策略：代码均经由 Git 分支管理，状态存储具备模式迁移版本控制；
-- 负责人：AI Agent Studio 核心架构组
+## 历史选择
 
-## 尚未验证的外部依赖
-- 生产环境 OIDC 真实 IdP 对接（目前使用受控 Local Identity Adapter）
-- 生产 Kubernetes 集群实际 CRD 适配（目前使用 Fake 模拟器）
-- 生产 MCP 远程网络连接（目前使用本地内存受控 FakeMCPServer）
+当时选择 TypeScript/Express 模块化工程，采用 `/api/v1` 契约、Principal 鉴权、Run 状态机、审计事件和 FakeModel/FakeTool/FakeMCPServer。
+
+该选择解释了当前 GUI 仓库的 TypeScript/Express 应用服务来源，但不能将其误读为所有后端服务都已统一，仓库另有独立 Go Metal3 服务和 Python Agent。
+
+## 当前约束与后续演进
+
+- 当前 GUI 仓库运行时：React/TypeScript/Vite、TypeScript/Express、独立 Go Metal3 服务、Python EPH/Target Agent。
+- Rust 是独立主产品的目标后端路线，不代表此 GUI 仓库已经切换到 Rust。
+- Django 已废弃，不允许新建 Django 服务、依赖、迁移或兼容层。
+- Omni 和 Metal3 是独立部署模式。
+- 所有功能状态必须由代码、测试和部署证据支持。
+
+## 安全与数据原则
+
+凭据不得明文持久化；开发态 Fake Provider 不得被描述为生产集成；真实外部写操作必须具备明确环境、凭据、权限和审批。
+
+## 历史验证记录
+
+原 ADR 记录 Node.js 22+、TypeScript 5.8+、`node:test` 和本地健康检查。该记录仅说明当时的验证范围，不代表当前 HEAD 的 CI 状态。
+
+## 未验证的外部依赖
+
+生产 OIDC、真实 Kubernetes CRD、远程 MCP、真实 BMC/裸金属操作仍需独立集成和验收证据。
