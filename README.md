@@ -68,3 +68,7 @@ The release manager must select compatible Kubernetes, CAPI, CAPM3, IPAM, BMO an
 - Use least-privilege RBAC, mTLS identities, bounded requests, idempotency keys and auditable state transitions.
 - Keep source code and code comments in English.
 - Do not introduce Django or describe simulated paths as production-ready.
+
+## Documentation / 文档中心
+
+- [中文文档索引](docs/README.md) · [English documentation index](docs/README.en.md)
