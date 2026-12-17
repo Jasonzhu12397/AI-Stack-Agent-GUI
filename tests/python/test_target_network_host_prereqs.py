@@ -53,3 +53,13 @@ def test_target_agent_image_and_daemonset_expose_host_network_tools():
         assert package in dockerfile
     for mount_path in ("/sys", "/lib/modules", "/run/openvswitch"):
         assert f"mountPath: {mount_path}" in daemonset
+
+
+def test_target_os_real_build_stages_apt_packages_before_offline_export():
+    build_script = (
+        ROOT / "deploy/metal3-offline/target-node-os/build-target-node-os.sh"
+    ).read_text(encoding="utf-8")
+    assert 'TARGET_OS_BUILD_NETWORK="${TARGET_OS_BUILD_NETWORK:-default}"' in build_script
+    assert 'docker build --network="${TARGET_OS_BUILD_NETWORK}"' in build_script
+    assert "exported image tar is offline" in build_script
+    assert "TARGET_OS_BUILD_NETWORK=none is unsupported" in build_script
