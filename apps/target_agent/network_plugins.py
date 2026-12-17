@@ -114,7 +114,7 @@ def plan_network_stack(spec: Any) -> list[NetworkPlugin]:
                     raise NetworkStackError("NETWORK_STACK_ROCE_V2_INTERFACES_REQUIRED")
                 if not isinstance(pci_addresses, list) or len(pci_addresses) != len(interfaces):
                     raise NetworkStackError("NETWORK_STACK_ROCE_V2_PCI_BINDING_REQUIRED")
-                if any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\\.[0-7]", item) for item in pci_addresses):
+                if any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]", item) for item in pci_addresses):
                     raise NetworkStackError("NETWORK_STACK_ROCE_V2_PCI_INVALID")
                 if normalized_config.get("driver_binding") != "mlx5_core" or normalized_config.get("transport") != "RoCEv2":
                     raise NetworkStackError("NETWORK_STACK_ROCE_V2_DRIVER_INVALID")
