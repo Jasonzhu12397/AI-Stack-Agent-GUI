@@ -217,8 +217,8 @@ def test_host_reconciler_requires_change_approval_for_execute():
 
 
 def test_host_reconciler_rejects_missing_roce_gid(tmp_path):
-    root = tmp_path
-    (root / "class/net/ens6f0/device/infiniband/mlx5_0").mkdir(parents=True)
+    root = _sysfs(tmp_path)
+    (root / "class/infiniband/mlx5_0/ports/1/gids/3").unlink()
     with pytest.raises(HostNetworkReconcileError) as error:
         reconcile_host_networks(
             _profile(),
