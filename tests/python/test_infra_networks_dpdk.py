@@ -182,13 +182,35 @@ def test_ovs_dpdk_rejects_zero_hugepages():
     assert error.value.args[0] == "INFRA_NETWORK_OVS_DPDK_HUGEPAGES_INVALID"
 
 
-def test_ovs_dpdk_rejects_ip_vlan_and_default_route_configuration():
+def test_ovs_dpdk_vlan_is_applied_as_an_ovs_port_tag():
+    network = _network(
+        _network_payload(
+            role="ovs-dpdk",
+            data_plane="dpdk",
+            cidr=None,
+            ip_pools=[],
+            vlan=201,
+            ovs_dpdk={
+                "bridge_name": "br-dpdk",
+                "hugepages_1g": 2,
+                "cpu_cores": "2-5",
+            },
+        ),
+        0,
+    )
+    assert network["vlan"] == 201
+    assert network["ovs_dpdk"]["vlan_id"] == 201
+    assert render_sriov_node_policies({"networks": [network]}) == []
+
+
+def test_ovs_dpdk_rejects_ip_and_default_route_configuration():
     with pytest.raises(InfraNetworkError) as error:
         _network(
             _network_payload(
                 role="ovs-dpdk",
                 data_plane="dpdk",
-                vlan=120,
+                cidr="10.20.0.0/24",
+                ip_pools=[],
             ),
             0,
         )
