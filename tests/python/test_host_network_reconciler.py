@@ -60,19 +60,21 @@ def _observed():
     return {
         "nics": [
             {"name": "ens4f0", "pci_address": "0000:04:00.0", "driver": "ice"},
-            {"name": "ens5f0", "pci_address": "0000:05:00.0", "driver": "ice", "address_families": []},
+            {"name": "ens5f0", "pci_address": "0000:05:00.0", "driver": "ice", "state": "UP", "address_families": []},
             {"name": "ens6f0", "pci_address": "0000:06:00.0", "driver": "mlx5_core"},
         ]
     }
 
 
 class FakeRunner:
-    def __init__(self, drivers=None):
+    def __init__(self, drivers=None, fail_vfio_bind=False):
         self.drivers = drivers or {
             "0000:04:00.0": "ice",
             "0000:05:00.0": "ice",
             "0000:06:00.0": "mlx5_core",
         }
+        self.fail_vfio_bind = fail_vfio_bind
+        self.ovs = {"initialized": "true", "datapath": "netdev", "mask": "0x3c"}
         self.commands = []
 
     def __call__(self, argv, timeout=30, max_output_bytes=262144):
@@ -84,6 +86,24 @@ class FakeRunner:
             driver = self.drivers.get(pci, "")
             stdout = f"Kernel driver in use: {driver}" if driver else ""
             return {"available": True, "returncode": 0, "stdout": stdout}
+        if argv[:2] == ["driverctl", "set-override"]:
+            pci, driver = argv[2], argv[3]
+            if not (self.fail_vfio_bind and driver == "vfio-pci"):
+                self.drivers[pci] = driver
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:2] == ["ovs-vsctl", "get"]:
+            if argv[2:5] == ["Open_vSwitch", ".", "dpdk_initialized"]:
+                return {"available": True, "returncode": 0, "stdout": self.ovs["initialized"]}
+            if argv[2:5] == ["Bridge", "br-dpdk", "datapath_type"]:
+                return {"available": True, "returncode": 0, "stdout": self.ovs["datapath"]}
+            if argv[-1] == "other_config:dpdk-pmd-cpu-mask":
+                return {"available": True, "returncode": 0, "stdout": self.ovs["mask"]}
+            if argv[2:4] == ["Interface", "dpdk0"] and argv[-1] == "type":
+                return {"available": True, "returncode": 0, "stdout": "dpdk"}
+            if argv[2:4] == ["Interface", "dpdk0"] and argv[-1] == "options:dpdk-devargs":
+                return {"available": True, "returncode": 0, "stdout": "0000:05:00.0"}
+        if argv[:2] == ["ovs-vsctl", "list-ports"]:
+            return {"available": True, "returncode": 0, "stdout": "dpdk0"}
         if argv == ["rdma", "link", "show"]:
             return {
                 "available": True,
@@ -105,6 +125,12 @@ def _sysfs(root: Path):
     netdev.mkdir(parents=True)
     gid.parent.mkdir(parents=True)
     gid.write_text("fe80::1", encoding="ascii")
+    pci = root / "bus/pci/devices/0000:05:00.0"
+    pci.mkdir(parents=True)
+    (pci / "numa_node").write_text("0", encoding="ascii")
+    hugepages = root / "devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
+    hugepages.parent.mkdir(parents=True)
+    hugepages.write_text("2", encoding="ascii")
     return root
 
 
@@ -251,3 +277,47 @@ def test_host_reconciler_requires_roce_pfc_priority(tmp_path):
             sysfs_root=_sysfs(tmp_path),
         )
     assert error.value.code == "HOST_NETWORK_ROCE_PFC_NOT_ENABLED"
+
+
+def _profile_with_ovs_dpdk():
+    profile = _profile()
+    profile["networks"][2]["ovs_dpdk"] = {
+        "bridge_name": "br-dpdk",
+        "hugepages_1g": 2,
+        "cpu_cores": "2-5",
+    }
+    return profile
+
+
+def test_host_reconciler_executes_approved_dpdk_binding_and_ovs_setup(tmp_path):
+    runner = FakeRunner()
+    result = reconcile_host_networks(
+        _profile_with_ovs_dpdk(),
+        observed=_observed(),
+        runner=runner,
+        execution_mode="execute",
+        change_approval_id="CHG-2026-001",
+        sysfs_root=_sysfs(tmp_path),
+    )
+    assert runner.drivers["0000:05:00.0"] == "vfio-pci"
+    assert ["driverctl", "set-override", "0000:05:00.0", "vfio-pci"] in runner.commands
+    assert result["side_effects"] is True
+    assert result["ovs_dpdk"]["ready"] is True
+    assert result["deployment_gate_ready"] is False
+
+
+def test_host_reconciler_rolls_back_failed_dpdk_driver_binding(tmp_path):
+    runner = FakeRunner(fail_vfio_bind=True)
+    with pytest.raises(HostNetworkReconcileError) as error:
+        reconcile_host_networks(
+            _profile_with_ovs_dpdk(),
+            observed=_observed(),
+            runner=runner,
+            execution_mode="execute",
+            change_approval_id="CHG-2026-002",
+            sysfs_root=_sysfs(tmp_path),
+        )
+    assert error.value.code == "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED_ROLLED_BACK"
+    assert error.value.side_effects is True
+    assert runner.drivers["0000:05:00.0"] == "ice"
+    assert ["ip", "link", "set", "dev", "ens5f0", "up"] in runner.commands
