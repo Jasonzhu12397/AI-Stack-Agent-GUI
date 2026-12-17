@@ -44,10 +44,19 @@ BILINGUAL_PAIRS = (
     ("docs/metal3-release-management.zh-CN.md", "docs/metal3-release-management.en.md"),
     ("docs/kubernetes-version-upgrades.zh-CN.md", "docs/kubernetes-version-upgrades.en.md"),
     ("docs/threat-model.zh-CN.md", "docs/threat-model.en.md"),
-    ("docs/metal3-shared-inference-and-hardware-acceptance.zh-CN.md", "docs/metal3-shared-inference-and-hardware-acceptance.en.md"),
+    (
+        "docs/metal3-shared-inference-and-hardware-acceptance.zh-CN.md",
+        "docs/metal3-shared-inference-and-hardware-acceptance.en.md",
+    ),
     ("docs/vibe-coding.md", "docs/vibe-coding.en.md"),
-    ("docs/adr/0001-technology-stack-and-executable-skeleton.zh-CN.md", "docs/adr/0001-technology-stack-and-executable-skeleton.en.md"),
-    ("deploy/metal3-offline/source-build/README.md", "deploy/metal3-offline/source-build/README.en.md"),
+    (
+        "docs/adr/0001-technology-stack-and-executable-skeleton.zh-CN.md",
+        "docs/adr/0001-technology-stack-and-executable-skeleton.en.md",
+    ),
+    (
+        "deploy/metal3-offline/source-build/README.md",
+        "deploy/metal3-offline/source-build/README.en.md",
+    ),
 )
 
 LINK_PATTERN = re.compile(r"!?(?:\[[^\]]*\])\(([^)]+)\)")
