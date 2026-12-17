@@ -236,7 +236,7 @@ def test_host_reconciler_accepts_vfio_bound_nic_missing_from_ip_inventory(tmp_pa
     assert result["planned_driver_actions"] == []
 
 
-def test_host_reconciler_requires_roce_pfc_priority():
+def test_host_reconciler_requires_roce_pfc_priority(tmp_path):
     runner = FakeRunner()
 
     def without_pfc(argv, **kwargs):
@@ -250,6 +250,6 @@ def test_host_reconciler_requires_roce_pfc_priority():
             _profile(),
             observed=_observed(),
             runner=without_pfc,
-            sysfs_root=Path("/tmp"),
+            sysfs_root=_sysfs(tmp_path),
         )
     assert error.value.code == "HOST_NETWORK_ROCE_PFC_NOT_ENABLED"
