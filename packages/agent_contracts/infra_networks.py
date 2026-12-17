@@ -458,7 +458,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         if (
             not isinstance(hugepages_1g, int)
             or isinstance(hugepages_1g, bool)
-            or not 0 <= hugepages_1g <= 4096
+            or not 1 <= hugepages_1g <= 4096
         ):
             raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_HUGEPAGES_INVALID")
         if not isinstance(cpu_cores, str) or not re.fullmatch(
