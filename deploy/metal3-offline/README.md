@@ -60,6 +60,19 @@ On the offline build host, after confirming all source archives and binary input
 
 These commands are workflow entrypoints, not a guarantee that a real ISO/QCOW2 artifact will be produced. Record the exact command output, build mode, artifact path, SHA256, SBOM and provenance. Inspect the resulting filesystem and verify the actual kubeadm/kubelet/kubectl/clusterctl versions against the same Release Lock.
 
+## Network planes and bridge policy
+
+The physical Metal3 path does not use a `pxe-br` bridge on either the EPH or a Target host. A bridge is a host-side L2 switch; a bare-metal Target has no OS yet when firmware PXE runs, so it cannot own one. The reference planes are:
+
+| Plane | VLAN | CIDR | Where the interface lives |
+|---|---|---|---|
+| BMC OOB (Redfish/IPMI) | 100 | 192.168.100.0/24 | EPH management NIC `eth1.100` only if EPH calls BMCs; BMC ports on the OOB switch |
+| Ironic PXE/provisioning | 101 | 172.22.0.0/24 | EPH provisioning NIC `eth0.101`; Target firmware PXE on its physical NIC/VLAN 101 |
+| Control plane | 200 | 10.200.0.0/24 | EPH control NIC and Target control-plane NIC on `bond0.200` or the declared VLAN |
+| Data / storage / SR-IOV | 300/301 and profile-defined | profile-defined | Target data bond, never the EPH unless it joins that fabric |
+
+For a physical deployment the provisioning path is `physical NIC -> VLAN 101 sub-interface -> DHCP/TFTP/HTTP on EPH`. The Target boots from firmware PXE using its physical NIC; after provisioning, its OS builds `eth0.101` (or the declared bond/VLAN) from Metal3 `networkData`. Do not pre-create a bridge on the Target, and do not require one on the EPH. A bridge belongs only to a virtualized lab where the EPH is a hypervisor and Target nodes are VMs attached to that bridge.
+
 ## Two-stage deployment sequence
 
 ### Phase 1 — EPH bootstrap

@@ -24,6 +24,8 @@ On the isolated build host, after all required inputs are staged:
 ./deploy/metal3-offline/source-build/build-metal3-from-source.sh
 ```
 
+`metal3-sources-lock.json` must be generated from the active `release-lock.json` and record an immutable 40-character commit SHA for BMO, CAPM3, IPAM and Ironic. The build runs `tools/verify_metal3_source_lock.py` before compiling and fails on any version, release-lock digest or source-commit mismatch; it never falls back to a stale static source version.
+
 The build must run with network access disabled where supported and use vendored dependencies (for example `GOPROXY=off` and `-mod=vendor`). It must fail if a required source tree, dependency, image archive or checksum is missing. Do not use `|| true` for required artifacts.
 
 Record the exact build mode, command output, generated files, SHA256 values, SBOM and provenance. Inspect generated images and binaries rather than relying only on a successful script exit.

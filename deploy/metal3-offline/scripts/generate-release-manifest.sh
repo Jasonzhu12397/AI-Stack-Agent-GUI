@@ -18,10 +18,34 @@ mkdir -p "${DIST_ROOT}"
 
 node -e "
 const fs = require('fs');
-const path = require('path');
-
-const lock = JSON.parse(fs.readFileSync('${BUNDLE_ROOT}/release-lock.json', 'utf8'));
+const crypto = require('crypto');
+const lockPath = '${BUNDLE_ROOT}/release-lock.json';
+const sourceLockPath = '${BUNDLE_ROOT}/source-build/metal3-sources-lock.json';
+const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+const sourceLock = JSON.parse(fs.readFileSync(sourceLockPath, 'utf8'));
 const imgManifest = JSON.parse(fs.readFileSync('${BUNDLE_ROOT}/offline-images-manifest.json', 'utf8'));
+const requireReal = process.env.REQUIRE_REAL_OS_ARTIFACTS !== 'false';
+const targetArtifacts = [];
+for (const file of fs.readdirSync('${DIST_ROOT}/target-node-os').filter(f => f.endsWith('.metadata.json'))) {
+  targetArtifacts.push(JSON.parse(fs.readFileSync('${DIST_ROOT}/target-node-os/' + file, 'utf8')));
+}
+const factoryArtifacts = [];
+for (const file of fs.readdirSync('${DIST_ROOT}/target-os-factory').filter(f => f.endsWith('.manifest.json'))) {
+  factoryArtifacts.push(JSON.parse(fs.readFileSync('${DIST_ROOT}/target-os-factory/' + file, 'utf8')));
+}
+const unbuiltArtifacts = [...targetArtifacts, ...factoryArtifacts]
+  .filter(item => item.disk_image_built !== true)
+  .map(item => item.role || item.profile || item.artifact || 'unknown');
+if (requireReal && unbuiltArtifacts.length) {
+  throw new Error('real OS artifacts are required but these are staged only: ' + unbuiltArtifacts.join(', '));
+}
+const ephIso = fs.existsSync('${DIST_ROOT}/eph-live-os/eph-live-os.manifest.json')
+  ? JSON.parse(fs.readFileSync('${DIST_ROOT}/eph-live-os/eph-live-os.manifest.json', 'utf8'))
+  : {};
+const allReal = targetArtifacts.every(item => item.disk_image_built === true)
+  && factoryArtifacts.every(item => item.disk_image_built === true)
+  && ['BUILT', 'REAL'].includes(ephIso.artifact_status || '')
+  && ephIso.disk_image_built === true;
 const nodeSums = fs.readFileSync('${BUNDLE_ROOT}/node-files/SHA256SUMS', 'utf8')
   .trim()
   .split(/\r?\n/)
@@ -37,7 +61,7 @@ const controlPlaneImages = (imgManifest.images || []).filter(i => i.name !== 'ep
 const releaseManifest = {
   schema_version: 'metal3.unified-release-manifest/v2',
   generated_at: new Date().toISOString(),
-  simulation_baseline: true,
+  simulation_baseline: !allReal,
   release_id: lock.release_id,
   kubernetes_version: lock.kubernetes_version,
   cluster_api_version: lock.cluster_api_version,
@@ -45,6 +69,16 @@ const releaseManifest = {
   bmo_version: lock.bmo_version,
   ironic_version: lock.ironic_version,
   single_release_lock_path: 'deploy/metal3-offline/release-lock.json',
+  release_lock_sha256: crypto.createHash('sha256').update(fs.readFileSync(lockPath)).digest('hex'),
+  source_build_lock: {
+    path: 'deploy/metal3-offline/source-build/metal3-sources-lock.json',
+    release_lock_sha256: sourceLock.release_lock_sha256,
+    components: sourceLock.components.map(item => ({
+      name: item.name,
+      tag: item.pinned_tag,
+      commit_sha: item.pinned_commit_sha || null
+    }))
+  },
   prebaked_binaries: lock.binaries,
   os_images: [
     {
@@ -78,7 +112,7 @@ const releaseManifest = {
     {
       profile: 'KUBEVIRT_TARGET_K8S_NODE',
       distro: 'ubuntu-24.04 / opensuse-leap-15.6',
-      artifact: 'dist-offline/target-os-factory/target-os-ubuntu-24.04-kubevirt_target_k8s_node-v1.31.2.manifest.json',
+      artifact: 'dist-offline/target-os-factory/target-os-ubuntu-24.04-kubevirt_target_k8s_node-' + lock.kubernetes_version + '.manifest.json',
       boot_config_mode: 'CDI DataVolume / PVC + cloudInitNoCloud',
       k8s_version: lock.kubernetes_version,
       eph_secrets_excluded: true
@@ -86,7 +120,22 @@ const releaseManifest = {
   ],
   agent_images: agentImages,
   kubernetes_control_plane_images: controlPlaneImages,
-  audited_node_files: nodeSums
+  audited_node_files: nodeSums,
+  os_artifact_evidence: {
+    require_real: requireReal,
+    all_real: allReal,
+    target_baremetal: targetArtifacts.map(item => ({
+      role: item.role,
+      status: item.artifact_status,
+      disk_image_built: item.disk_image_built === true
+    })),
+    kubevirt: factoryArtifacts.map(item => ({
+      profile: item.profile,
+      distro: item.distro,
+      status: item.artifact_status,
+      disk_image_built: item.disk_image_built === true
+    }))
+  }
 };
 
 fs.writeFileSync('${OUT_MANIFEST}', JSON.stringify(releaseManifest, null, 2) + '\n');

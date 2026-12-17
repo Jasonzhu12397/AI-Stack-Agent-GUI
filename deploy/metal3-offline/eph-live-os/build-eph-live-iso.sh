@@ -115,6 +115,8 @@ cat > "${OUT_DIR}/eph-live-os.manifest.json" <<EOF
   "bmo_version": "${BMO_VERSION}",
   "ironic_version": "${IRONIC_VERSION}",
   "format": "hybrid-iso",
+  "artifact_status": "BUILT",
+  "disk_image_built": true,
   "bootable": true,
   "ram_rootfs": true,
   "runtime_package_install_allowed": false,

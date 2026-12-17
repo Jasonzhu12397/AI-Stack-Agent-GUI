@@ -59,7 +59,7 @@ done
 
 echo "[Verify 8/10] Running Profile 1 (Debian 12 EPH Live OS) & Profile 2 (Target Bare-Metal OS) builders + post-build checks..."
 OUT_DIR="${TMP_STAGE}/eph-live-os" bash "${BUNDLE_ROOT}/eph-live-os/build-eph-live-iso.sh" >/dev/null
-OUT_DIR="${TMP_STAGE}/target-node-os" bash "${BUNDLE_ROOT}/target-node-os/build-target-node-os.sh" >/dev/null
+OUT_DIR="${TMP_STAGE}/target-node-os" EXECUTE_REAL_DISK_BUILD=false bash "${BUNDLE_ROOT}/target-node-os/build-target-node-os.sh" >/dev/null
 grep -q 'k8s-bins/kubeadm /usr/bin/kubeadm' "${BUNDLE_ROOT}/eph-live-os/Dockerfile.eph-live-os"
 grep -q 'k8s-bins/kubelet /usr/bin/kubelet' "${BUNDLE_ROOT}/eph-live-os/Dockerfile.eph-live-os"
 grep -q 'python3' "${BUNDLE_ROOT}/eph-live-os/Dockerfile.eph-live-os"

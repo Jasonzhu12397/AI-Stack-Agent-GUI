@@ -52,12 +52,11 @@ import sys
 from pathlib import Path
 
 release = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-legacy = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-defaults = {item["name"]: item["pinned_tag"] for item in legacy["components"]}
-
 def tag(component: str, field: str) -> str:
-    upstream = release.get("upstream", {}).get(component, {})
-    selected = upstream.get("tag") or release.get(field) or defaults[component]
+    upstream = (release.get("upstream") or {}).get(component, {})
+    selected = upstream.get("tag") or release.get(field)
+    if not selected:
+        raise SystemExit(f"release lock is missing {field}; refusing to fall back to a stale source tag")
     if component == "ironic":
         selected = selected.removesuffix("-offline")
     return selected
@@ -65,7 +64,7 @@ def tag(component: str, field: str) -> str:
 for component, field in (
     ("bmo", "bmo_version"),
     ("capm3", "metal3_capm3_version"),
-    ("ipam", "ipam_version"),
+    ("ipam", "metal3_ipam_version"),
     ("ironic", "ironic_version"),
 ):
     print(tag(component, field))
@@ -81,30 +80,55 @@ fetch_pinned_repo "cluster-api-provider-metal3" "https://github.com/metal3-io/cl
 fetch_pinned_repo "ip-address-manager" "https://github.com/metal3-io/ip-address-manager.git" "${IPAM_TAG}" "true"
 fetch_pinned_repo "ironic-image" "https://github.com/metal3-io/ironic-image.git" "${IRONIC_TAG}" "false"
 
-python3 - "${STAGE_DIR}" "${BMO_TAG}" "${CAPM3_TAG}" "${IPAM_TAG}" "${IRONIC_TAG}" <<'PY'
+python3 - "${STAGE_DIR}" "${RELEASE_LOCK_FILE}" "${BMO_TAG}" "${CAPM3_TAG}" "${IPAM_TAG}" "${IRONIC_TAG}" <<'PY'
+import hashlib
 import json
 import sys
 from pathlib import Path
 
-root = Path(sys.argv[1])
-names = ("baremetal-operator", "cluster-api-provider-metal3", "ip-address-manager", "ironic-image")
-tags = dict(zip(names, sys.argv[2:], strict=True))
-document = {
-    "schema_version": "metal3-offline-source-lock/v2",
-    "policy": "ZERO_GITHUB_AT_DEPLOY_AND_BUILD",
-    "components": [
-        {
-            "name": name,
-            "pinned_tag": tags[name],
-            "pinned_commit_sha": (root / name / ".pinned-commit-sha").read_text().strip(),
-        }
-        for name in names
-    ],
-}
-(root / "metal3-sources-lock.json").write_text(
-    json.dumps(document, indent=2) + "\\n", encoding="utf-8"
+stage = Path(sys.argv[1])
+release_path = Path(sys.argv[2])
+release = json.loads(release_path.read_text(encoding="utf-8"))
+lock_path = Path(__file__).resolve().parent / "metal3-sources-lock.json"
+lock = json.loads(lock_path.read_text(encoding="utf-8"))
+names = (
+    "baremetal-operator",
+    "cluster-api-provider-metal3",
+    "ip-address-manager",
+    "ironic-image",
 )
+tags = dict(zip(names, sys.argv[3:], strict=True))
+field = {
+    "baremetal-operator": "bmo_version",
+    "cluster-api-provider-metal3": "metal3_capm3_version",
+    "ip-address-manager": "metal3_ipam_version",
+    "ironic-image": "ironic_version",
+}
+for item in lock["components"]:
+    name = item.get("name")
+    if name not in tags:
+        continue
+    sha = (stage / name / ".pinned-commit-sha").read_text().strip()
+    old_tag = item.get("pinned_tag")
+    old_sha = item.get("pinned_commit_sha")
+    if old_tag == tags[name] and old_sha and old_sha != sha:
+        raise SystemExit(
+            f"{name} tag {tags[name]} moved from {old_sha} to {sha}; refusing a mutable tag"
+        )
+    item["pinned_tag"] = tags[name]
+    item["pinned_commit_sha"] = sha
+    for key in ("target_image", "tarball"):
+        if isinstance(item.get(key), str) and isinstance(old_tag, str):
+            item[key] = item[key].replace(old_tag, tags[name])
+lock["schema_version"] = "metal3-offline-source-lock/v2"
+lock["release_lock_path"] = str(release_path.relative_to(release_path.parents[2]))
+lock["release_lock_sha256"] = hashlib.sha256(release_path.read_bytes()).hexdigest()
+lock["generated_from_release_lock"] = True
+lock_path.write_text(json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PY
+python3 "${REPO_ROOT}/tools/verify_metal3_source_lock.py" \
+  --release-lock "${RELEASE_LOCK_FILE}" \
+  --source-lock "${LOCK_FILE}"
 (cd "${STAGE_DIR}" && find . -type f ! -name 'SHA256SUMS' -exec sha256sum {} + | sort -k2 > SHA256SUMS)
 
 tar -czf "${OUT_ARCHIVE}" -C "${REPO_ROOT}/vendor-src" "metal3"

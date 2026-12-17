@@ -117,7 +117,11 @@ export default function ReleaseManagerPanel({
   const requestPayload = () => {
     const payload: Record<string, string> = {};
     for (const [key, value] of Object.entries(versions)) {
-      if (value.trim()) payload[key] = value.trim();
+      // The API and release lock call this component cluster_api; capi is only
+      // the shorter UI label. Send the canonical field so no layer needs to
+      // infer the version from an alias.
+      const field = key === 'capi' ? 'cluster_api' : key;
+      if (value.trim()) payload[field] = value.trim();
     }
     return payload;
   };

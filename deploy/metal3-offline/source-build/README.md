@@ -18,6 +18,8 @@
 
 ## 2. 离线构建
 
+`metal3-sources-lock.json` 必须由当前 `release-lock.json` 生成，并为 BMO/CAPM3/IPAM/Ironic 记录不可变 40 位 commit SHA。构建脚本会在编译前执行 `tools/verify_metal3_source_lock.py`，版本、Release Lock 摘要或源码 commit 任一不一致都会失败；禁止回退到旧静态源码版本。
+
 隔离构建机确认所有依赖已经暂存后执行：
 
 ```bash

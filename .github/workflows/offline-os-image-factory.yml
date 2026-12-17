@@ -121,6 +121,10 @@ jobs:
           fi
 
       - name: Build Profile 2 (Target Bare-Metal OS) & Profile 3 (KubeVirt Guest qcow2 + SBOM)
+        env:
+          # CI validates the staged layout; production release builds set this to true.
+          EXECUTE_REAL_DISK_BUILD: 'false'
+          REQUIRE_REAL_OS_ARTIFACTS: 'false'
         run: |
           bash deploy/metal3-offline/target-node-os/build-target-node-os.sh
           DISTRO=ubuntu-24.04 PROFILE=KUBEVIRT_WORKLOAD_VNF VERSION=v2.5.0 FORMAT=qcow2 \
@@ -131,6 +135,8 @@ jobs:
             bash deploy/metal3-offline/target-os-factory/build-image-factory.sh
 
       - name: Generate & Validate Unified Release Manifest
+        env:
+          REQUIRE_REAL_OS_ARTIFACTS: 'false'
         run: |
           bash deploy/metal3-offline/scripts/generate-release-manifest.sh
           test -f dist-offline/release-manifest.json

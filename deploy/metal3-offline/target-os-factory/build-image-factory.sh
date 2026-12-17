@@ -96,19 +96,43 @@ EOF
 
 bash "${SCRIPT_DIR}/validate-image-contents.sh" "${MANIFEST_PATH}" "${PROFILE}" "${DISTRO}"
 
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "${MANIFEST_PATH}" "${SBOM_PATH}" > "${SHA_PATH}"
-fi
+BUILD_MODE="${EXECUTE_REAL_DISK_BUILD:-false}"
+case "${BUILD_MODE}" in
+  true|false) ;;
+  *) echo "[ERROR] EXECUTE_REAL_DISK_BUILD must be true or false (got '${BUILD_MODE}')." >&2; exit 4 ;;
+esac
 
-if command -v docker >/dev/null 2>&1 && command -v qemu-img >/dev/null 2>&1 && [ "${EXECUTE_REAL_DISK_BUILD:-false}" = "true" ]; then
+if [ "${BUILD_MODE}" = "true" ]; then
+  command -v docker >/dev/null 2>&1 || {
+    echo "[ERROR] EXECUTE_REAL_DISK_BUILD=true requires docker." >&2
+    exit 5
+  }
+  command -v qemu-img >/dev/null 2>&1 || {
+    echo "[ERROR] EXECUTE_REAL_DISK_BUILD=true requires qemu-img." >&2
+    exit 5
+  }
   docker build --network=none \
     --build-arg "OS_PROFILE=${PROFILE}" \
     --build-arg "K8S_VERSION=${K8S_VERSION}" \
     -f "${DOCKERFILE}" \
     -t "registry.metal3.local:5000/target-os/${ARTIFACT_BASENAME}:${VERSION}" \
     "${REPO_ROOT}"
-  DISK_IMAGE_BUILT=true
-  echo "[Factory] Real container image built; convert rootfs ext4 -> ${FORMAT} via qemu-img in CI worker."
+  python3 - "${MANIFEST_PATH}" <<'PY'
+import json
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+document = json.loads(path.read_text(encoding="utf-8"))
+document["artifact_status"] = "CONTAINER_ROOTFS_BUILT_DISK_CONVERSION_REQUIRED"
+document["container_image_built"] = True
+document["disk_image_built"] = False
+path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+PY
+  echo "[Factory] Container rootfs built; ${FORMAT} conversion is not claimed until qemu-img produces the disk."
 else
-  echo "[Factory DRY-RUN] Staged ${ARTIFACT_BASENAME} (${FORMAT}), SBOM, and SHA256 under ${OUT_DIR}"
+  echo "[Factory DRY-RUN] Staged ${ARTIFACT_BASENAME} (${FORMAT}), SBOM under ${OUT_DIR}"
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "${MANIFEST_PATH}" "${SBOM_PATH}" > "${SHA_PATH}"
 fi

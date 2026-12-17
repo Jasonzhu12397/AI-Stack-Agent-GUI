@@ -11,20 +11,29 @@ VENDOR_SRC_DIR="${VENDOR_SRC_DIR:-${REPO_ROOT}/vendor-src/metal3}"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist-offline/metal3-offline-build}"
 LOCAL_REGISTRY="${LOCAL_REGISTRY:-registry.metal3.local:5000}"
 RELEASE_LOCK_FILE="${RELEASE_LOCK_FILE:-${REPO_ROOT}/deploy/metal3-offline/release-lock.json}"
+SOURCE_LOCK_FILE="${SOURCE_LOCK_FILE:-${SCRIPT_DIR}/metal3-sources-lock.json}"
 readarray -t RELEASE_VALUES < <(python3 - "${RELEASE_LOCK_FILE}" <<'PY'
 import json
 import sys
 with open(sys.argv[1], encoding="utf-8") as stream:
     lock = json.load(stream)
-for key in ("bmo_version", "metal3_capm3_version", "ipam_version", "ironic_version", "kubernetes_version", "cluster_api_version"):
+for key in (
+    "bmo_version",
+    "metal3_capm3_version",
+    "metal3_ipam_version",
+    "ironic_version",
+    "kubernetes_version",
+    "cluster_api_version",
+):
     value = lock.get(key)
-    if key == "ipam_version" and not value:
-        value = lock.get("metal3_capm3_version")
     if not value:
         raise SystemExit(f"release lock is missing {key}")
     print(value)
 PY
 )
+python3 "${REPO_ROOT}/tools/verify_metal3_source_lock.py" \
+  --release-lock "${RELEASE_LOCK_FILE}" \
+  --source-lock "${SOURCE_LOCK_FILE}"
 BMO_VERSION="${RELEASE_VALUES[0]}"
 CAPM3_VERSION="${RELEASE_VALUES[1]}"
 IPAM_VERSION="${RELEASE_VALUES[2]}"
@@ -70,6 +79,23 @@ build_go_metal3_component() {
   extract_if_tarball "${name}"
 
   if [ -d "${src_dir}" ]; then
+    expected_sha="$(python3 - "${SOURCE_LOCK_FILE}" "${name}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    lock = json.load(stream)
+for item in lock["components"]:
+    if item.get("name") == sys.argv[2]:
+        print(item.get("pinned_commit_sha", ""))
+        break
+PY
+)"
+    staged_sha="$(cat "${src_dir}/.pinned-commit-sha" 2>/dev/null || true)"
+    if [ -z "${expected_sha}" ] || [ "${staged_sha}" != "${expected_sha}" ]; then
+      echo "[ERROR] Staged ${name} does not match the source lock commit: staged='${staged_sha}' locked='${expected_sha}'." >&2
+      exit 1
+    fi
+    echo "[Source] Verified ${name} commit ${staged_sha} against source lock."
     echo "[Build] Compiling ${name} from offline vendor source (${src_dir})..."
     if [ ! -d "${src_dir}/vendor" ]; then
       echo "[ERROR] Missing ${src_dir}/vendor directory; air-gapped build requires pre-vendored Go modules." >&2
@@ -148,13 +174,14 @@ if [ -n "$(ls -A "${OUT_DIR}/images" 2>/dev/null || true)" ]; then
   (cd "${OUT_DIR}/images" && find . -maxdepth 1 -type f -name '*.tar' -exec sha256sum {} + | sort -k2 > SHA256SUMS)
 fi
 
-python3 - "${OUT_DIR}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${IRONIC_VERSION}" "${KUBERNETES_VERSION}" "${CAPI_VERSION}" <<'PY'
+python3 - "${OUT_DIR}" "${BMO_VERSION}" "${CAPM3_VERSION}" "${IPAM_VERSION}" "${IRONIC_VERSION}" "${KUBERNETES_VERSION}" "${CAPI_VERSION}" "${SOURCE_LOCK_FILE}" <<'PY'
 import hashlib
 import json
 import sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
+source_lock_path = Path(sys.argv[8])
 versions = {
     "bmo": sys.argv[2],
     "capm3": sys.argv[3],
@@ -181,9 +208,37 @@ actual = {item["archive"] for item in images}
 missing = sorted(expected - actual)
 if missing:
     raise SystemExit("offline image build is incomplete; missing: " + ", ".join(missing))
+
+source_lock = json.loads(source_lock_path.read_text(encoding="utf-8"))
+sources = [
+    {
+        "name": item["name"],
+        "tag": item["pinned_tag"],
+        "commit_sha": item["pinned_commit_sha"],
+    }
+    for item in source_lock["components"]
+    if item.get("pinned_commit_sha")
+]
+crd_dir = out / "crds"
+missing_crds = sorted(
+    crd
+    for item in source_lock["components"]
+    for crd in item.get("crds", [])
+    if not any(
+        f"name: {crd}" in path.read_text(encoding="utf-8", errors="ignore")
+        for path in crd_dir.glob("*.yaml")
+    )
+)
+if missing_crds:
+    raise SystemExit(
+        "offline source build did not emit the locked CRDs: " + ", ".join(missing_crds)
+    )
+release_lock_path = source_lock_path.parents[1] / "release-lock.json"
 document = {
-    "schema_version": "metal3-offline-image-manifest/v2",
+    "schema_version": "metal3-offline-image-manifest/v3",
+    "release_lock_sha256": hashlib.sha256(release_lock_path.read_bytes()).hexdigest(),
     "versions": versions,
+    "sources": sources,
     "images": images,
 }
 (out / "offline-images-manifest.json").write_text(

@@ -172,9 +172,9 @@
       ],
       "embedded_archives": [
         "/opt/metal3-offline/images/local-registry.tar",
-        "/opt/metal3-offline/images/ironic-26.1.0-offline.tar",
-        "/opt/metal3-offline/images/capm3-controller-v1.8.0.tar",
-        "/opt/metal3-offline/images/baremetal-operator-v0.7.1.tar"
+        "/opt/metal3-offline/images/ironic-v39.0.1.tar",
+        "/opt/metal3-offline/images/capm3-controller-v1.14.3.tar",
+        "/opt/metal3-offline/images/baremetal-operator-v0.14.3.tar"
       ]
     },
     "TARGET_BAREMETAL_OS": {
