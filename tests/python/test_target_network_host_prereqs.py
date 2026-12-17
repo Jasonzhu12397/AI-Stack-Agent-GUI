@@ -53,6 +53,9 @@ def test_target_agent_image_and_daemonset_expose_host_network_tools():
         assert package in dockerfile
     for mount_path in ("/sys", "/lib/modules", "/run/openvswitch"):
         assert f"mountPath: {mount_path}" in daemonset
+    assert "ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY" in daemonset
+    assert "target-network-secrets" in daemonset
+    assert "roce-switch-qos-attestation-hmac-key" in daemonset
 
 
 def test_target_os_real_build_stages_apt_packages_before_offline_export():
