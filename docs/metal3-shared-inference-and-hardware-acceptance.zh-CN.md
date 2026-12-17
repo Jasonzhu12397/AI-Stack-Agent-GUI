@@ -125,3 +125,5 @@ Express API 通过 Go Agent Control 下发主机网络任务。部署时必须�
 Target Agent 镜像必须包含 `iproute2`、`pciutils`、`kmod`、`rdma-core`、`ethtool` 和 OVS 客户端工具；DaemonSet 将宿主机 `/sys`、`/lib/modules`、`/run/openvswitch` 挂载给 Target Agent。宿主机 OS 必须启动 Open vSwitch 服务。缺少 Go Agent Control URL/密钥、主机挂载或 OVSDB socket 时，任务必须失败关闭，不能回退为本地模拟。
 
 使用 Docker Compose 时，将 `.env.example` 复制为 `.env` 并设置 `AGENT_CONTROL_PLATFORM_KEY`，然后运行 `docker compose --profile go up -d agent-studio-backend agent-studio-go-backend`。Compose 会将 Express 的 `AGENT_CONTROL_API_URL` 指向 Go 服务容器。
+
+Target OS 还必须启用 `dev-hugepages.mount`（1GiB hugetlbfs），并让 `openvswitch-switch.service` 在该挂载之后启动；仅分配 sysfs HugePages 数量而没有 hugetlbfs 挂载，不视为 OVS-DPDK 就绪。
