@@ -92,6 +92,12 @@ class FakeRunner:
                 "returncode": 0,
                 "stdout": "link mlx5_0/1 state ACTIVE physical_state LINK_UP netdev ens6f0",
             }
+        if argv == ["dcb", "pfc", "show", "dev", "ens6f0"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": "pfc-cap 8 pfc-enabled 1 prio-pfc 0:off 1:off 2:off 3:on",
+            }
         return {"available": True, "returncode": 0, "stdout": ""}
 
 
@@ -228,3 +234,22 @@ def test_host_reconciler_accepts_vfio_bound_nic_missing_from_ip_inventory(tmp_pa
     dpdk = next(item for item in result["findings"] if item["role"] == "ovs-dpdk")
     assert dpdk["status"] == "pass"
     assert result["planned_driver_actions"] == []
+
+
+def test_host_reconciler_requires_roce_pfc_priority():
+    runner = FakeRunner()
+
+    def without_pfc(argv, **kwargs):
+        result = runner(argv, **kwargs)
+        if argv == ["dcb", "pfc", "show", "dev", "ens6f0"]:
+            result["stdout"] = "pfc-cap 8 pfc-enabled 0 prio-pfc 3:off"
+        return result
+
+    with pytest.raises(HostNetworkReconcileError) as error:
+        reconcile_host_networks(
+            _profile(),
+            observed=_observed(),
+            runner=without_pfc,
+            sysfs_root=Path("/tmp"),
+        )
+    assert error.value.code == "HOST_NETWORK_ROCE_PFC_NOT_ENABLED"
