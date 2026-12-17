@@ -418,7 +418,7 @@ test('Site Network LLD Import, Validation, Dual-Spec Sync & System Default VLAN 
     assert.equal(initLldRes.status, 200);
     const initLld = (await initLldRes.json()).data;
     assert.equal(initLld.active.mode, 'SYSTEM_DEFAULT');
-    assert.equal(initLld.active.planes.k8s_init.vlan_id, 100);
+    assert.equal(initLld.active.planes.k8s_init.vlan_id, 102);
     assert.equal(initLld.active.planes.pxe_provisioning.vlan_id, 101);
     assert.equal(initLld.active.planes.external_data.vlan_id, 200);
     assert.equal(initLld.active.planes.rook_ceph_external.vlan_id, 300);
@@ -438,7 +438,7 @@ test('Site Network LLD Import, Validation, Dual-Spec Sync & System Default VLAN 
     assert.equal(defaultClusterRes.status, 200);
     const defaultCluster = (await defaultClusterRes.json()).data;
     assert.equal(defaultCluster.network_design.mode, 'SYSTEM_DEFAULT');
-    assert.equal(defaultCluster.network_design.planes.k8s_init.vlan_id, 100);
+    assert.equal(defaultCluster.network_design.planes.k8s_init.vlan_id, 102);
     assert.equal(defaultCluster.network_design.planes.external_data.vlan_id, 200);
 
     // 3. Invalid LLD (VLAN > 4094 or overlapping CIDR) must be rejected with 400
@@ -525,7 +525,7 @@ test('Site Network LLD Import, Validation, Dual-Spec Sync & System Default VLAN 
     assert.equal(forceDefaultRes.status, 200);
     const forcedCluster = (await forceDefaultRes.json()).data;
     assert.equal(forcedCluster.network_design.mode, 'SYSTEM_DEFAULT');
-    assert.equal(forcedCluster.network_design.planes.k8s_init.vlan_id, 100);
+    assert.equal(forcedCluster.network_design.planes.k8s_init.vlan_id, 102);
 
     // 6. Reset restores SYSTEM_DEFAULT
     const resetRes = await fetch(`http://127.0.0.1:${port}/api/v1/metal3/network/lld/reset`, {
@@ -535,7 +535,7 @@ test('Site Network LLD Import, Validation, Dual-Spec Sync & System Default VLAN 
     assert.equal(resetRes.status, 200);
     const resetData = (await resetRes.json()).data;
     assert.equal(resetData.active.mode, 'SYSTEM_DEFAULT');
-    assert.equal(resetData.active.planes.k8s_init.vlan_id, 100);
+    assert.equal(resetData.active.planes.k8s_init.vlan_id, 102);
     assert.equal(resetData.dual_spec.data_network.vlan, 200);
   } finally {
     server.close();

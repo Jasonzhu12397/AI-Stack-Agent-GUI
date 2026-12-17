@@ -8421,7 +8421,7 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
                   ) : (
                     <span>
                       {language === 'zh'
-                        ? '当前回退系统默认 VLAN 与网段: BMC 100 · PXE 101 (172.22.0.0/24) · K8sInit 100 (10.240.10.0/24) · Data 200 (10.250.0.0/16) · Ceph 300/301'
+                        ? '当前回退系统默认 VLAN 与网段: BMC 100 · PXE 101 (172.22.0.0/24) · K8sInit 102 (10.240.10.0/24) · Data 200 (10.250.0.0/16) · Ceph 300/301'
                         : 'Fallback to System Default VLANs: BMC 100 · PXE 101 · K8sInit 100 · Data 200 · Ceph 300/301'}
                     </span>
                   )}
