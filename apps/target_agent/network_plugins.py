@@ -7,11 +7,13 @@ its networking layering installed and verified:
 * ``multus``: multi-attach CNI for additional host/network interfaces;
 * ``ovs``: virtual switching for the data plane;
 * ``sriov``: SR-IOV CNI plus the SR-IOV device plugin for VF allocation;
-* ``dpdk``: userspace high-performance data-plane datapath.
+* ``dpdk``: userspace high-performance OVS data-plane datapath on dedicated vfio-pci NICs;
+* ``roce_v2``: RDMA fabric on separate mlx5_core NICs with RoCEv2, PFC and ECN.
 
-The traffic split is fixed by design: control-plane and management traffic use
-the ordinary NIC, while Pod data traffic must use the SR-IOV/DPDK data plane
-through a VF. The planner only declares which plugins belong to that stack and
+The traffic split is fixed by design: control-plane traffic uses its management
+NIC; ordinary workload data, OVS-DPDK and RoCEv2 each use separate physical
+NIC assignments. OVS-DPDK devices are bound to vfio-pci, while RoCEv2 devices
+remain on the mlx5_core RDMA driver. The planner only declares which plugins belong to that stack and
 validates the supplied configuration; it does not apply manifests or touch any
 host NIC.
 """
@@ -38,11 +40,12 @@ _PLUGIN_ROLES: dict[str, str] = {
     "ovs": "switch",
     "sriov": "vf",
     "dpdk": "dataplane",
+    "roce_v2": "rdma",
 }
 
 #: Plugins that are part of the high-performance data plane rather than the
 #: control/management plane.
-DATA_PLANE_PLUGINS: frozenset[str] = frozenset({"ovs", "sriov", "dpdk"})
+DATA_PLANE_PLUGINS: frozenset[str] = frozenset({"ovs", "sriov", "dpdk", "roce_v2"})
 
 
 @dataclass(frozen=True)
