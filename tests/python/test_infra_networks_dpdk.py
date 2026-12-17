@@ -169,6 +169,8 @@ def test_ovs_dpdk_rejects_zero_hugepages():
             _network_payload(
                 role="ovs-dpdk",
                 data_plane="dpdk",
+                cidr=None,
+                ip_pools=[],
                 ovs_dpdk={
                     "bridge_name": "br-dpdk",
                     "hugepages_1g": 0,
