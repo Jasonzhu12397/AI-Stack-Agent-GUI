@@ -59,7 +59,8 @@ def test_ovs_dpdk_uses_a_dedicated_vfio_pci_role():
     )
     assert network["role"] == "ovs-dpdk"
     assert network["data_plane"] == "vfio-pci"
-    assert render_sriov_node_policies({"networks": [network]})[0]["spec"]["deviceType"] == "vfio-pci"
+    policy = render_sriov_node_policies({"networks": [network]})[0]
+    assert policy["spec"]["deviceType"] == "vfio-pci"
 
 
 def test_rocev2_requires_rdma_metadata_and_kernel_driver():
@@ -108,7 +109,13 @@ def test_three_fabrics_reject_reused_physical_nic():
         role="roce-v2",
         interface="ens5f0",
         pci_addresses=["0000:06:00.0"],
-        rdma={"transport": "RoCEv2", "gid_index": 3, "pfc_enabled": True, "pfc_priority": 3, "ecn_enabled": True},
+        rdma={
+            "transport": "RoCEv2",
+            "gid_index": 3,
+            "pfc_enabled": True,
+            "pfc_priority": 3,
+            "ecn_enabled": True,
+        },
     )
     with pytest.raises(InfraNetworkError) as error:
         plan_infra_networks({"networks": [control, data, dpdk, roce]})
