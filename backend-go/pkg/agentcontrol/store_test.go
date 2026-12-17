@@ -119,3 +119,62 @@ func TestSnapshotHidesCommandPayloadAndInspectReturnsIt(t *testing.T) {
 		t.Fatalf("inspect leaked lease credentials: %+v", inspect.Lease)
 	}
 }
+
+func TestCommandStatusReturnsResultWithoutPayloadOrLease(t *testing.T) {
+	s := newTestService(t)
+	_, err := s.Heartbeat(Agent{
+		ID: "target-1",
+		Role: "target",
+		ClusterID: "cluster-a",
+		Capabilities: []string{"target.network.host.reconcile"},
+	}, 1, "ready", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateDeployment("network-dep", "cluster-a", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	command, err := s.Enqueue(
+		"network-dep",
+		"target-1",
+		"target",
+		"target.network.host.reconcile",
+		"network-idempotency-key",
+		map[string]interface{}{"execution_mode": "plan"},
+		"0123456789012345678901234567890123456789012345678901234567890123",
+		600,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.Claim(Agent{ID: "target-1", Role: "target"})
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	accepted, err := s.Result(
+		Agent{ID: "target-1", Role: "target"},
+		claimed.ID,
+		claimed.Lease.ID,
+		claimed.Lease.PlainToken,
+		"succeeded",
+		"",
+		map[string]interface{}{
+			"deployment_gate_ready": false,
+			"findings": []interface{}{map[string]interface{}{"role": "roce-v2", "status": "pass"}},
+		},
+		false,
+	)
+	if err != nil || !accepted {
+		t.Fatalf("result: %v %v", accepted, err)
+	}
+	status, ok := s.CommandStatus(command.ID)
+	if !ok {
+		t.Fatal("command status not found")
+	}
+	if status.Payload != nil || status.Lease != nil {
+		t.Fatalf("sensitive command fields must be omitted: %+v", status)
+	}
+	if status.Result["deployment_gate_ready"] != false {
+		t.Fatalf("expected reconciliation result, got %+v", status.Result)
+	}
+}
