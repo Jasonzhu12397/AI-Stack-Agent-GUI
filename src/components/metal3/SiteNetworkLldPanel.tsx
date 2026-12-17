@@ -316,6 +316,9 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
       }
       const job = response.data?.data || response.data;
       setHostReconcileJob(job);
+      if (response.data?.success === false) {
+        throw new Error(response.data?.error?.message || 'Some Target Agent commands were not queued.');
+      }
       setNotice({
         type: 'success',
         zh: `已将三平面主机网络 ${executionMode === 'plan' ? '只读检查' : '变更执行'}任务下发到 ${job.target_agent_count} 个 Target Agent。`,
