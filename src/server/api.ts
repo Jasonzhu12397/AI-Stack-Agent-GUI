@@ -4431,6 +4431,251 @@ apiRouter.post('/metal3/network/lld/reset', (req: Request, res: Response) => {
   });
 });
 
+async function requestAgentControlApi(
+  endpoint: string,
+  method: 'GET' | 'POST',
+  body?: Record<string, unknown>,
+): Promise<any> {
+  const baseUrl = process.env.AGENT_CONTROL_API_URL?.trim().replace(/\\/+$/, '');
+  const platformKey = process.env.AGENT_CONTROL_PLATFORM_KEY?.trim();
+  if (!baseUrl || !platformKey) {
+    throw new Error('AGENT_CONTROL_API_URL and AGENT_CONTROL_PLATFORM_KEY must be configured.');
+  }
+  const response = await fetch(new URL(endpoint, `${baseUrl}/`), {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Platform-API-Key': platformKey,
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(8000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = result?.error?.message || result?.error || `Agent Control returned HTTP ${response.status}`;
+    throw new Error(String(message));
+  }
+  return result;
+}
+
+function validateThreeFabricSiteLld(lld: SiteNetworkLLD): string | null {
+  const fabrics = [
+    ['external_data', 'kernel'],
+    ['ovs_dpdk', 'vfio-pci'],
+    ['roce_v2', 'mlx5_core'],
+  ] as const;
+  const claimedInterfaces = new Set<string>();
+  const claimedPci = new Set<string>();
+  for (const [key, driver] of fabrics) {
+    const plane = lld.planes[key];
+    if (!plane || !plane.interfaces?.length || !plane.pci_addresses?.length) {
+      return `Three-fabric LLD requires NIC names and PCI BDFs for ${key}.`;
+    }
+    if (plane.interfaces.length !== plane.pci_addresses.length) {
+      return `NIC and PCI BDF counts do not match for ${key}.`;
+    }
+    if ((plane.driver_binding || driver) !== driver) {
+      return `Invalid driver binding for ${key}; expected ${driver}.`;
+    }
+    for (const iface of plane.interfaces) {
+      if (claimedInterfaces.has(iface)) return `Physical NIC ${iface} is assigned to more than one fabric.`;
+      claimedInterfaces.add(iface);
+    }
+    for (const pci of plane.pci_addresses) {
+      if (claimedPci.has(pci.toLowerCase())) return `PCI device ${pci} is assigned to more than one fabric.`;
+      claimedPci.add(pci.toLowerCase());
+    }
+  }
+  const ovs = lld.planes.ovs_dpdk.ovs_dpdk;
+  if (!ovs || !/^[A-Za-z0-9_.-]{1,15}$/.test(ovs.bridge_name) || ovs.hugepages_1g < 1 || !ovs.cpu_cores) {
+    return 'OVS-DPDK requires a bridge name, at least one 1G HugePage and a PMD CPU set.';
+  }
+  const rdma = lld.planes.roce_v2.rdma;
+  if (!rdma || rdma.transport !== 'RoCEv2' || !rdma.pfc_enabled || !rdma.ecn_enabled
+      || !Number.isInteger(rdma.gid_index) || rdma.gid_index < 0 || rdma.gid_index > 255
+      || !Number.isInteger(rdma.pfc_priority) || rdma.pfc_priority < 0 || rdma.pfc_priority > 7) {
+    return 'RoCEv2 requires a valid GID index, PFC priority, PFC and ECN.';
+  }
+  return null;
+}
+
+apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission for host network reconciliation.' },
+    });
+  }
+  const executionMode = req.body?.execution_mode === 'execute' ? 'execute' : 'plan';
+  const changeApprovalId = typeof req.body?.change_approval_id === 'string'
+    ? req.body.change_approval_id.trim()
+    : '';
+  if (executionMode === 'execute'
+      && (req.body?.confirm_host_changes !== true || !/^[A-Za-z0-9][A-Za-z0-9._:-]{5,127}$/.test(changeApprovalId))) {
+    return res.status(400).json({
+      error: {
+        code: 'HOST_NETWORK_CHANGE_APPROVAL_REQUIRED',
+        message: 'Execute mode requires confirm_host_changes=true and a valid change_approval_id.',
+      },
+    });
+  }
+  const lld = globalMetal3Engine.getSiteNetworkLld();
+  const lldError = validateThreeFabricSiteLld(lld);
+  if (lldError) {
+    return res.status(409).json({
+      error: { code: 'THREE_FABRIC_LLD_INCOMPLETE', message: lldError },
+    });
+  }
+  try {
+    const snapshot = await requestAgentControlApi('/api/v1/agent-control/snapshot', 'GET');
+    const allAgents = Array.isArray(snapshot?.agents) ? snapshot.agents : [];
+    const targetAgents = allAgents.filter((agent: any) => String(agent.role).toLowerCase() === 'target');
+    const requestedCluster = typeof req.body?.cluster_id === 'string' ? req.body.cluster_id.trim() : '';
+    const clusterIds = [...new Set(targetAgents.map((agent: any) => String(agent.cluster_id || '').trim()).filter(Boolean))];
+    const clusterId = requestedCluster || (clusterIds.length === 1 ? clusterIds[0] : '');
+    if (!clusterId) {
+      return res.status(409).json({
+        error: {
+          code: 'TARGET_CLUSTER_SELECTION_REQUIRED',
+          message: 'A single registered Target Agent cluster is required; supply cluster_id when multiple clusters are registered.',
+          available_cluster_ids: clusterIds,
+        },
+      });
+    }
+    const clusterAgents = targetAgents.filter((agent: any) => String(agent.cluster_id || '').trim() === clusterId);
+    if (!clusterAgents.length) {
+      return res.status(409).json({
+        error: { code: 'TARGET_AGENT_NOT_REGISTERED', message: `No Target Agents are registered for cluster ${clusterId}.` },
+      });
+    }
+    const unavailable = clusterAgents.filter((agent: any) =>
+      String(agent.readiness || '').toLowerCase() !== 'ready'
+      || !Array.isArray(agent.capabilities)
+      || !agent.capabilities.includes('target.network.host.reconcile'),
+    );
+    if (unavailable.length) {
+      return res.status(409).json({
+        error: {
+          code: 'TARGET_AGENT_CAPABILITY_NOT_READY',
+          message: 'Every Target Agent in the selected cluster must be ready and advertise target.network.host.reconcile.',
+          unavailable_agents: unavailable.map((agent: any) => ({
+            agent_id: agent.agent_id,
+            readiness: agent.readiness,
+            capabilities: agent.capabilities || [],
+          })),
+        },
+      });
+    }
+
+    const deploymentId = `network-reconcile-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const payload: Record<string, unknown> = {
+      site_network_lld: lld,
+      execution_mode: executionMode,
+      ...(executionMode === 'execute' ? { change_approval_id: changeApprovalId } : {}),
+    };
+    const approvalDigest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    await requestAgentControlApi('/api/v1/control/deployments', 'POST', {
+      deployment_id: deploymentId,
+      cluster_id: clusterId,
+      target_agent_id: '',
+      spec: {
+        kind: 'target-host-network-reconciliation',
+        site_name: lld.site_name,
+        execution_mode: executionMode,
+        network_contract_version: 3,
+        site_network_lld: lld,
+      },
+    });
+    const commands = [];
+    for (const agent of clusterAgents) {
+      const command = await requestAgentControlApi('/api/v1/control/commands', 'POST', {
+        deployment_id: deploymentId,
+        target_agent_id: agent.agent_id,
+        required_role: 'target',
+        action: 'target.network.host.reconcile',
+        idempotency_key: `${deploymentId}:${agent.agent_id}:target.network.host.reconcile`,
+        payload,
+        approval_digest: approvalDigest,
+        ttl_seconds: 600,
+      });
+      commands.push({
+        agent_id: agent.agent_id,
+        command_id: command.command_id,
+        status: command.status,
+      });
+    }
+    globalStore.recordAudit({
+      trace_id: `tr_host_network_reconcile_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: executionMode === 'execute' ? 'CONFIG_UPDATED' : 'CONFIG_VALIDATED',
+      target_resource: `TargetHostNetwork/${clusterId}`,
+      summary: `${executionMode === 'execute' ? 'Applied' : 'Planned'} three-fabric host network reconciliation for ${commands.length} Target Agents.`,
+      payload_redacted: {
+        deployment_id: deploymentId,
+        site_name: lld.site_name,
+        execution_mode: executionMode,
+        target_agent_count: commands.length,
+        change_approval_id: executionMode === 'execute' ? changeApprovalId : undefined,
+      },
+      status: 'SUCCESS',
+    });
+    return res.status(202).json({
+      success: true,
+      data: {
+        deployment_id: deploymentId,
+        cluster_id: clusterId,
+        execution_mode: executionMode,
+        target_agent_count: commands.length,
+        commands,
+        status: 'QUEUED',
+      },
+    });
+  } catch (err: any) {
+    return res.status(502).json({
+      error: {
+        code: 'TARGET_HOST_NETWORK_DISPATCH_FAILED',
+        message: err?.message || 'Unable to dispatch host network reconciliation to Target Agents.',
+      },
+    });
+  }
+});
+
+apiRouter.get('/metal3/network/host/reconcile/:deploymentId', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('HOST_MANAGE') && !principal.grants.includes('*') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Principal lacks HOST_MANAGE permission to inspect host network reconciliation.' },
+    });
+  }
+  try {
+    const snapshot = await requestAgentControlApi('/api/v1/agent-control/snapshot', 'GET');
+    const commands = Array.isArray(snapshot?.commands)
+      ? snapshot.commands.filter((command: any) => command.deployment_id === req.params.deploymentId)
+      : [];
+    return res.json({
+      success: true,
+      data: {
+        deployment_id: req.params.deploymentId,
+        commands: commands.map((command: any) => ({
+          command_id: command.command_id,
+          agent_id: command.target_agent_id,
+          status: command.status,
+          result: command.result || null,
+          last_error: command.last_error || null,
+        })),
+      },
+    });
+  } catch (err: any) {
+    return res.status(502).json({
+      error: { code: 'TARGET_HOST_NETWORK_STATUS_UNAVAILABLE', message: err?.message || 'Unable to query Target Agent status.' },
+    });
+  }
+});
+
 // Dual-Network (Control Network vs Data Network) Specification
 apiRouter.get('/metal3/network/spec', (_req: Request, res: Response) => {
   res.json({
