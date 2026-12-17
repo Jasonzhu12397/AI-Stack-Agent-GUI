@@ -2120,6 +2120,9 @@ export class Metal3Engine {
       }
       if (override.cidr !== undefined) {
         const cidrStr = String(override.cidr).trim();
+        if (key === 'ovs_dpdk' && cidrStr) {
+          throw new Error('OVS-DPDK is an L2-only fabric and cannot define a CIDR.');
+        }
         if (key === 'ovs_dpdk' && !cidrStr) {
           nextPlanes[key].cidr = '';
         } else {
@@ -2131,6 +2134,9 @@ export class Metal3Engine {
       }
       if (override.gateway !== undefined) {
         const gwStr = String(override.gateway).trim();
+        if (key === 'ovs_dpdk' && gwStr) {
+          throw new Error('OVS-DPDK is an L2-only fabric and cannot define a gateway.');
+        }
         if (key === 'ovs_dpdk' && !gwStr) {
           nextPlanes[key].gateway = '';
         } else {
