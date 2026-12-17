@@ -209,7 +209,7 @@ def test_data_fabric_cannot_own_the_default_route():
                             {"start": "10.10.0.10", "end": "10.10.0.20"}
                         ],
                         "gateway_ipv4": "10.10.0.1",
-                        "host_roles": ["control_plane", "worker"],
+                        "host_roles": ["control_plane", "worker", "storage"],
                     },
                     {
                         "name": "data",
