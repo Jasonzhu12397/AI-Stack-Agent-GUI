@@ -4525,6 +4525,8 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
     });
   }
   const lld = globalMetal3Engine.getSiteNetworkLld();
+  const commands: Array<{ agent_id: string; command_id: string; status: string }> = [];
+  let deploymentId = '';
   const lldError = validateThreeFabricSiteLld(lld);
   if (lldError) {
     return res.status(409).json({
@@ -4580,8 +4582,7 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
     const approvalDigest = crypto.createHash('sha256')
       .update(JSON.stringify({ cluster_id: clusterId, site_name: lld.site_name, payload }))
       .digest('hex');
-    const deploymentId = `network-reconcile-${approvalDigest.slice(0, 20)}`;
-    const commands: Array<{ agent_id: string; command_id: string; status: string }> = [];
+    deploymentId = `network-reconcile-${approvalDigest.slice(0, 20)}`;
     await requestAgentControlApi('/api/v1/control/deployments', 'POST', {
       deployment_id: deploymentId,
       cluster_id: clusterId,
@@ -4645,7 +4646,7 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
     if (commands.length) {
       return res.status(207).json({
         success: false,
-        data: { deployment_id: undefined, commands },
+        data: { deployment_id: deploymentId, commands },
         error: {
           code: 'TARGET_HOST_NETWORK_PARTIAL_DISPATCH',
           message: err?.message || 'Some Target Agent commands could not be queued.',
