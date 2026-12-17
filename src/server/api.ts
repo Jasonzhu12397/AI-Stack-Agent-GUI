@@ -4595,9 +4595,22 @@ apiRouter.post('/metal3/network/host/reconcile', async (req: Request, res: Respo
       });
     }
 
+    const switchQosAttestation = req.body?.switch_qos_attestation;
+    if (switchQosAttestation !== undefined
+        && (!switchQosAttestation || typeof switchQosAttestation !== 'object'
+          || Array.isArray(switchQosAttestation)
+          || JSON.stringify(switchQosAttestation).length > 16384)) {
+      return res.status(400).json({
+        error: {
+          code: 'SWITCH_QOS_ATTESTATION_INVALID',
+          message: 'Switch QoS attestation must be a JSON object no larger than 16 KiB.',
+        },
+      });
+    }
     const payload: Record<string, unknown> = {
       site_network_lld: lld,
       execution_mode: executionMode,
+      ...(switchQosAttestation ? { switch_qos_attestation: switchQosAttestation } : {}),
       ...(executionMode === 'execute' ? { change_approval_id: changeApprovalId } : {}),
     };
     const dispatchNonce = executionMode === 'execute'
