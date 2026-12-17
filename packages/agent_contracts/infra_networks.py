@@ -28,7 +28,7 @@ _PCI = re.compile(
 )
 _BOND_MODE = frozenset({"active-backup", "802.3ad", "balance-rr", "balance-xor"})
 _ROLES = frozenset(
-    {"control", "data", "storage-internal", "storage-external", "sriov", "provisioning"}
+    {"control", "data", "storage-internal", "storage-external", "sriov", "ovs-dpdk", "roce-v2", "provisioning"}
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
 _MAX_NETWORKS = 64
@@ -389,8 +389,31 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         data_plane = "vfio-pci"
     elif data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_INVALID")
-    if role != "sriov" and data_plane != "netdevice":
+    if role not in {"sriov", "ovs-dpdk"} and data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV")
+    if role == "ovs-dpdk" and (data_plane != "vfio-pci" or not normalized_pci):
+        raise InfraNetworkError("INFRA_NETWORK_OVS_DPDK_PCI_BINDING_REQUIRED")
+    rdma = value.get("rdma")
+    if role == "roce-v2":
+        if data_plane != "netdevice" or not normalized_pci or not isinstance(rdma, dict):
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_BINDING_REQUIRED")
+        if rdma.get("transport") != "RoCEv2":
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_TRANSPORT_INVALID")
+        gid_index = rdma.get("gid_index", 3)
+        pfc_priority = rdma.get("pfc_priority", 3)
+        if not isinstance(gid_index, int) or isinstance(gid_index, bool) or not 0 <= gid_index <= 255:
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_GID_INVALID")
+        if not isinstance(pfc_priority, int) or isinstance(pfc_priority, bool) or not 0 <= pfc_priority <= 7:
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_V2_PFC_PRIORITY_INVALID")
+        rdma = {
+            "transport": "RoCEv2",
+            "gid_index": gid_index,
+            "pfc_enabled": bool(rdma.get("pfc_enabled", True)),
+            "pfc_priority": pfc_priority,
+            "ecn_enabled": bool(rdma.get("ecn_enabled", True)),
+        }
+    elif rdma is not None:
+        raise InfraNetworkError("INFRA_NETWORK_RDMA_ROLE_INVALID")
     roles = value.get("host_roles")
     if not isinstance(roles, list) or not roles or len(set(roles)) != len(roles):
         raise InfraNetworkError("INFRA_NETWORK_HOST_ROLES_INVALID")
@@ -413,6 +436,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "pci_addresses": normalized_pci,
         "num_vfs": num_vfs,
         "data_plane": data_plane,
+        "rdma": rdma,
         "host_roles": list(roles),
     }
 
@@ -450,9 +474,32 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         raise InfraNetworkError("INFRA_NETWORK_CONTROL_REQUIRED")
     if "data" not in roles:
         raise InfraNetworkError("INFRA_NETWORK_DATA_REQUIRED")
-    for role in ("control", "data", "storage-internal", "storage-external"):
+    for role in ("control", "data", "storage-internal", "storage-external", "ovs-dpdk", "roce-v2"):
         if sum(1 for network in networks if network["role"] == role) > 1:
             raise InfraNetworkError("INFRA_NETWORK_ROLE_DUPLICATE")
+    fabric_roles = {"data", "ovs-dpdk", "roce-v2"}
+    if roles.intersection({"ovs-dpdk", "roce-v2"}):
+        if not fabric_roles.issubset(roles):
+            raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_ROLES_REQUIRED")
+        claimed_interfaces: dict[str, str] = {}
+        claimed_pci: dict[str, str] = {}
+        for network in networks:
+            if network["role"] not in fabric_roles:
+                continue
+            ports = list(network.get("bond", {}).get("interfaces", [])) if network.get("bond") else []
+            if network.get("interface"):
+                ports.append(network["interface"])
+            if not ports or not network["pci_addresses"]:
+                raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_BINDING_REQUIRED")
+            for port in ports:
+                key = port.lower()
+                if key in claimed_interfaces:
+                    raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_INTERFACE_CONFLICT")
+                claimed_interfaces[key] = network["role"]
+            for pci in network["pci_addresses"]:
+                if pci in claimed_pci:
+                    raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_PCI_CONFLICT")
+                claimed_pci[pci] = network["role"]
     cidr_networks = [
         ipaddress.ip_network(network["cidr"])
         for network in networks
@@ -499,7 +546,7 @@ def role_links(plan: dict[str, Any], host_role: str) -> list[dict[str, Any]]:
     bonds: list[dict[str, Any]] = []
     seen: set[str] = set()
     for network in plan["networks"]:
-        if host_role not in network["host_roles"]:
+        if host_role not in network["host_roles"] or network["role"] == "ovs-dpdk":
             continue
         bond = network.get("bond")
         if bond:
@@ -777,7 +824,7 @@ def render_sriov_node_policies(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
     documents = []
     for network in plan["networks"]:
-        if network["role"] != "sriov" or not network["pci_addresses"]:
+        if network["role"] not in {"sriov", "ovs-dpdk"} or not network["pci_addresses"]:
             continue
         documents.append(
             {
