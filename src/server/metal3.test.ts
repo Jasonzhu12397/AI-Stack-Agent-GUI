@@ -1720,3 +1720,35 @@ test('Day-2 Lifecycle API: Etcd Backups, Safe Rollback, Worker Repair, Offline A
 
 
 
+
+
+test('Site Network LLD separates workload, OVS-DPDK and RoCEv2 NIC/PCI assignments', () => {
+  globalMetal3Engine.reset();
+  const shared = {
+    site_name: 'three-fabric-network-test',
+    planes: {
+      external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'] },
+      ovs_dpdk: { interfaces: ['ens5f0'], pci_addresses: ['0000:05:00.0'] },
+      roce_v2: { interfaces: ['ens6f0'], pci_addresses: ['0000:06:00.0'] },
+    },
+  };
+  const active = globalMetal3Engine.importSiteNetworkLld(shared);
+  assert.deepEqual(active.planes.external_data.interfaces, ['ens4f0']);
+  assert.deepEqual(active.planes.ovs_dpdk.interfaces, ['ens5f0']);
+  assert.deepEqual(active.planes.roce_v2.interfaces, ['ens6f0']);
+  assert.equal(active.planes.ovs_dpdk.driver_binding, 'vfio-pci');
+  assert.equal(active.planes.roce_v2.driver_binding, 'mlx5_core');
+  assert.equal(active.planes.roce_v2.rdma?.transport, 'RoCEv2');
+
+  assert.throws(
+    () => globalMetal3Engine.importSiteNetworkLld({
+      ...shared,
+      planes: {
+        ...shared.planes,
+        roce_v2: { interfaces: ['ens5f0'], pci_addresses: ['0000:05:00.0'] },
+      },
+    }),
+    /assigned to both/,
+  );
+  globalMetal3Engine.reset();
+});
