@@ -343,6 +343,51 @@ func writeJSONFile(path string, value interface{}) error {
 	return os.WriteFile(path, raw, 0o644)
 }
 
+// parsePartRange validates a single-range HTTP request and clamps the end
+// offset to the logical ISO size. A missing header requests the whole ISO.
+func parsePartRange(header string, size int64) (int64, int64, bool, error) {
+	if strings.TrimSpace(header) == "" {
+		return 0, size - 1, false, nil
+	}
+	if !strings.HasPrefix(header, "bytes=") || strings.Contains(header, ",") {
+		return 0, 0, false, fmt.Errorf("unsupported range")
+	}
+	value := strings.TrimPrefix(header, "bytes=")
+	bounds := strings.SplitN(value, "-", 2)
+	if len(bounds) != 2 {
+		return 0, 0, false, fmt.Errorf("malformed range")
+	}
+	var start, end int64
+	var err error
+	if bounds[0] == "" {
+		length, parseErr := strconv.ParseInt(bounds[1], 10, 64)
+		if parseErr != nil || length <= 0 {
+			return 0, 0, false, fmt.Errorf("malformed suffix range")
+		}
+		start = size - length
+		if start < 0 {
+			start = 0
+		}
+		end = size - 1
+	} else {
+		start, err = strconv.ParseInt(bounds[0], 10, 64)
+		if err != nil || start < 0 || start >= size {
+			return 0, 0, false, fmt.Errorf("range start out of bounds")
+		}
+		end = size - 1
+		if bounds[1] != "" {
+			end, err = strconv.ParseInt(bounds[1], 10, 64)
+			if err != nil || end < start {
+				return 0, 0, false, fmt.Errorf("range end out of bounds")
+			}
+			if end >= size {
+				end = size - 1
+			}
+		}
+	}
+	return start, end, true, nil
+}
+
 // ServePublishedImage streams a published ISO with Range support, which Ironic
 // uses for large downloads. Only files directly inside the publish directory
 // and ending in .iso are served.
@@ -378,40 +423,78 @@ func ServePublishedImage(w http.ResponseWriter, r *http.Request, name string) {
 			meta.SizeBytes += part.SizeBytes
 		}
 	}
+	start, end, partial, err := parsePartRange(r.Header.Get("Range"), meta.SizeBytes)
+	if err != nil {
+		http.Error(w, "invalid range", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	total := end - start + 1
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
-	w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
-	w.Header().Set("Accept-Ranges", "none")
+	w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+	w.Header().Set("Accept-Ranges", "bytes")
+	if partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, meta.SizeBytes))
+		w.WriteHeader(http.StatusPartialContent)
+	}
 	if r.Method == http.MethodHead {
 		return
 	}
 	client := &http.Client{Timeout: 30 * time.Minute}
+	var offset int64
 	for _, part := range meta.Parts {
+		partStart := offset
+		partEnd := offset + part.SizeBytes - 1
+		offset += part.SizeBytes
+		if partEnd < start {
+			continue
+		}
+		if partStart > end {
+			break
+		}
+		localStart := int64(0)
+		if start > partStart {
+			localStart = start - partStart
+		}
+		localEnd := part.SizeBytes - 1
+		if end < partEnd {
+			localEnd = end - partStart
+		}
 		request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, part.URL, nil)
 		if err != nil {
 			http.Error(w, "split ISO part request is invalid", http.StatusBadGateway)
 			return
+		}
+		if partial || localStart != 0 || localEnd != part.SizeBytes-1 {
+			request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", localStart, localEnd))
 		}
 		response, err := client.Do(request)
 		if err != nil {
 			http.Error(w, "split ISO part is unreachable", http.StatusBadGateway)
 			return
 		}
-		if response.StatusCode != http.StatusOK {
+		if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
 			response.Body.Close()
 			http.Error(w, "split ISO part returned "+response.Status, http.StatusBadGateway)
 			return
 		}
-		written, copyErr := io.Copy(w, response.Body)
-		response.Body.Close()
-		if copyErr != nil {
-			return
+		// A proxy that ignores Range returns the whole part; discard the leading
+		// bytes locally so the logical ISO offsets still line up.
+		if response.StatusCode == http.StatusOK && localStart > 0 {
+			if _, err := io.CopyN(io.Discard, response.Body, localStart); err != nil {
+				http.Error(w, "split ISO part is truncated", http.StatusBadGateway)
+				response.Body.Close()
+				return
+			}
 		}
-		if written != part.SizeBytes {
-			http.Error(w, "split ISO part size does not match its manifest", http.StatusBadGateway)
+		expected := localEnd - localStart + 1
+		written, copyErr := io.CopyN(w, response.Body, expected)
+		response.Body.Close()
+		if copyErr != nil || written != expected {
 			return
 		}
 	}
+
 }
 
 type PublishedImage struct {
