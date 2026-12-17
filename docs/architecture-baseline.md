@@ -21,3 +21,7 @@
 - 原子预算：组织 / 工作区 / 项目 / Agent / 任务 / 模型与 External AI 成本独立计量，服务端原子预留与失败退款。
 
 详见：**`docs/architecture-v2.md`** 与 **`docs/verification-matrix.md`**。
+
+## 仓库实现范围说明（2026-12-17）
+
+本文件描述产品目标架构，不应被理解为本 GUI 仓库已完成该目标。当前仓库运行结构为 React/Vite + TypeScript/Express Web 应用、独立 Go Metal3 服务和 Python EPH/Target Agents。Rust 是独立主产品的目标后端路线，不是本仓库当前运行时。Django 已废弃。具体实现和验收状态请参见 [`current-implementation-status.md`](./current-implementation-status.md)。
