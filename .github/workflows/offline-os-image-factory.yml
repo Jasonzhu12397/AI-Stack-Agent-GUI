@@ -228,6 +228,12 @@ jobs:
             ARTIFACT="offline-os-image-factory-release"
           else
             echo "Assembling oversized ISO on the control plane from split release assets"
+            AVAIL_MB=$(ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "df -Pm /tmp | awk 'NR==2{print \$4}'")
+            NEED_MB=$((SIZE / 1048576 + 256))
+            if [ "$AVAIL_MB" -lt "$NEED_MB" ]; then
+              echo "control plane has ${AVAIL_MB}MB free but the assembled ISO needs ${NEED_MB}MB; expand the instance disk or free space before publishing" >&2
+              exit 1
+            fi
             ssh -i ~/.ssh/publish_rsa -o ConnectTimeout=30 root@"$TENCENT_HOST" "rm -f /tmp/$NAME.partial"
             for part in "${ISO}".part.*; do
               PART_NAME=$(basename "$part")
