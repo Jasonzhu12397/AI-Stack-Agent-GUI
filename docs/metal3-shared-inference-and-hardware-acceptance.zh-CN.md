@@ -127,3 +127,5 @@ Target Agent 镜像必须包含 `iproute2`、`pciutils`、`kmod`、`rdma-core`�
 使用 Docker Compose 时，将 `.env.example` 复制为 `.env` 并设置 `AGENT_CONTROL_PLATFORM_KEY`，然后运行 `docker compose --profile go up -d agent-studio-backend agent-studio-go-backend`。Compose 会将 Express 的 `AGENT_CONTROL_API_URL` 指向 Go 服务容器。
 
 Target OS 还必须启用 `dev-hugepages.mount`（1GiB hugetlbfs），并让 `openvswitch-switch.service` 在该挂载之后启动；仅分配 sysfs HugePages 数量而没有 hugetlbfs 挂载，不视为 OVS-DPDK 就绪。
+
+DPDK 还要求 BIOS/UEFI 启用 Intel VT-d 或 AMD-Vi，并在启动参数中启用对应 IOMMU（Intel 使用 `intel_iommu=on iommu=pt`，AMD 使用 `amd_iommu=on iommu=pt`）。Target Agent 会检查 `/sys/kernel/iommu_groups`；未启用 IOMMU 或 group 包含未分配设备时，拒绝 vfio-pci 绑定。
