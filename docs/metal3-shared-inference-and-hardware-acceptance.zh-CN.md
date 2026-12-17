@@ -150,3 +150,14 @@ Target OS 的真实 rootfs 构建阶段需要通过 `TARGET_OS_BUILD_NETWORK=def
 GitHub Actions 的 Offline OS Image Factory 在 push/PR 时只验证 staging，不会生成真实 Target OS 磁盘镜像或发布公开 Release。只有手动运行 workflow 并显式设置 `execute_real_disk_build=true` 才会构建真实 rootfs；`publish_release` 默认关闭，只有在真实构建完成并验收后才可显式开启。
 
 OVS-DPDK 物理 PF 由 Host Network Reconciler 通过宿主机 PCI/sysfs 绑定到 `vfio-pci`，不得误生成 `SriovNetworkNodePolicy`；SR-IOV NodePolicy 只处理 `sriov` 角色，避免 SR-IOV Operator 与 OVS-DPDK Host Reconciler 双重争用同一块网卡。
+
+### RoCEv2 交换机侧 QoS 签名证明
+
+Target Agent 不会仅凭主机 NIC 上的 PFC 状态就宣称 RoCEv2 无损网络已就绪。它还要求交换机控制器提供短时有效的 HMAC-SHA256 attestation。先在 \`capi-system\` 命名空间创建共享密钥（同一密钥必须安全配置到交换机控制器）：
+
+\`\`\`bash
+kubectl -n capi-system create secret generic target-network-secrets \\
+  --from-literal=roce-switch-qos-attestation-hmac-key="$(openssl rand -hex 32)"
+\`\`\`
+
+Target Agent DaemonSet 从该 Secret 读取 \`ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY\`。UI 的 Switch QoS Attestation 输入框接受交换机控制器签名的 JSON，API 原样转发，Target Agent 在本机验证。Attestation 必须包含 \`schema_version=1\`、\`fabric=roce-v2\`、排序后的 \`interfaces\`、\`pfc_enabled=true\`、与 LLD 一致的 \`pfc_priority\`、\`ecn_enabled=true\`、\`switch_id\`、带时区的 \`verified_at\`/\`expires_at\` 和 64 位小写十六进制 \`signature\`。签名是对除 \`signature\` 外所有字段按 JSON key 排序、无空格序列化后计算的 HMAC-SHA256。有效期不得超过 24 小时。缺失密钥、签名错误、接口/优先级不匹配或过期都会保持部署门禁关闭；不要在仓库中提交共享密钥。
