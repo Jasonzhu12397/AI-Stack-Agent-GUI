@@ -94,10 +94,42 @@ def _default_route_interfaces(runner: Callable[..., dict[str, Any]]) -> set[str]
     }
 
 
-def _pci_driver(runner: Callable[..., dict[str, Any]], pci: str) -> str:
-    output = _run(runner, ["lspci", "-Dnnk", "-s", pci]).get("stdout", "")
-    match = re.search(r"Kernel driver in use:\s*([A-Za-z0-9_-]+)", output)
-    return match.group(1) if match else ""
+def _pci_driver(sysfs_root: Path, pci: str) -> str:
+    driver_link = sysfs_root / "bus/pci/devices" / pci / "driver"
+    try:
+        return driver_link.resolve(strict=True).name
+    except OSError:
+        return ""
+
+
+def _bind_pci_driver(
+    sysfs_root: Path,
+    pci: str,
+    driver: str,
+    runner: Callable[..., dict[str, Any]],
+    lease_lost_event: Any,
+) -> None:
+    device = sysfs_root / "bus/pci/devices" / pci
+    override = device / "driver_override"
+    if not override.is_file():
+        raise HostNetworkReconcileError("HOST_NETWORK_PCI_DRIVER_OVERRIDE_UNAVAILABLE")
+    target_driver = sysfs_root / "bus/pci/drivers" / driver
+    if not target_driver.is_dir():
+        _run(runner, ["modprobe", driver], lease_lost_event=lease_lost_event)
+    if not target_driver.is_dir():
+        raise HostNetworkReconcileError("HOST_NETWORK_PCI_DRIVER_NOT_AVAILABLE")
+    current_driver = _pci_driver(sysfs_root, pci)
+    if current_driver == driver:
+        return
+    try:
+        override.write_text(driver, encoding="ascii")
+        if current_driver:
+            unbind = sysfs_root / "bus/pci/drivers" / current_driver / "unbind"
+            unbind.write_text(pci, encoding="ascii")
+        (target_driver / "bind").write_text(pci, encoding="ascii")
+    except OSError as exc:
+        raise HostNetworkReconcileError("HOST_NETWORK_PCI_DRIVER_BIND_FAILED") from exc
+
 
 def _cpu_mask(value: str) -> str:
     cpus: set[int] = set()
@@ -398,6 +430,8 @@ def reconcile_host_networks(
     change_approval_id: str | None = None,
     lease_lost_event: Any = None,
     sysfs_root: Path = Path("/sys"),
+    driver_bind: Callable[[Path, str, str, Callable[..., dict[str, Any]], Any], None]
+    | None = None,
 ) -> dict[str, Any]:
     """Plan or execute the DPDK driver transition and verify all three fabrics."""
     if execution_mode not in {"plan", "execute"}:
@@ -414,6 +448,7 @@ def reconcile_host_networks(
     findings: list[dict[str, Any]] = []
     actions: list[dict[str, str]] = []
     side_effects = False
+    bind_driver = driver_bind or _bind_pci_driver
 
     for role, expected_driver in (
         ("data", "kernel"),
@@ -424,7 +459,7 @@ def reconcile_host_networks(
         ports = _interfaces(network)
         for port, pci in zip(ports, network["pci_addresses"], strict=True):
             nic = nic_index.get(port)
-            current_driver = _pci_driver(runner, pci)
+            current_driver = _pci_driver(sysfs_root, pci)
             if nic is None and not (role == "ovs-dpdk" and current_driver == "vfio-pci"):
                 raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_NIC_NOT_PRESENT")
             if nic is not None and str(nic.get("pci_address") or "").lower() != pci:
@@ -475,12 +510,14 @@ def reconcile_host_networks(
                         )
                         side_effects = True
                         try:
-                            _run(
+                            bind_driver(
+                                sysfs_root,
+                                pci,
+                                "vfio-pci",
                                 runner,
-                                ["driverctl", "set-override", pci, "vfio-pci"],
-                                lease_lost_event=lease_lost_event,
+                                lease_lost_event,
                             )
-                            current_driver = _pci_driver(runner, pci)
+                            current_driver = _pci_driver(sysfs_root, pci)
                             if current_driver != expected_driver:
                                 raise HostNetworkReconcileError(
                                     "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED",
@@ -488,10 +525,12 @@ def reconcile_host_networks(
                                 )
                         except HostNetworkReconcileError as exc:
                             try:
-                                _run(
+                                bind_driver(
+                                    sysfs_root,
+                                    pci,
+                                    actions[-1]["from_driver"],
                                     runner,
-                                    ["driverctl", "set-override", pci, actions[-1]["from_driver"]],
-                                    timeout=60,
+                                    None,
                                 )
                                 if str(nic.get("state", "")).upper() == "UP":
                                     _run(
