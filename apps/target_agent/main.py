@@ -1258,6 +1258,10 @@ def execute(
                 execution_mode=execution_mode,
                 change_approval_id=payload.get("change_approval_id"),
                 lease_lost_event=lease_lost_event,
+                switch_qos_attestation=payload.get("switch_qos_attestation"),
+                switch_qos_hmac_key=os.environ.get(
+                    "ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY"
+                ),
             )
         except HostNetworkReconcileError as exc:
             return {
