@@ -329,7 +329,7 @@ def test_host_reconciler_executes_approved_dpdk_binding_and_ovs_setup(tmp_path):
 
 
 def test_host_reconciler_rolls_back_failed_dpdk_driver_binding(tmp_path):
-    runner = FakeRunner(fail_vfio_bind=True)
+    runner = FakeRunner()
     with pytest.raises(HostNetworkReconcileError) as error:
         reconcile_host_networks(
             _profile_with_ovs_dpdk(),
@@ -338,8 +338,9 @@ def test_host_reconciler_rolls_back_failed_dpdk_driver_binding(tmp_path):
             execution_mode="execute",
             change_approval_id="CHG-2026-002",
             sysfs_root=_sysfs(tmp_path),
+            driver_bind=_failing_vfio_bind,
         )
     assert error.value.code == "HOST_NETWORK_DPDK_DRIVER_BIND_FAILED_ROLLED_BACK"
     assert error.value.side_effects is True
-    assert runner.drivers["0000:05:00.0"] == "ice"
+    assert (tmp_path / "bus/pci/devices/0000:05:00.0/driver").resolve().name == "ice"
     assert ["ip", "link", "set", "dev", "ens5f0", "up"] in runner.commands
