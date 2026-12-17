@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from apps.target_agent.host_network_reconciler import (
@@ -60,7 +62,13 @@ def _observed():
     return {
         "nics": [
             {"name": "ens4f0", "pci_address": "0000:04:00.0", "driver": "ice"},
-            {"name": "ens5f0", "pci_address": "0000:05:00.0", "driver": "ice", "state": "UP", "address_families": []},
+            {
+                "name": "ens5f0",
+                "pci_address": "0000:05:00.0",
+                "driver": "ice",
+                "state": "UP",
+                "address_families": [],
+            },
             {"name": "ens6f0", "pci_address": "0000:06:00.0", "driver": "mlx5_core"},
         ]
     }
@@ -248,7 +256,13 @@ def test_host_reconciler_accepts_site_lld_plane_shape(tmp_path):
 def test_host_reconciler_accepts_vfio_bound_nic_missing_from_ip_inventory(tmp_path):
     observed = _observed()
     observed["nics"] = [nic for nic in observed["nics"] if nic["name"] != "ens5f0"]
-    runner = FakeRunner({"0000:04:00.0": "ice", "0000:05:00.0": "vfio-pci", "0000:06:00.0": "mlx5_core"})
+    runner = FakeRunner(
+        {
+            "0000:04:00.0": "ice",
+            "0000:05:00.0": "vfio-pci",
+            "0000:06:00.0": "mlx5_core",
+        }
+    )
     result = reconcile_host_networks(
         _profile(),
         observed=observed,
