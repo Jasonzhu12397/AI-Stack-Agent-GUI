@@ -1,3 +1,5 @@
+> **仓库范围与实现状态说明（2026-12-17）**：本文档位于 `AI-Stack-Agent-GUI` 仓库。这里的当前 Web/API 运行入口是 React/Vite + TypeScript/Express（`server.ts`），另有独立 Go Metal3 服务（`backend-go/`）以及 Python EPH/Target Agents。本文中的 Rust 是独立主产品 `AI-Agent-Stack` 的目标路线，不代表本仓库已经运行 Rust 后端。Django 已废弃，禁止重新引入。文中任何架构目标、模块存在或模拟测试均不等于生产部署完成；真实 ISO/QCOW2 启动、完整 CAPI/Metal3/BMH 生命周期、EPH→Target Pivot 和物理 BMC 验收须以实际证据为准。最新差距见 [当前实现状态](current-implementation-status.md)。
+
 # AI Agent Studio — 完整产品架构与开发实施规范 (V2.0)
 
 - **文档版本**：V2.0
