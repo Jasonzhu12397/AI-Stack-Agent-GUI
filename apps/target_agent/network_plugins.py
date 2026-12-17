@@ -106,6 +106,27 @@ def plan_network_stack(spec: Any) -> list[NetworkPlugin]:
             if config is not None and not isinstance(config, dict):
                 raise NetworkStackError("NETWORK_STACK_CONFIG_INVALID")
             version = normalized_version
+            if name == "roce_v2" and enabled:
+                normalized_config = dict(config or {})
+                interfaces = normalized_config.get("interfaces")
+                pci_addresses = normalized_config.get("pci_addresses")
+                if not isinstance(interfaces, list) or not interfaces or any(not isinstance(item, str) or not item.strip() for item in interfaces):
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_INTERFACES_REQUIRED")
+                if not isinstance(pci_addresses, list) or len(pci_addresses) != len(interfaces):
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_PCI_BINDING_REQUIRED")
+                if any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\\.[0-7]", item) for item in pci_addresses):
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_PCI_INVALID")
+                if normalized_config.get("driver_binding") != "mlx5_core" or normalized_config.get("transport") != "RoCEv2":
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_DRIVER_INVALID")
+                gid_index = normalized_config.get("gid_index", 3)
+                pfc_priority = normalized_config.get("pfc_priority", 3)
+                if not isinstance(gid_index, int) or isinstance(gid_index, bool) or not 0 <= gid_index <= 255:
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_GID_INVALID")
+                if not isinstance(pfc_priority, int) or isinstance(pfc_priority, bool) or not 0 <= pfc_priority <= 7:
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_PFC_PRIORITY_INVALID")
+                if normalized_config.get("pfc_enabled") is not True or normalized_config.get("ecn_enabled") is not True:
+                    raise NetworkStackError("NETWORK_STACK_ROCE_V2_LOSSLESS_CONFIG_REQUIRED")
+                config = {**normalized_config, "gid_index": gid_index, "pfc_priority": pfc_priority}
             if name == "calico":
                 if not enabled:
                     raise NetworkStackError("NETWORK_STACK_CALICO_REQUIRED")
