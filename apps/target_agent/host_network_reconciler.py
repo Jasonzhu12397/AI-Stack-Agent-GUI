@@ -516,6 +516,8 @@ def reconcile_host_networks(
     nic_index = _nics(observed)
     defaults = _default_route_interfaces(runner)
     by_role = {item["role"]: item for item in plan["networks"]}
+    dpdk_pci_addresses = by_role["ovs-dpdk"]["pci_addresses"]
+    _validate_dpdk_iommu_groups(sysfs_root, dpdk_pci_addresses)
     findings: list[dict[str, Any]] = []
     actions: list[dict[str, str]] = []
     side_effects = False
@@ -700,7 +702,6 @@ def reconcile_host_networks(
     if len(dpdk_numa_nodes) != 1 or dpdk_numa_node is None:
         if execution_mode == "execute":
             raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
-    _validate_dpdk_iommu_groups(sysfs_root, dpdk_pci_addresses)
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError(
