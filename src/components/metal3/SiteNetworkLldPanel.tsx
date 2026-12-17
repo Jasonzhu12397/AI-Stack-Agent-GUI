@@ -304,6 +304,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           execution_mode: executionMode,
+          request_id: crypto.randomUUID(),
           ...(targetClusterId.trim() ? { cluster_id: targetClusterId.trim() } : {}),
           ...(executionMode === 'execute'
             ? { confirm_host_changes: true, change_approval_id: changeApprovalId.trim() }
