@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from packages.agent_contracts.infra_networks import (
-    InfraNetworkError,
     NETWORK_SPEC_VERSION,
+    InfraNetworkError,
     plan_infra_networks,
 )
 
@@ -717,7 +717,6 @@ def reconcile_host_networks(
                 "status": "pass",
             })
 
-    dpdk_network = by_role["ovs-dpdk"]
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError(
