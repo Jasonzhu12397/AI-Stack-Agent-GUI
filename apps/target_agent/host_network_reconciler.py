@@ -58,6 +58,9 @@ def _json_output(result: dict[str, Any], code: str) -> Any:
 
 
 def _interfaces(network: dict[str, Any]) -> list[str]:
+    declared = network.get("interfaces")
+    if isinstance(declared, list):
+        return [item for item in declared if isinstance(item, str) and item]
     bond = network.get("bond")
     if isinstance(bond, dict):
         values = bond.get("interfaces")
@@ -99,30 +102,76 @@ def _pci_driver(runner: Callable[..., dict[str, Any]], pci: str) -> str:
 
 
 def _validate_profile(profile: Any) -> dict[str, Any]:
-    try:
-        plan = plan_infra_networks(profile)
-    except InfraNetworkError as exc:
-        raise HostNetworkReconcileError(exc.code) from exc
+    if isinstance(profile, dict) and isinstance(profile.get("planes"), dict):
+        planes = profile["planes"]
+        plane_roles = (
+            ("external_data", "data"),
+            ("ovs_dpdk", "ovs-dpdk"),
+            ("roce_v2", "roce-v2"),
+        )
+        networks = []
+        for plane_key, role in plane_roles:
+            plane = planes.get(plane_key)
+            if not isinstance(plane, dict):
+                raise HostNetworkReconcileError("HOST_NETWORK_THREE_FABRIC_PROFILE_REQUIRED")
+            networks.append({
+                "name": plane_key,
+                "role": role,
+                "interfaces": plane.get("interfaces"),
+                "pci_addresses": plane.get("pci_addresses"),
+                "driver_binding": plane.get("driver_binding"),
+                "rdma": plane.get("rdma"),
+                "ovs_dpdk": plane.get("ovs_dpdk"),
+            })
+        plan = {"networks": networks}
+    else:
+        try:
+            plan = plan_infra_networks(profile)
+        except InfraNetworkError as exc:
+            raise HostNetworkReconcileError(exc.code) from exc
     by_role = {item["role"]: item for item in plan["networks"]}
     required = {"data", "ovs-dpdk", "roce-v2"}
     if not required.issubset(by_role):
         raise HostNetworkReconcileError("HOST_NETWORK_THREE_FABRIC_PROFILE_REQUIRED")
+    expected_drivers = {"data": "kernel", "ovs-dpdk": "vfio-pci", "roce-v2": "mlx5_core"}
     claimed_interfaces: dict[str, str] = {}
     claimed_pci: dict[str, str] = {}
     for role in required:
         network = by_role[role]
+        if network.get("driver_binding") != expected_drivers[role]:
+            raise HostNetworkReconcileError("HOST_NETWORK_DRIVER_BINDING_INVALID")
         ports = _interfaces(network)
-        if not ports or not network.get("pci_addresses"):
+        pci_addresses = network.get("pci_addresses")
+        if (
+            not ports
+            or not isinstance(pci_addresses, list)
+            or not pci_addresses
+        ):
             raise HostNetworkReconcileError("HOST_NETWORK_FABRIC_BINDING_REQUIRED")
-        if len(ports) != len(network["pci_addresses"]):
+        if len(ports) != len(pci_addresses):
             raise HostNetworkReconcileError("HOST_NETWORK_INTERFACE_PCI_COUNT_MISMATCH")
-        for port, pci in zip(ports, network["pci_addresses"], strict=True):
-            if not _INTERFACE.fullmatch(port) or not _PCI.fullmatch(pci):
+        for port, pci in zip(ports, pci_addresses, strict=True):
+            if not isinstance(port, str) or not _INTERFACE.fullmatch(port):
+                raise HostNetworkReconcileError("HOST_NETWORK_FABRIC_BINDING_INVALID")
+            if not isinstance(pci, str) or not _PCI.fullmatch(pci):
                 raise HostNetworkReconcileError("HOST_NETWORK_FABRIC_BINDING_INVALID")
             if port in claimed_interfaces or pci in claimed_pci:
                 raise HostNetworkReconcileError("HOST_NETWORK_FABRIC_BINDING_CONFLICT")
             claimed_interfaces[port] = role
             claimed_pci[pci] = role
+        if role == "roce-v2":
+            rdma = network.get("rdma")
+            if (
+                not isinstance(rdma, dict)
+                or rdma.get("transport") != "RoCEv2"
+                or rdma.get("pfc_enabled") is not True
+                or rdma.get("ecn_enabled") is not True
+            ):
+                raise HostNetworkReconcileError("HOST_NETWORK_ROCE_PROFILE_INVALID")
+        if role == "ovs-dpdk" and network.get("ovs_dpdk") is not None:
+            ovs = network["ovs_dpdk"]
+            if not isinstance(ovs, dict) or not isinstance(ovs.get("bridge_name"), str):
+                raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_PROFILE_INVALID")
     return plan
 
 
@@ -168,6 +217,8 @@ def reconcile_host_networks(
             if str(nic.get("pci_address") or "").lower() != pci:
                 raise HostNetworkReconcileError("HOST_NETWORK_ASSIGNED_PCI_MISMATCH")
             current_driver = _pci_driver(runner, pci)
+            if port in defaults:
+                raise HostNetworkReconcileError("HOST_NETWORK_DATA_FABRIC_DEFAULT_ROUTE_CONFLICT")
             if role == "data":
                 if current_driver == "vfio-pci":
                     raise HostNetworkReconcileError(
@@ -182,10 +233,6 @@ def reconcile_host_networks(
                 })
                 continue
             if role == "ovs-dpdk":
-                if port in defaults:
-                    raise HostNetworkReconcileError(
-                        "HOST_NETWORK_DPDK_DEFAULT_ROUTE_CONFLICT"
-                    )
                 if nic.get("address_families"):
                     raise HostNetworkReconcileError("HOST_NETWORK_DPDK_INTERFACE_HAS_IP")
                 if current_driver != expected_driver:
@@ -307,6 +354,8 @@ def reconcile_host_networks(
                 "interfaces": _interfaces(by_role[role]),
                 "pci_addresses": by_role[role]["pci_addresses"],
                 "driver_binding": by_role[role].get("driver_binding"),
+                "ovs_dpdk": by_role[role].get("ovs_dpdk"),
+                "rdma": by_role[role].get("rdma"),
             }
             for role in ("data", "ovs-dpdk", "roce-v2")
         ],
