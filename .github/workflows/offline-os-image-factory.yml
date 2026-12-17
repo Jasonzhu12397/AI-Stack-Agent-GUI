@@ -200,7 +200,7 @@ jobs:
           retention-days: 14
 
       - name: Publish ISO as a public release asset
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true'
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.execute_real_disk_build == 'true' && github.event.inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.METAL3_GITHUB_TOKEN }}
         run: |
