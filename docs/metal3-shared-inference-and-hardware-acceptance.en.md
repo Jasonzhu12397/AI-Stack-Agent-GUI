@@ -161,3 +161,23 @@ kubectl -n capi-system create secret generic target-network-secrets \\
 \`\`\`
 
 The Target Agent DaemonSet reads this Secret as \`ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY\`. The UI Switch QoS Attestation field accepts the switch-controller-signed JSON; the API forwards it unchanged and the Target Agent verifies it locally. The attestation must include \`schema_version=1\`, \`fabric=roce-v2\`, sorted \`interfaces\`, \`pfc_enabled=true\`, \`pfc_priority\` matching the LLD, \`ecn_enabled=true\`, \`switch_id\`, timezone-aware \`verified_at\`/\`expires_at\`, and a 64-character lowercase hexadecimal \`signature\`. The signature is HMAC-SHA256 over all fields except \`signature\`, serialized with sorted JSON keys and no whitespace. Validity must not exceed 24 hours. Missing keys, invalid signatures, mismatched interfaces/priorities or expired attestations keep the deployment gate closed. Never commit the shared key to the repository.
+
+## Target host-network execution guardrails
+
+The offline Python Target Agent runs as UID 0 inside its already-privileged DaemonSet because PCI driver binding writes to host sysfs. The DaemonSet mounts host `/sys`, `/lib/modules`, and `/run/openvswitch`. This is a high-privilege component: keep its ServiceAccount, mTLS identity, command lease, node placement, and network policy tightly scoped.
+
+`target.network.host.reconcile` remains read-only by default. A host mutation is allowed only when all of the following are true:
+
+- The command explicitly sets `execution_mode: execute`.
+- The Target Agent process is UID 0.
+- The deployment ConfigMap explicitly sets `TARGET_HOST_NETWORK_MUTATIONS_ENABLED=true` (the default is disabled).
+- The command carries a non-empty `change_approval_id` accepted by the Control Plane workflow.
+- The current command lease remains valid throughout execution.
+
+The host command runner never invokes a shell. It accepts only the specific `ip link`, `modprobe vfio-pci`, `ovs-vsctl`, `rdma link show`, and `dcb pfc show` operations required by the reconciler. Unknown commands and arbitrary shell strings are rejected. Driver binding and OVS changes are reported as side effects; a failed operation attempts to restore the previous PCI driver and link state.
+
+The switch-side RoCE QoS gate is independent from host-side checks. Configure the optional Kubernetes Secret `capi-system/target-agent-network-attestation` with key `hmac_key`, at least 32 random bytes, to provide `ROCE_SWITCH_QOS_ATTESTATION_HMAC_KEY`. If the Secret or key is absent, switch QoS evidence remains unverified and `deployment_gate_ready` stays false.
+
+The Control Plane must pass `switch_qos_attestation` with these signed fields: `schema_version` (1), `fabric` (`roce-v2`), sorted `interfaces`, `pfc_enabled` (`true`), `pfc_priority`, `ecn_enabled` (`true`), `switch_id`, `verified_at`, and `expires_at`. The `signature` is the lowercase hex HMAC-SHA256 over the canonical UTF-8 JSON of all fields except `signature`, serialized with sorted keys and separators `(",", ":")`. Attestations must be time-valid and expire within 24 hours of verification. Do not put the HMAC key in the task payload or Git.
+
+A successful execute operation is not by itself a deployment acceptance. The deployment gate also requires all workload/RoCE NICs to be UP with their configured MTU, the DPDK driver transition to be complete, OVS-DPDK to be initialized and verified, and the signed switch PFC/ECN evidence to be valid. Physical switch behavior and throughput still require hardware acceptance.
