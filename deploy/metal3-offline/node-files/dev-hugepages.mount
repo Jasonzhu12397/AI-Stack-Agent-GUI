@@ -1,0 +1,12 @@
+[Unit]
+Description=1GiB hugetlbfs mount for OVS-DPDK
+Before=openvswitch-switch.service
+
+[Mount]
+What=hugetlbfs
+Where=/dev/hugepages
+Type=hugetlbfs
+Options=pagesize=1G,mode=1770
+
+[Install]
+WantedBy=multi-user.target
