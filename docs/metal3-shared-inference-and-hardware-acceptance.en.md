@@ -123,3 +123,5 @@ The reconciler and automated tests are implemented, but this is not evidence of 
 The Express API dispatches host-network work through Go Agent Control. Configure server-side `AGENT_CONTROL_API_URL` (the Go API root URL) and `AGENT_CONTROL_PLATFORM_KEY`; the key must remain in the server environment and must never be exposed to browser code. UI Plan/Execute creates read-only or mutating commands, and results are queried by deployment ID. Execute additionally requires `HOST_MANAGE`, explicit confirmation and a change ID.
 
 The Target Agent image must include `iproute2`, `pciutils`, `kmod`, `rdma-core`, `ethtool` and OVS client tools. Its DaemonSet mounts host `/sys`, `/lib/modules` and `/run/openvswitch`; the host OS must run the Open vSwitch service. Missing Agent Control URL/key, host mounts or the OVSDB socket must fail closed rather than falling back to local simulation.
+
+With Docker Compose, copy `.env.example` to `.env`, set `AGENT_CONTROL_PLATFORM_KEY`, then run `docker compose --profile go up -d agent-studio-backend agent-studio-go-backend`. Compose points the Express `AGENT_CONTROL_API_URL` at the Go service container.
