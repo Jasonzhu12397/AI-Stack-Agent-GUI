@@ -38,6 +38,12 @@ jobs:
             echo
             echo "== disk =="
             df -h /opt /tmp
+            echo "== large dirs =="
+            du -sh /opt/aiagent-v2/.data/os-images /tmp /var/log /var/lib/docker 2>/dev/null || true
+            find /tmp -maxdepth 1 -type f -size +100M -ls 2>/dev/null || true
+            echo "== cleanup temp =="
+            rm -f /tmp/*.partial /tmp/metal3-os-*.iso /tmp/metal3-image-*.zip
+            df -h /opt /tmp | tail -2
             echo "== publish temp =="
             ls -lh /tmp/metal3-image-*.zip /tmp/metal3-os-*.iso 2>/dev/null || true
             ls -lh /opt/aiagent-v2/.data/os-images 2>/dev/null || true
