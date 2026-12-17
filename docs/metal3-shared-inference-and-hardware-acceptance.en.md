@@ -129,3 +129,5 @@ With Docker Compose, copy `.env.example` to `.env`, set `AGENT_CONTROL_PLATFORM_
 The target OS must also enable `dev-hugepages.mount` (1GiB hugetlbfs) and order `openvswitch-switch.service` after that mount. Allocating HugePages in sysfs without the hugetlbfs mount does not qualify as OVS-DPDK readiness.
 
 DPDK also requires Intel VT-d or AMD-Vi enabled in BIOS/UEFI and the matching IOMMU kernel boot option (Intel: `intel_iommu=on iommu=pt`; AMD: `amd_iommu=on iommu=pt`). The Target Agent checks `/sys/kernel/iommu_groups` and refuses vfio-pci binding when IOMMU is unavailable or a group contains unassigned devices.
+
+Set `AGENT_CONTROL_PLATFORM_KEY` to a strong random value (for example, `openssl rand -hex 32`) in both Express and Go services. Go Agent Control returns HTTP 503 when the key is unset; platform command endpoints never fall back to an empty-key mode.
