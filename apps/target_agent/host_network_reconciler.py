@@ -131,7 +131,7 @@ def _bind_pci_driver(
         raise HostNetworkReconcileError("HOST_NETWORK_PCI_DRIVER_BIND_FAILED") from exc
 
 
-def _cpu_mask(value: str) -> str:
+def _parse_cpu_set(value: str) -> set[int]:
     cpus: set[int] = set()
     for token in value.split(","):
         parts = [int(part) for part in token.split("-")]
@@ -146,7 +146,69 @@ def _cpu_mask(value: str) -> str:
         cpus.update(selected)
     if not cpus or min(cpus) < 0 or max(cpus) > 4095:
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPUSET_INVALID")
-    return hex(sum(1 << cpu for cpu in cpus))
+    return cpus
+
+
+def _cpu_mask(value: str) -> str:
+    return hex(sum(1 << cpu for cpu in _parse_cpu_set(value)))
+
+
+def _parse_cpu_list(value: str) -> set[int]:
+    cpus: set[int] = set()
+    for token in value.split(","):
+        parts = [int(part) for part in token.split("-")]
+        if len(parts) == 1:
+            cpus.add(parts[0])
+        elif len(parts) == 2 and parts[0] <= parts[1]:
+            cpus.update(range(parts[0], parts[1] + 1))
+        else:
+            raise HostNetworkReconcileError("HOST_NETWORK_CPU_TOPOLOGY_INVALID")
+    return cpus
+
+
+def _validate_dpdk_iommu_groups(
+    sysfs_root: Path,
+    pci_addresses: list[str],
+) -> None:
+    assigned = set(pci_addresses)
+    for pci in pci_addresses:
+        group_link = sysfs_root / "bus/pci/devices" / pci / "iommu_group"
+        if not group_link.exists():
+            raise HostNetworkReconcileError("HOST_NETWORK_DPDK_IOMMU_GROUP_UNAVAILABLE")
+        group_devices = group_link.resolve() / "devices"
+        try:
+            members = {item.name for item in group_devices.iterdir()}
+        except OSError as exc:
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_DPDK_IOMMU_GROUP_UNAVAILABLE"
+            ) from exc
+        if not members or not members.issubset(assigned):
+            raise HostNetworkReconcileError(
+                "HOST_NETWORK_DPDK_IOMMU_GROUP_SHARED_WITH_UNASSIGNED_DEVICE"
+            )
+
+
+def _validate_pmd_cpu_locality(
+    sysfs_root: Path,
+    numa_node: int | None,
+    cpu_cores: str,
+) -> bool:
+    if numa_node is None:
+        return False
+    try:
+        selected = _parse_cpu_set(cpu_cores)
+        online = _parse_cpu_list(
+            (sysfs_root / "devices/system/cpu/online").read_text(encoding="ascii").strip()
+        )
+        local = _parse_cpu_list(
+            (
+                sysfs_root
+                / f"devices/system/node/node{numa_node}/cpulist"
+            ).read_text(encoding="ascii").strip()
+        )
+    except (OSError, ValueError, HostNetworkReconcileError):
+        return False
+    return bool(selected) and selected.issubset(online) and selected.issubset(local)
 
 
 def _probe(
@@ -215,6 +277,9 @@ def _verify_ovs_dpdk(
     except HostNetworkReconcileError:
         return {"ready": False, "reason": "OVS_DPDK_CPUSET_INVALID"}
     current_hugepages = _hugepage_count(sysfs_root, numa_node)
+    cpu_locality_verified = _validate_pmd_cpu_locality(
+        sysfs_root, numa_node, cpu_cores
+    )
     initialized = _probe(
         runner, ["ovs-vsctl", "get", "Open_vSwitch", ".", "dpdk_initialized"]
     )
@@ -242,6 +307,7 @@ def _verify_ovs_dpdk(
         initialized == "true"
         and datapath == "netdev"
         and observed_mask == mask
+        and cpu_locality_verified
         and ports_ready
         and devices_ready
         and current_hugepages is not None
@@ -256,6 +322,7 @@ def _verify_ovs_dpdk(
         "observed_pmd_cpu_mask": observed_mask,
         "numa_node": numa_node,
         "numa_locality_verified": numa_node is not None,
+        "cpu_locality_verified": cpu_locality_verified,
         "requested_hugepages_1g": hugepages,
         "observed_hugepages_1g": current_hugepages,
         "ports": ports.splitlines() if ports is not None else [],
@@ -281,6 +348,10 @@ def _apply_ovs_dpdk(
     current = _hugepage_count(sysfs_root, numa_node)
     if current is None:
         raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_1G_HUGEPAGES_UNAVAILABLE")
+    if not _validate_pmd_cpu_locality(
+        sysfs_root, numa_node, config["cpu_cores"]
+    ):
+        raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_CPU_NUMA_MISMATCH")
     changed = False
     try:
         if current < hugepages:
@@ -629,6 +700,7 @@ def reconcile_host_networks(
     if len(dpdk_numa_nodes) != 1 or dpdk_numa_node is None:
         if execution_mode == "execute":
             raise HostNetworkReconcileError("HOST_NETWORK_OVS_DPDK_NUMA_NODE_UNKNOWN")
+    _validate_dpdk_iommu_groups(sysfs_root, dpdk_pci_addresses)
     if execution_mode == "execute":
         if not isinstance(ovs_config, dict):
             raise HostNetworkReconcileError(
