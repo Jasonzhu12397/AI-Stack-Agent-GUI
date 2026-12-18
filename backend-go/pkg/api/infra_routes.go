@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric"
+	fabricexec "github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric/exec"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabricrouting"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
@@ -345,6 +347,80 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updateFabricDeployment(s, item, tasks)})
+	})
+
+	// ---------------------------------------------------------------
+	// Fabric task execution (Calico only; switch/workload stay on agents)
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/deployments/{deploymentID}/tasks/{taskID}/execute", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/Execute", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, tasks, found := loadFabricDeployment(s, r.PathValue("deploymentID"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric deployment not found")
+			return
+		}
+		index := -1
+		for i := range tasks {
+			if tasks[i].ID == r.PathValue("taskID") {
+				index = i
+			}
+		}
+		if index < 0 {
+			writeError(w, http.StatusNotFound, "fabric deployment task not found")
+			return
+		}
+		task := &tasks[index]
+		if task.Kind != fabric.TaskCalicoApply && task.Kind != fabric.TaskCalicoVerify {
+			writeError(w, http.StatusConflict, "FABRIC_TASK_EXECUTOR_UNAVAILABLE")
+			return
+		}
+		if err := fabric.ValidateTaskTransition(task.Status, "RUNNING"); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		task.Status = "RUNNING"
+		task.Attempts++
+		task.UpdatedAt = nowRFC3339()
+		updateFabricDeployment(s, item, tasks)
+
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		var readback map[string]interface{}
+		var execErr error
+		if task.Kind == fabric.TaskCalicoApply {
+			manifests, err := payloadManifests(task.Payload["manifests"])
+			if err != nil {
+				execErr = err
+			} else {
+				readback, execErr = calicoApplier.Apply(ctx, manifests)
+			}
+		} else {
+			asn, peers, err := expectedCalicoState(tasks)
+			if err != nil {
+				execErr = err
+			} else {
+				readback, execErr = calicoApplier.Verify(ctx, asn, peers)
+			}
+		}
+
+		finalStatus := "SUCCEEDED"
+		if execErr != nil {
+			finalStatus = "FAILED"
+			task.ErrorMessage = execErr.Error()
+		}
+		task.Status = finalStatus
+		if readback != nil {
+			task.Readback = readback
+		}
+		task.UpdatedAt = nowRFC3339()
+		updated := updateFabricDeployment(s, item, tasks)
+		if execErr != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"success": false, "error_code": execErr.Error(), "data": updated})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updated})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/routing/validate", func(w http.ResponseWriter, r *http.Request) {
@@ -1091,6 +1167,52 @@ func updateFabricDeployment(s *Server, item map[string]interface{}, tasks []fabr
 		return item
 	}
 	return updated
+}
+
+var calicoApplier = fabricexec.CalicoApplier{Runner: fabricexec.KubectlRunner{}}
+
+func payloadManifests(value interface{}) ([]map[string]interface{}, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var manifests []map[string]interface{}
+	if err := json.Unmarshal(encoded, &manifests); err != nil {
+		return nil, err
+	}
+	if len(manifests) == 0 {
+		return nil, fmt.Errorf("FABRIC_CALICO_MANIFESTS_REQUIRED")
+	}
+	return manifests, nil
+}
+
+func expectedCalicoState(tasks []fabric.DeploymentTask) (int, []string, error) {
+	for _, task := range tasks {
+		if task.Kind != fabric.TaskCalicoApply {
+			continue
+		}
+		manifests, err := payloadManifests(task.Payload["manifests"])
+		if err != nil {
+			return 0, nil, err
+		}
+		asn := 0
+		if value, ok := task.Payload["asn"].(float64); ok {
+			asn = int(value)
+		}
+		peers := make([]string, 0)
+		for _, manifest := range manifests {
+			if stringValue(manifest["kind"]) != "BGPPeer" {
+				continue
+			}
+			if metadata, ok := manifest["metadata"].(map[string]interface{}); ok {
+				if name := stringValue(metadata["name"]); name != "" {
+					peers = append(peers, name)
+				}
+			}
+		}
+		return asn, peers, nil
+	}
+	return 0, nil, fmt.Errorf("FABRIC_CALICO_PLAN_MISSING")
 }
 
 func planHash(result *fabric.Result) string {

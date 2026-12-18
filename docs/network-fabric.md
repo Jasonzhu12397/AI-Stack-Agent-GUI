@@ -79,6 +79,7 @@ service-interface setting. These names are validated by the shared
 | POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/approve` | Approve one task |
 | POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/result` | Report `RUNNING` / `SUCCEEDED` / `FAILED` / rollback states |
 | POST | `/api/v1/metal3/fabric/deployments/{id}/rollback` | Move failed or succeeded tasks into `ROLLING_BACK` |
+| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/execute` | Execute an approved Calico task through kubectl; switch/workload tasks return `FABRIC_TASK_EXECUTOR_UNAVAILABLE` |
 
 Task lifecycle:
 
@@ -104,8 +105,10 @@ and lists deployments and task states. It never offers an editable CIDR field.
 - Live switch SSH/NETCONF apply and read-back: configuration is rendered and
   task payloads are produced, but execution still belongs to the Target Agent
   action `target.network.fabric.switch.apply` / `.status`.
-- Live Calico reconciliation through the Kubernetes API
-  (`target.network.fabric.calico.apply` / `.status` is declared, not executed).
+- Live Calico reconciliation is implemented in `backend-go/pkg/fabric/exec`
+  (`kubectl apply -f -` per manifest, then read-back of BGPConfiguration ASN and
+  BGPPeer names). It is exercised against a fake runner only; no live cluster
+  has been reconciled yet.
 - Live workload eBGP apply on workers
   (`target.network.fabric.workload.apply` / `.status` is declared, not executed).
 - Real hardware verification: no switch or BMC has been exercised end to end.

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	fabricexec "github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric/exec"
 	"net/http"
 	"strings"
 	"testing"
@@ -257,5 +259,64 @@ func TestFabricDeploymentRollbackRequiresFailure(t *testing.T) {
 	rrRollback := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+stringValue(dep.Data["id"])+"/rollback", "usr_elena_admin", nil)
 	if rrRollback.Code != http.StatusConflict {
 		t.Fatalf("rollback without failed or succeeded tasks must conflict, got %d %s", rrRollback.Code, rrRollback.Body.String())
+	}
+}
+
+type fakeCalicoRunner struct {
+	calls [][]string
+}
+
+func (f *fakeCalicoRunner) Run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args)
+	switch strings.Join(args, " ") {
+	case "get bgpconfiguration -o json":
+		return []byte(`{"items":[{"spec":{"asNumber":64512}}]}`), nil
+	case "get bgppeer -o json":
+		return []byte(`{"items":[]}`), nil
+	}
+	return []byte("{}"), nil
+}
+
+func TestFabricCalicoTaskExecutesAndReadsBack(t *testing.T) {
+	srv := newTestServer()
+	rrTopo := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies", "usr_elena_admin", map[string]interface{}{
+		"name": "site-exec", "request": fabricPlanPayload(),
+	})
+	var topo struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrTopo.Body.Bytes(), &topo)
+	rrDep := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies/"+stringValue(topo.Data["id"])+"/deployments", "usr_elena_admin", nil)
+	var dep struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrDep.Body.Bytes(), &dep)
+	depID := stringValue(dep.Data["id"])
+
+	previous := calicoApplier
+	runner := &fakeCalicoRunner{}
+	calicoApplier = fabricexec.CalicoApplier{Runner: runner}
+	defer func() { calicoApplier = previous }()
+
+	// switch tasks stay on the Target Agent and must not be executed here
+	rrSwitch := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-01/execute", "usr_elena_admin", nil)
+	if rrSwitch.Code != http.StatusConflict || !strings.Contains(rrSwitch.Body.String(), "FABRIC_TASK_EXECUTOR_UNAVAILABLE") {
+		t.Fatalf("switch execution must be refused: %d %s", rrSwitch.Code, rrSwitch.Body.String())
+	}
+
+	rrApprove := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-05/approve", "usr_elena_admin", nil)
+	if rrApprove.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rrApprove.Code, rrApprove.Body.String())
+	}
+	rrExec := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-05/execute", "usr_elena_admin", nil)
+	if rrExec.Code != http.StatusOK {
+		t.Fatalf("execute: %d %s", rrExec.Code, rrExec.Body.String())
+	}
+	if !strings.Contains(rrExec.Body.String(), `"status":"SUCCEEDED"`) ||
+		!strings.Contains(rrExec.Body.String(), `"bgp_configuration"`) {
+		t.Fatalf("expected succeeded with readback: %s", rrExec.Body.String())
+	}
+	if len(runner.calls) < 3 {
+		t.Fatalf("expected applies plus readbacks, got %v", runner.calls)
 	}
 }
