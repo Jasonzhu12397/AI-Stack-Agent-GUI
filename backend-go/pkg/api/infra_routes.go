@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabricrouting"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
 )
@@ -17,9 +18,36 @@ import (
 // contracts for OS images, node bundles, agents, networks, registry artifacts
 // and cluster deployments.
 func (s *Server) registerInfraRoutes() {
-	// ---------------------------------------------------------------
-	// Fleet machine operations: power, Redfish inventory and network collection
-	// ---------------------------------------------------------------
+	// Reserved switch fabric + independent Calico routing domain. The two
+	// CIDRs below are product constants; this endpoint validates and rejects,
+	// it never rewrites addresses to fit a tenant network.
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/routing/validate", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Validate", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "NETWORK_FABRIC_ROUTING_INVALID")
+			return
+		}
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "NETWORK_FABRIC_ROUTING_INVALID")
+			return
+		}
+		var spec fabricrouting.Spec
+		if unmarshalErr := json.Unmarshal(encoded, &spec); unmarshalErr != nil {
+			writeError(w, http.StatusBadRequest, "NETWORK_FABRIC_ROUTING_INVALID")
+			return
+		}
+		data, validateErr := fabricrouting.Validate(spec)
+		if validateErr != nil {
+			writeError(w, http.StatusBadRequest, validateErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": data})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/fleet/machines/{name}/power", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		actor, ok := s.authorize(w, r, "BareMetalHost/"+name+"/Power", "HOST_MANAGE")
