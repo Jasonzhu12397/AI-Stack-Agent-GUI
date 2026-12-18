@@ -611,6 +611,32 @@ def _services(value: Any) -> dict[str, Any]:
     }
 
 
+def _validate_fixed_bond_bindings(planes: dict[str, dict[str, Any]]) -> None:
+    """Enforce the product-owned physical bond names for the three data fabrics."""
+
+    expected_interfaces = {
+        "external_data": "bond-data",
+        "ovs_dpdk": "bond-dpdk",
+        "roce_v2": "bond-roce",
+    }
+    for plane_name, expected in expected_interfaces.items():
+        plane = planes[plane_name]
+        if plane.get("enabled") and plane.get("interface") != expected:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_PLANE_{plane_name.upper()}_INTERFACE_MUST_BE_{expected.upper().replace('-', '_')}"
+            )
+
+    dpdk = planes["ovs_dpdk"]
+    external_data = planes["external_data"]
+    if (
+        dpdk.get("enabled")
+        and dpdk.get("service_interface") != external_data.get("interface")
+    ):
+        raise NetworkFabricError(
+            "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_MUST_USE_BOND_DATA"
+        )
+
+
 def plan_network_fabric(value: Any) -> dict[str, Any]:
     """Validate and normalize a NetworkFabric document.
 
@@ -683,6 +709,7 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     planes = {key: _plane(planes_value.get(key), key) for key in PLANES}
     if not planes["external_data"].get("enabled"):
         raise NetworkFabricError("NETWORK_FABRIC_EXTERNAL_DATA_REQUIRED")
+    _validate_fixed_bond_bindings(planes)
 
     # Data-plane interfaces are physically distinct. The DPDK Linux service
     # interface is deliberately excluded: sharing external_data is supported.
