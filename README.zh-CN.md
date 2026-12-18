@@ -11,6 +11,7 @@ Nova Atlas 是通用 AI Agent Studio 与基础设施自动化控制平台。本�
 - [当前实现状态与未完成项](docs/current-implementation-status.md)
 - [完整产品架构与需求规范](docs/architecture-v2.md)
 - [架构基线](docs/architecture-baseline.md)
+- [Data Fabric 与网络总体设计（中文）](docs/network-fabric.zh-CN.md) · [English](docs/network-fabric.md)
 - [Metal3 版本管理](docs/metal3-release-management.md)
 - [Kubernetes/CAPI/Metal3 版本升级](docs/kubernetes-version-upgrades.md)
 - [共享模型推理与硬件验收](docs/metal3-shared-inference-and-hardware-acceptance.md)
