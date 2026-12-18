@@ -446,3 +446,42 @@ test('API /workflows/:id/run fails closed when a TOOL node references an unregis
     server.close();
   }
 });
+
+test('API /workflows/:id/run refuses to fake-execute unsupported node types', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Unsupported Node DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 0, y: 0 } },
+          { id: 'agent_1', name: 'Agent Step', type: 'AGENT', config: {}, position: { x: 200, y: 0 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 400, y: 0 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'agent_1' },
+          { id: 'e2', source: 'agent_1', target: 'end_1' },
+        ],
+      }),
+    });
+    const createdWf = await created.json();
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${createdWf.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(run.status, 502);
+    const body = await run.json();
+    assert.equal(body.data.state, 'FAILED');
+    const step = body.data.steps.find((s: any) => s.node_id === 'agent_1');
+    assert.equal(step.state, 'FAILED');
+    assert.match(step.error, /no implemented executor/);
+  } finally {
+    server.close();
+  }
+});

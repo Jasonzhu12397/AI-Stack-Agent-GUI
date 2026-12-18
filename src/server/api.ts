@@ -3434,17 +3434,31 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: reason };
           break;
         }
-      } else {
+      } else if (node.type === 'START' || node.type === 'END') {
         steps.push({
           step_id: `st_${node.id}_${layerIdx + 1}`,
           step_name: `Layer ${layerIdx + 1}: ${node.name}`,
           node_id: node.id,
           node_type: node.type,
           state: 'SUCCEEDED',
-          input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
+          input: { layer: layerIdx + 1, node_id: node.id },
           output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
-          duration_ms: 12 + layerIdx * 8,
+          duration_ms: 0,
         });
+      } else {
+        const reason = `Workflow node type '${node.type}' has no implemented executor; refusing to mark it successful.`;
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'FAILED',
+          input: { layer: layerIdx + 1, node_id: node.id },
+          error: reason,
+          duration_ms: 0,
+        });
+        workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: reason };
+        break;
       }
     }
   }
