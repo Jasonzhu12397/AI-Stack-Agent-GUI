@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabricrouting"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
@@ -21,6 +22,51 @@ func (s *Server) registerInfraRoutes() {
 	// Reserved switch fabric + independent Calico routing domain. The two
 	// CIDRs below are product constants; this endpoint validates and rejects,
 	// it never rewrites addresses to fit a tenant network.
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/constants", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Read", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data": map[string]interface{}{
+				"underlay_cidr":   fabricrouting.UnderlayCIDR,
+				"loopback_cidr":   fabricrouting.LoopbackCIDR,
+				"ibgp_mode":       fabricrouting.IBGPMode,
+				"underlay_prefix": 31,
+				"loopback_prefix": 32,
+				"editable":        false,
+				"routing_domains": []string{"switch_fabric_ibgp", "calico_ibgp", "workload_ebgp", "customer_edge_ebgp", "tenant_cni"},
+			},
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/plan", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Plan", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		var request fabric.Request
+		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		result, planErr := fabric.Plan(request)
+		if planErr != nil {
+			writeError(w, http.StatusBadRequest, planErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/routing/validate", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "FabricRouting/Validate", "CLUSTER_MANAGE"); !ok {
 			return

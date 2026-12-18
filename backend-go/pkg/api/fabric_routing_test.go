@@ -75,3 +75,63 @@ func TestFabricRoutingValidationIsAdminOnlyAndReserved(t *testing.T) {
 		t.Fatalf("expected 403 for APP_DEVELOPER, got %d body=%s", rrDenied.Code, rrDenied.Body.String())
 	}
 }
+
+func fabricPlanPayload() map[string]interface{} {
+	payload := fabricRoutingPayload("10.254.0.0/16")
+	payload["fabric_asn"] = 65001
+	payload["device_asns"] = map[string]int{
+		"spine-1": 65101,
+		"leaf-1":  65201,
+	}
+	return payload
+}
+
+func TestFabricPlanRendersSwitchConfigsAndCalico(t *testing.T) {
+	srv := newTestServer()
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/plan", "usr_elena_admin", fabricPlanPayload())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		Success bool `json:"success"`
+		Data    struct {
+			SwitchConfigs   map[string]string        `json:"switch_configs"`
+			CalicoManifests []map[string]interface{} `json:"calico_manifests"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	spine := body.Data.SwitchConfigs["spine-1"]
+	if !strings.Contains(spine, "route-reflector-client") {
+		t.Fatalf("spine config must reflect:\n%s", spine)
+	}
+	leaf := body.Data.SwitchConfigs["leaf-1"]
+	if strings.Contains(leaf, "route-reflector-client") {
+		t.Fatalf("leaf must not reflect:\n%s", leaf)
+	}
+	if len(body.Data.CalicoManifests) != 3 {
+		t.Fatalf("want 3 calico manifests, got %d", len(body.Data.CalicoManifests))
+	}
+
+	bad := fabricPlanPayload()
+	bad["fabric_asn"] = 64512
+	rrBad := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/plan", "usr_elena_admin", bad)
+	if rrBad.Code != http.StatusBadRequest ||
+		!strings.Contains(rrBad.Body.String(), "FABRIC_ASN_CONFLICTS_WITH_CALICO") {
+		t.Fatalf("expected ASN-domain rejection, got %d body=%s", rrBad.Code, rrBad.Body.String())
+	}
+}
+
+func TestFabricConstantsAreReadOnly(t *testing.T) {
+	srv := newTestServer()
+	rr := doJSONReq(srv, "GET", "/api/v1/metal3/fabric/constants", "usr_elena_admin", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	for _, want := range []string{"10.254.0.0/16", "10.255.0.0/16", `"editable":false`} {
+		if !strings.Contains(rr.Body.String(), want) {
+			t.Fatalf("constants missing %s: %s", want, rr.Body.String())
+		}
+	}
+}
