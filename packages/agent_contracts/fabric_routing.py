@@ -66,6 +66,9 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
     if value.get("ibgp_mode", "spine_route_reflector") != "spine_route_reflector":
         _fail("NETWORK_FABRIC_IBGP_MODE_UNSUPPORTED")
     links, link_ids, used_nets, used_ips = [], set(), [], set()
+    used_interfaces: set[tuple[str, str]] = set()
+    spine_adjacencies: dict[str, set[str]] = {key: set() for key in devices}
+    attached_devices: set[str] = set()
     for raw in raw_links:
         if not isinstance(raw, dict):
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_INVALID")
@@ -114,11 +117,37 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             normalized.append({"device_id": device_id, "ip": str(ip), "interface": interface})
         if len(endpoint_devices) != 2:
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINTS_INVALID")
+        if {str(ip) for ip in network.hosts()} != {
+            endpoint["ip"] for endpoint in normalized
+        }:
+            _fail("NETWORK_FABRIC_UNDERLAY_LINK_ADDRESS_PAIR_INCOMPLETE")
+        roles = {devices[device_id]["role"] for device_id in endpoint_devices}
+        if len(roles) != 2 or "spine" not in roles:
+            _fail("NETWORK_FABRIC_UNDERLAY_LINK_MUST_CONNECT_SPINE_TO_LEAF")
+        for endpoint in normalized:
+            interface_key = (endpoint["device_id"], endpoint["interface"])
+            if interface_key in used_interfaces:
+                _fail("NETWORK_FABRIC_UNDERLAY_INTERFACE_DUPLICATE")
+            used_interfaces.add(interface_key)
+            attached_devices.add(endpoint["device_id"])
+            if devices[endpoint["device_id"]]["role"] == "spine":
+                remote_id = next(
+                    device_id for device_id in endpoint_devices
+                    if device_id != endpoint["device_id"]
+                )
+                spine_adjacencies[remote_id].add(endpoint["device_id"])
         if any(network.overlaps(other) for other in used_nets):
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_OVERLAP")
         link_ids.add(link_id)
         used_nets.append(network)
         links.append({"id": link_id, "cidr": str(network), "endpoints": normalized})
+    if attached_devices != set(devices):
+        _fail("NETWORK_FABRIC_TOPOLOGY_DEVICE_ISOLATED")
+    if any(
+        devices[device_id]["role"] != "spine" and not spine_adjacencies[device_id]
+        for device_id in devices
+    ):
+        _fail("NETWORK_FABRIC_TOPOLOGY_LEAF_WITHOUT_SPINE")
     return {
         "enabled": True, "underlay_cidr": str(UNDERLAY), "loopback_cidr": str(LOOPBACKS),
         "ibgp_mode": "spine_route_reflector",
