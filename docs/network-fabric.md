@@ -1,23 +1,18 @@
-# Switch Fabric and Routing Domains
+# Network Fabric — Fixed Underlay, Switch iBGP and Calico Domain
 
-Status: product-fixed constants. These are **not** tenant settings and must not
-be exposed as editable fields in the GUI.
-
-## Reserved address plan
+This document is the product contract for the switch fabric. The two CIDRs below
+are reserved addresses owned by the product. They are **not** user-editable
+configuration, are not exposed as writable fields in the GUI, and are never
+silently renumbered.
 
 | Purpose | Fixed range | Rule |
-|---|---|---|
-| Switch Underlay | `10.254.0.0/16` | Every Spine/Leaf/Border-Leaf L3 link is a `/31` inside this range |
-| Switch Loopback | `10.255.0.0/16` | Every switch owns one unique `/32`; this address is the iBGP peer address |
+| --- | --- | --- |
+| Switch Underlay | `10.254.0.0/16` | L3 links between Spine, Leaf and Border Leaf; every link is a `/31` |
+| Switch Loopback | `10.255.0.0/16` | Stable switch loopback; every device uses a unique `/32`, also its iBGP peer address |
 
-If a tenant network already uses either range, deployment is rejected with
-`NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED` or
-`NETWORK_FABRIC_LOOPBACK_CIDR_RESERVED`. The platform never re-maps, borrows or
-silently shifts an address; the operator must resolve the conflict first.
+Fixed rules:
 
-## Fixed routing rules
-
-1. Spine is the Route Reflector; Leaf and Border Leaf are RR clients
+1. Spine acts as the Route Reflector; Leaf and Border Leaf are RR clients
    (`NETWORK_FABRIC_SPINE_ROUTE_REFLECTOR_REQUIRED`).
 2. Switch iBGP peers use Loopback `/32` addresses, never physical link addresses.
 3. Calico iBGP is an independent domain; every Kubernetes control-plane and
@@ -32,19 +27,61 @@ silently shifts an address; the operator must resolve the conflict first.
 
 ## Implementation
 
-- Go validator: `backend-go/pkg/fabricrouting` (`ValidateTopology`,
-  `ValidateCalico`).
-- API: `POST /api/v1/metal3/fabric/routing/validate`, requires `CLUSTER_MANAGE`
-  and the `FabricRouting/Validate` capability. Returns normalized topology plus
-  the Calico domain, or a stable error code.
-- The validator enforces `/31` underlay links, `/32` loopbacks, unique device
-  IDs, unique loopback and endpoint addresses, non-overlapping link ranges,
-  complete node inventory, and control-plane-only Calico route reflectors.
+### Validation and planning (Go)
+
+- `backend-go/pkg/fabricrouting` — `ValidateTopology`, `ValidateCalico`.
+  Enforces `/31` underlay links, unique `/32` loopbacks, unique device IDs,
+  non-overlapping link ranges, complete Calico node inventory and
+  control-plane-only Calico route reflectors.
+- `backend-go/pkg/fabric` — `Plan` renders FRR switch configuration and Calico
+  `BGPConfiguration` / `BGPPeer` manifests. Fabric ASN, per-device underlay ASN
+  and Calico ASN are mutually exclusive.
+- `backend-go/pkg/fabric/deployment.go` — expands a plan into per-device
+  `switch_apply` / `switch_verify` tasks plus one `calico_apply` /
+  `calico_verify` pair, and enforces the task state machine.
+
+### API (all require `CLUSTER_MANAGE`)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/metal3/fabric/constants` | Read-only reserved ranges, `/31`, `/32`, five domains, `editable:false` |
+| POST | `/api/v1/metal3/fabric/routing/validate` | Validate topology and Calico domain without persisting |
+| POST | `/api/v1/metal3/fabric/plan` | Render switch configs and Calico manifests without persisting |
+| GET/POST | `/api/v1/metal3/fabric/topologies` | List / create validated topology records |
+| GET/DELETE | `/api/v1/metal3/fabric/topologies/{id}` | Read / delete a topology |
+| POST | `/api/v1/metal3/fabric/topologies/{id}/replan` | Recompute plan and plan hash from the stored request |
+| POST | `/api/v1/metal3/fabric/topologies/{id}/deployments` | Create a deployment with per-device tasks |
+| GET | `/api/v1/metal3/fabric/topologies/{id}/deployments` | List deployments for a topology |
+| GET | `/api/v1/metal3/fabric/deployments/{id}` | Read a deployment and its task states |
+| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/approve` | Approve one task |
+| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/result` | Report `RUNNING` / `SUCCEEDED` / `FAILED` / rollback states |
+| POST | `/api/v1/metal3/fabric/deployments/{id}/rollback` | Move failed or succeeded tasks into `ROLLING_BACK` |
+
+Task lifecycle:
+
+```
+PENDING_APPROVAL -> APPROVED -> RUNNING -> SUCCEEDED
+                                        -> FAILED -> ROLLING_BACK -> ROLLED_BACK
+PENDING_APPROVAL / APPROVED -> CANCELLED
+```
+
+Any other transition returns `FABRIC_TASK_TRANSITION_INVALID` (409). A
+deployment never reports `SUCCEEDED` while any task is pending, running or
+failed; the aggregate is `PENDING_APPROVAL`, `RUNNING`, `PARTIAL`, `FAILED`,
+`ROLLING_BACK`, `CANCELLED` or `SUCCEEDED`.
+
+### GUI
+
+`src/components/metal3/SwitchFabricPanel.tsx` reads the reserved ranges from
+`/fabric/constants`, shows them as locked values, creates validated topologies,
+and lists deployments and task states. It never offers an editable CIDR field.
 
 ## Not yet implemented
 
-- Target Agent generation and read-back of the switch underlay/iBGP config.
-- Live Calico `BGPConfiguration` / `BGPPeer` reconciliation through the
-  Kubernetes API.
-- React editors are read-only placeholders until the above exist; they must
-  display the reserved ranges without allowing edits.
+- Live switch SSH/NETCONF apply and read-back: configuration is rendered and
+  task payloads are produced, but execution still belongs to the Target Agent
+  action `target.network.fabric.switch.apply` / `.status`.
+- Live Calico reconciliation through the Kubernetes API
+  (`target.network.fabric.calico.apply` / `.status` is declared, not executed).
+- MetalLB/FRR-K8s workload eBGP and customer edge eBGP renderers.
+- Real hardware verification: no switch or BMC has been exercised end to end.

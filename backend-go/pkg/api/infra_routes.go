@@ -187,6 +187,166 @@ func (s *Server) registerInfraRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	})
 
+	// ---------------------------------------------------------------
+	// Fabric deployment state machine
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/topologies/{id}/deployments", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "FabricDeployment/Create", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		topology, found := s.Infra.Find("fabric_topologies", r.PathValue("id"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric topology not found")
+			return
+		}
+		var stored fabric.Request
+		encoded, _ := json.Marshal(topology["request"])
+		if err := json.Unmarshal(encoded, &stored); err != nil || stored.Topology == nil {
+			writeError(w, http.StatusConflict, "FABRIC_STORED_REQUEST_INVALID")
+			return
+		}
+		result, planErr := fabric.Plan(stored)
+		if planErr != nil {
+			writeError(w, http.StatusBadRequest, planErr.Error())
+			return
+		}
+		tasks := fabric.BuildDeploymentTasks(&stored, result)
+		record := map[string]interface{}{
+			"id":          infra.NewID("fabricdep"),
+			"topology_id": r.PathValue("id"),
+			"plan_hash":   planHash(result),
+			"status":      fabric.AggregateStatus(tasks),
+			"tasks":       tasks,
+			"created_by":  actor.ActorName,
+			"created_at":  nowRFC3339(),
+			"updated_at":  nowRFC3339(),
+		}
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{"success": true, "data": s.Infra.Add("fabric_deployments", record)})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/topologies/{id}/deployments", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/List", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		items := make([]map[string]interface{}, 0)
+		for _, item := range s.Infra.List("fabric_deployments") {
+			if stringValue(item["topology_id"]) == r.PathValue("id") {
+				items = append(items, item)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/deployments/{deploymentID}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/Read", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Find("fabric_deployments", r.PathValue("deploymentID"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric deployment not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/deployments/{deploymentID}/tasks/{taskID}/approve", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/Approve", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, tasks, found := loadFabricDeployment(s, r.PathValue("deploymentID"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric deployment not found")
+			return
+		}
+		index := -1
+		for i := range tasks {
+			if tasks[i].ID == r.PathValue("taskID") {
+				index = i
+			}
+		}
+		if index < 0 {
+			writeError(w, http.StatusNotFound, "fabric deployment task not found")
+			return
+		}
+		if err := fabric.ValidateTaskTransition(tasks[index].Status, "APPROVED"); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		tasks[index].Status = "APPROVED"
+		tasks[index].UpdatedAt = nowRFC3339()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updateFabricDeployment(s, item, tasks)})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/deployments/{deploymentID}/tasks/{taskID}/result", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/Report", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_TASK_RESULT_INVALID")
+			return
+		}
+		next := firstString(body, "status")
+		item, tasks, found := loadFabricDeployment(s, r.PathValue("deploymentID"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric deployment not found")
+			return
+		}
+		index := -1
+		for i := range tasks {
+			if tasks[i].ID == r.PathValue("taskID") {
+				index = i
+			}
+		}
+		if index < 0 {
+			writeError(w, http.StatusNotFound, "fabric deployment task not found")
+			return
+		}
+		if err := fabric.ValidateTaskTransition(tasks[index].Status, next); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		tasks[index].Status = next
+		tasks[index].Attempts++
+		tasks[index].ErrorMessage = firstString(body, "error_message")
+		if readback, isObject := body["readback"].(map[string]interface{}); isObject {
+			tasks[index].Readback = readback
+		}
+		tasks[index].UpdatedAt = nowRFC3339()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updateFabricDeployment(s, item, tasks)})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/deployments/{deploymentID}/rollback", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricDeployment/Rollback", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, tasks, found := loadFabricDeployment(s, r.PathValue("deploymentID"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric deployment not found")
+			return
+		}
+		changed := false
+		for i := range tasks {
+			if tasks[i].Status != "FAILED" && tasks[i].Status != "SUCCEEDED" {
+				continue
+			}
+			from := tasks[i].Status
+			if err := fabric.ValidateTaskTransition(from, "ROLLING_BACK"); err != nil {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			tasks[i].Status = "ROLLING_BACK"
+			tasks[i].UpdatedAt = nowRFC3339()
+			changed = true
+		}
+		if !changed {
+			writeError(w, http.StatusConflict, "FABRIC_ROLLBACK_NOT_APPLICABLE")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updateFabricDeployment(s, item, tasks)})
+	})
+
 	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/routing/validate", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.authorize(w, r, "FabricRouting/Validate", "CLUSTER_MANAGE"); !ok {
 			return
@@ -906,6 +1066,31 @@ func (s *Server) registerInfraRoutes() {
 			"status": "READY", "updated_at": nowRFC3339(),
 		}})
 	})
+}
+
+func loadFabricDeployment(s *Server, id string) (map[string]interface{}, []fabric.DeploymentTask, bool) {
+	item, found := s.Infra.Find("fabric_deployments", id)
+	if !found {
+		return nil, nil, false
+	}
+	encoded, _ := json.Marshal(item["tasks"])
+	var tasks []fabric.DeploymentTask
+	if err := json.Unmarshal(encoded, &tasks); err != nil {
+		return nil, nil, false
+	}
+	return item, tasks, true
+}
+
+func updateFabricDeployment(s *Server, item map[string]interface{}, tasks []fabric.DeploymentTask) map[string]interface{} {
+	updated, found := s.Infra.Update("fabric_deployments", stringValue(item["id"]), map[string]interface{}{
+		"tasks":      tasks,
+		"status":     fabric.AggregateStatus(tasks),
+		"updated_at": nowRFC3339(),
+	})
+	if !found {
+		return item
+	}
+	return updated
 }
 
 func planHash(result *fabric.Result) string {

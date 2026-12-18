@@ -186,3 +186,76 @@ func TestFabricTopologyLifecycleRequiresClusterManage(t *testing.T) {
 		t.Fatalf("expected 403, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestFabricDeploymentLifecycleRequiresApprovalBeforeSuccess(t *testing.T) {
+	srv := newTestServer()
+	rrTopo := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies", "usr_elena_admin", map[string]interface{}{
+		"name": "site-deploy", "request": fabricPlanPayload(),
+	})
+	if rrTopo.Code != http.StatusCreated {
+		t.Fatalf("topology create: %d %s", rrTopo.Code, rrTopo.Body.String())
+	}
+	var topo struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrTopo.Body.Bytes(), &topo)
+	topoID := stringValue(topo.Data["id"])
+
+	rrDep := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies/"+topoID+"/deployments", "usr_elena_admin", nil)
+	if rrDep.Code != http.StatusAccepted {
+		t.Fatalf("deployment create: %d %s", rrDep.Code, rrDep.Body.String())
+	}
+	var dep struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrDep.Body.Bytes(), &dep)
+	depID := stringValue(dep.Data["id"])
+	if dep.Data["status"] != "PENDING_APPROVAL" {
+		t.Fatalf("new deployment must be pending, got %v", dep.Data["status"])
+	}
+
+	rrIllegal := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-01/result",
+		"usr_elena_admin", map[string]interface{}{"status": "SUCCEEDED"})
+	if rrIllegal.Code != http.StatusConflict {
+		t.Fatalf("unapproved success must be rejected with 409, got %d %s", rrIllegal.Code, rrIllegal.Body.String())
+	}
+
+	rrApprove := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-01/approve",
+		"usr_elena_admin", nil)
+	if rrApprove.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rrApprove.Code, rrApprove.Body.String())
+	}
+	rrRun := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-01/result",
+		"usr_elena_admin", map[string]interface{}{"status": "RUNNING"})
+	if rrRun.Code != http.StatusOK {
+		t.Fatalf("running: %d %s", rrRun.Code, rrRun.Body.String())
+	}
+	rrDone := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+depID+"/tasks/task-01/result",
+		"usr_elena_admin", map[string]interface{}{"status": "SUCCEEDED", "readback": map[string]interface{}{"bgp": "Established"}})
+	if rrDone.Code != http.StatusOK {
+		t.Fatalf("success: %d %s", rrDone.Code, rrDone.Body.String())
+	}
+	if !strings.Contains(rrDone.Body.String(), "PARTIAL") && !strings.Contains(rrDone.Body.String(), "PENDING_APPROVAL") {
+		t.Fatalf("one succeeded task must not mark the deployment SUCCEEDED: %s", rrDone.Body.String())
+	}
+}
+
+func TestFabricDeploymentRollbackRequiresFailure(t *testing.T) {
+	srv := newTestServer()
+	rrTopo := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies", "usr_elena_admin", map[string]interface{}{
+		"name": "site-rb", "request": fabricPlanPayload(),
+	})
+	var topo struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrTopo.Body.Bytes(), &topo)
+	rrDep := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies/"+stringValue(topo.Data["id"])+"/deployments", "usr_elena_admin", nil)
+	var dep struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	_ = json.Unmarshal(rrDep.Body.Bytes(), &dep)
+	rrRollback := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/deployments/"+stringValue(dep.Data["id"])+"/rollback", "usr_elena_admin", nil)
+	if rrRollback.Code != http.StatusConflict {
+		t.Fatalf("rollback without failed or succeeded tasks must conflict, got %d %s", rrRollback.Code, rrRollback.Body.String())
+	}
+}
