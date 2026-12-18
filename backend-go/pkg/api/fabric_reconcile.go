@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	fabricexec "github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric/exec"
@@ -62,6 +63,41 @@ func reconcileOneDevice(ctx context.Context, store *fabriccfg.Store, record fabr
 	return result
 }
 
+// startLeaseHeartbeat keeps a reconciliation lease alive while a switch
+// operation runs. If the lease can no longer be renewed, the operation context
+// is cancelled so this controller stops writing to a device it no longer owns.
+func startLeaseHeartbeat(ctx context.Context, store *fabriccfg.Store, deviceID, leaseID string, ttl time.Duration) (context.Context, func()) {
+	leaseCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(ttl / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-leaseCtx.Done():
+				return
+			case <-ticker.C:
+				renewed, err := store.RenewLease(deviceID, leaseID, ttl)
+				if err != nil || !renewed {
+					log.Printf("[Fabric Reconcile] lost lease for %s: renewed=%v err=%v", deviceID, renewed, err)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			close(done)
+			cancel()
+		})
+	}
+	return leaseCtx, stop
+}
+
 func reconcileFabricConfigs(ctx context.Context, store *fabriccfg.Store, deviceIDs []string, dryRun bool) ([]FabricReconcileResult, error) {
 	records, err := store.List()
 	if err != nil {
@@ -94,7 +130,9 @@ func reconcileFabricConfigs(ctx context.Context, store *fabriccfg.Store, deviceI
 			ID: record.DeviceID, Host: record.Host, Port: record.Port, Vendor: record.Vendor,
 			Username: record.Username, HostKey: record.HostKeyFile, Insecure: record.Insecure,
 		})
-		result = reconcileOneDevice(ctx, store, record, target, dryRun)
+		leaseCtx, stopHeartbeat := startLeaseHeartbeat(ctx, store, record.DeviceID, leaseID, 2*time.Minute)
+		result = reconcileOneDevice(leaseCtx, store, record, target, dryRun)
+		stopHeartbeat()
 		_ = store.ReleaseLease(record.DeviceID, leaseID)
 		results = append(results, result)
 	}

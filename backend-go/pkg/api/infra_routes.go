@@ -243,6 +243,10 @@ func (s *Server) registerInfraRoutes() {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
 			return
 		}
+		if s.FabricConfigs == nil {
+			writeError(w, http.StatusServiceUnavailable, "FABRIC_DESIRED_CONFIG_STORE_UNAVAILABLE: "+s.FabricConfigError)
+			return
+		}
 		result, onboardErr := fabric.AutoProvisionIBGP(request.FabricASN, request.Devices)
 		if onboardErr != nil {
 			writeError(w, http.StatusBadRequest, onboardErr.Error())

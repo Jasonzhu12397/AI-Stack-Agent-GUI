@@ -1,9 +1,14 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabriccfg"
 )
 
 func TestFabricApplyDryRunRendersPerSwitchScripts(t *testing.T) {
@@ -55,5 +60,29 @@ func TestFabricDesiredConfigsArePersistedAsSourceOfTruth(t *testing.T) {
 	list := doJSONReq(srv, "GET", "/api/v1/metal3/fabric/desired-configs", "usr_elena_admin", nil)
 	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "leaf-1") {
 		t.Fatalf("desired config was not listed: %d %s", list.Code, list.Body.String())
+	}
+}
+
+func TestLeaseHeartbeatCancelsAfterLeaseLoss(t *testing.T) {
+	t.Setenv("FABRIC_DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	store, err := fabriccfg.NewStore(filepath.Join(t.TempDir(), "desired.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lease, ok, err := store.AcquireLease("leaf-heartbeat", 90*time.Millisecond)
+	if err != nil || !ok {
+		t.Fatalf("acquire: ok=%v err=%v", ok, err)
+	}
+	leaseCtx, stop := startLeaseHeartbeat(context.Background(), store, "leaf-heartbeat", lease, 90*time.Millisecond)
+	defer stop()
+	if err := store.ReleaseLease("leaf-heartbeat", lease); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-leaseCtx.Done():
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("heartbeat did not cancel the operation after losing its lease")
 	}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,36 +30,43 @@ import (
 
 // Server holds all Go microservices and HTTP routing handlers.
 type Server struct {
-	Store         *store.Store
-	Policy        *policy.PolicyEngine
-	Metal3        *metal3.Engine
-	Fleet         *fleet.Service
-	Infra         *infra.Service
-	Connectors    *connectors.Registry
-	Telemetry     *telemetry.Collector
-	MCP           *mcp.Registry
-	RateLimiter   *RateLimiter
-	AgentControl  *agentcontrol.Service
-	FabricConfigs *fabriccfg.Store
-	Mux           *http.ServeMux
+	Store             *store.Store
+	Policy            *policy.PolicyEngine
+	Metal3            *metal3.Engine
+	Fleet             *fleet.Service
+	Infra             *infra.Service
+	Connectors        *connectors.Registry
+	Telemetry         *telemetry.Collector
+	MCP               *mcp.Registry
+	RateLimiter       *RateLimiter
+	AgentControl      *agentcontrol.Service
+	FabricConfigs     *fabriccfg.Store
+	FabricConfigError string
+	Mux               *http.ServeMux
 }
 
 func NewServer(s *store.Store, m3 *metal3.Engine, conn *connectors.Registry) *Server {
 	agentControl, _ := agentcontrol.New(os.Getenv("AGENT_CONTROL_STORE_PATH"))
-	fabricConfigStore, _ := fabriccfg.NewStore(os.Getenv("FABRIC_CONFIG_STORE_PATH"))
+	fabricConfigStore, fabricConfigErr := fabriccfg.NewStore(os.Getenv("FABRIC_CONFIG_STORE_PATH"))
+	fabricConfigError := ""
+	if fabricConfigErr != nil {
+		fabricConfigError = fabricConfigErr.Error()
+		log.Printf("[Fabric] desired-state store unavailable: %v", fabricConfigErr)
+	}
 	srv := &Server{
-		Store:         s,
-		Policy:        policy.NewPolicyEngine(),
-		Metal3:        m3,
-		Fleet:         fleet.New(m3, ""),
-		Infra:         infra.New(""),
-		Connectors:    conn,
-		Telemetry:     telemetry.NewCollector(m3),
-		MCP:           mcp.NewRegistry(),
-		RateLimiter:   NewRateLimiter(DefaultRateLimitConfig()),
-		AgentControl:  agentControl,
-		FabricConfigs: fabricConfigStore,
-		Mux:           http.NewServeMux(),
+		Store:             s,
+		Policy:            policy.NewPolicyEngine(),
+		Metal3:            m3,
+		Fleet:             fleet.New(m3, ""),
+		Infra:             infra.New(""),
+		Connectors:        conn,
+		Telemetry:         telemetry.NewCollector(m3),
+		MCP:               mcp.NewRegistry(),
+		RateLimiter:       NewRateLimiter(DefaultRateLimitConfig()),
+		AgentControl:      agentControl,
+		FabricConfigs:     fabricConfigStore,
+		FabricConfigError: fabricConfigError,
+		Mux:               http.NewServeMux(),
 	}
 	srv.registerRoutes()
 	srv.registerFleetRoutes()

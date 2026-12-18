@@ -79,3 +79,29 @@ func TestLeaseIsExclusiveAndReleasable(t *testing.T) {
 		t.Fatalf("lease was not released: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestRenewLeaseRequiresMatchingLeaseID(t *testing.T) {
+	t.Setenv("FABRIC_DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	store, err := NewStore(filepath.Join(t.TempDir(), "desired.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lease, ok, err := store.AcquireLease("leaf-2", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("acquire: ok=%v err=%v", ok, err)
+	}
+	if _, err := store.RenewLease("leaf-2", "wrong-lease", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if renewed, err := store.RenewLease("leaf-2", lease, time.Minute); err != nil || !renewed {
+		t.Fatalf("renew with owner lease: renewed=%v err=%v", renewed, err)
+	}
+	if err := store.ReleaseLease("leaf-2", lease); err != nil {
+		t.Fatal(err)
+	}
+	if renewed, err := store.RenewLease("leaf-2", lease, time.Minute); err != nil || renewed {
+		t.Fatalf("renew after release must fail: renewed=%v err=%v", renewed, err)
+	}
+}

@@ -275,6 +275,37 @@ func (s *Store) AcquireLease(deviceID string, ttl time.Duration) (string, bool, 
 	return leaseID, true, nil
 }
 
+// RenewLease extends an existing lease. It returns false when the lease was
+// lost (expired and taken by another controller or released elsewhere).
+func (s *Store) RenewLease(deviceID, leaseID string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		ttl = 2 * time.Minute
+	}
+	now := time.Now().UTC()
+	expires := now.Add(ttl)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		res, err := s.db.Exec(`UPDATE fabric_reconcile_leases SET expires_at=$1
+			WHERE device_id=$2 AND lease_id=$3 AND expires_at >= $4`, expires, deviceID, leaseID, now)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		return n == 1, nil
+	}
+	current, ok := s.leases[deviceID]
+	if !ok || current.LeaseID != leaseID || !current.ExpiresAt.After(now) {
+		return false, nil
+	}
+	current.ExpiresAt = expires
+	s.leases[deviceID] = current
+	return true, nil
+}
+
 func (s *Store) ReleaseLease(deviceID, leaseID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
