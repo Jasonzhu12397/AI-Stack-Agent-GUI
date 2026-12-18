@@ -13,6 +13,7 @@ import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../do
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
+import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -424,6 +425,8 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
       '/api/v1/computer-use/sessions': { post: { summary: 'Create an isolated terminal/file workspace session' } },
       '/api/v1/computer-use/sessions/{id}/execute': { post: { summary: 'Run a shell command inside a network-isolated namespace' } },
+      '/api/v1/browser-use/sessions': { post: { summary: 'Create an isolated headless Chromium session' } },
+      '/api/v1/browser-use/sessions/{id}/actions': { post: { summary: 'Observe DOM, click, type, evaluate or screenshot' } },
       '/api/v1/workflows': { get: { summary: 'List workflows' } },
       '/api/v1/workflows/{id}/run': { post: { summary: 'Execute workflow DAG run' } },
       '/api/v1/runs': { get: { summary: 'List execution runs' } },
@@ -3947,6 +3950,77 @@ apiRouter.post('/computer-use/sessions/:id/close', (req: Request, res: Response)
   const principal = (req as any).principal;
   try {
     res.json({ success: true, data: globalComputerUseRuntime.closeSession(req.params.id, principal.tenant_id) });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: err.code || 'SESSION_NOT_FOUND', message: err.message } });
+  }
+});
+
+apiRouter.post('/browser-use/sessions', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
+  }
+  try {
+    const session = await globalBrowserUseRuntime.createSession({
+      tenant_id: principal.tenant_id,
+      project_id: String(req.body?.project_id || principal.active_project_id),
+    });
+    res.status(201).json({ success: true, data: session });
+  } catch (err: any) {
+    res.status(err.code === 'BROWSER_UNAVAILABLE' ? 503 : 400).json({
+      error: { code: err.code || 'BROWSER_SESSION_FAILED', message: err.message },
+    });
+  }
+});
+
+const browserActionStatus = (err: any) => {
+  if (err instanceof BrowserUseError) {
+    if (err.code === 'SESSION_NOT_FOUND') return 404;
+    if (err.code === 'BROWSER_UNAVAILABLE') return 503;
+    if (err.code === 'BROWSER_TIMEOUT') return 504;
+  }
+  return 400;
+};
+
+apiRouter.post('/browser-use/sessions/:id/navigate', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    const data = await globalBrowserUseRuntime.navigate(req.params.id, principal.tenant_id, String(req.body?.url || ''));
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(browserActionStatus(err)).json({ error: { code: err.code || 'NAVIGATE_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.post('/browser-use/sessions/:id/actions', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const action = String(req.body?.action || '');
+  try {
+    if (action === 'click') {
+      return res.json({ success: true, data: { clicked: await globalBrowserUseRuntime.click(req.params.id, principal.tenant_id, String(req.body?.selector || '')) } });
+    }
+    if (action === 'type') {
+      return res.json({ success: true, data: { typed: await globalBrowserUseRuntime.typeText(req.params.id, principal.tenant_id, String(req.body?.selector || ''), String(req.body?.text ?? '')) } });
+    }
+    if (action === 'evaluate') {
+      return res.json({ success: true, data: { value: await globalBrowserUseRuntime.evaluate(req.params.id, principal.tenant_id, String(req.body?.expression || '')) } });
+    }
+    if (action === 'dom') {
+      return res.json({ success: true, data: await globalBrowserUseRuntime.dom(req.params.id, principal.tenant_id) });
+    }
+    if (action === 'screenshot') {
+      return res.json({ success: true, data: await globalBrowserUseRuntime.screenshot(req.params.id, principal.tenant_id) });
+    }
+    return res.status(400).json({ error: { code: 'ACTION_UNSUPPORTED', message: 'action must be click|type|evaluate|dom|screenshot' } });
+  } catch (err: any) {
+    res.status(browserActionStatus(err)).json({ error: { code: err.code || 'BROWSER_ACTION_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.post('/browser-use/sessions/:id/close', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    res.json({ success: true, data: globalBrowserUseRuntime.closeSession(req.params.id, principal.tenant_id) });
   } catch (err: any) {
     res.status(404).json({ error: { code: err.code || 'SESSION_NOT_FOUND', message: err.message } });
   }
