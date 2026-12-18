@@ -41,7 +41,7 @@ Mandatory bindings:
 - bond-dpdk must not carry ordinary Linux IP configuration, a default route or ordinary OVS traffic.
 - bond-roce must not fall back to bond-data.
 - When DPDK is disabled, its service-interface setting is not required; ordinary OVS remains on bond-data.
-- Ironic provisioning is outside this bond contract: PXE boot uses the `eth0.101` VLAN sub-interface and `pxe-br`, never `bond-control`. Management/control on `bond-control` and provisioning are separate planes.
+- Ironic provisioning rides the `bond-control` link and the `pxe-br` bridge built on top of it; firmware PXE still resolves to physical member ports. It is not a separate `eth0.101` sub-interface.
 
 ## 3. Fixed Spine-Leaf address plan
 

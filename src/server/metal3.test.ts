@@ -1899,18 +1899,17 @@ test('OVS-DPDK service_interface must stay on bond-data', () => {
   globalMetal3Engine.resetSiteNetworkLld();
 });
 
-test('Provisioning stays on eth0.101 and is not tied to bond-control', () => {
+test('Provisioning uses bond-control with the pxe-br bridge instead of eth0.101', () => {
   try {
     const imported = globalMetal3Engine.importSiteNetworkLld({
       site_name: 'provisioning-test',
       planes: {
         external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'], driver_binding: 'kernel' },
-        pxe_provisioning: { vlan_id: 101, cidr: '172.22.0.0/24', interfaces: ['eth0.101'] },
+        pxe_provisioning: { vlan_id: 101, cidr: '172.22.0.0/24', interfaces: ['bond-control'] },
       },
     });
-    assert.deepEqual(imported.planes.pxe_provisioning.interfaces, ['eth0.101']);
+    assert.deepEqual(imported.planes.pxe_provisioning.interfaces, ['bond-control']);
     assert.equal(imported.planes.pxe_provisioning.vlan_id, 101);
-    assert.ok(!imported.planes.pxe_provisioning.interfaces.includes('bond-control'));
   } finally {
     globalMetal3Engine.resetSiteNetworkLld();
   }

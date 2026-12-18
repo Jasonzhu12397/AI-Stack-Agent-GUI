@@ -818,10 +818,10 @@ export function createDefaultSiteNetworkLLD(): SiteNetworkLLD {
         cidr: '172.22.0.0/24',
         gateway: '172.22.0.1',
         mtu: 1500,
-        interfaces: ['eth0.101'],
+        interfaces: ['bond-control'],
         bandwidth: '10Gbps Provisioning',
-        purpose: 'iPXE DHCP, TFTP/HTTP OS image streaming & IPA introspection bootstrap',
-        purpose_zh: '承载 EPH 引导期 iPXE DHCP/TFTP 与 HTTP OS 镜像流式装机',
+        purpose: 'iPXE DHCP/TFTP/HTTP image streaming over the bond-control link with pxe-br bridge; IPA introspection bootstrap',
+        purpose_zh: '在 bond-control 链路上通过 pxe-br 网桥承载 iPXE DHCP/TFTP 与 HTTP 镜像流式装机',
       },
       k8s_init: {
         id: 'k8s_init',
