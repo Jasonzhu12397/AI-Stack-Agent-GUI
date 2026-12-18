@@ -177,6 +177,7 @@ chatRouter.post('/conversations/:id/messages', (req: Request, res: Response) => 
     personal_agent_id: body.personal_agent_id,
     confirmed_plan_hash: body.confirmed_plan_hash,
     request_id: requestId,
+    tool_args: body.tool_args && typeof body.tool_args === 'object' ? body.tool_args : undefined,
   });
 
   if (result.error) {

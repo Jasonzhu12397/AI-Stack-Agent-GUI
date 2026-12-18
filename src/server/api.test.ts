@@ -359,3 +359,51 @@ test('workflow conditional nodes skip without executing when run_if is false', a
     server.close();
   }
 });
+
+test('chat executes selected tools through ToolRuntime and keeps uninvoked tools PENDING', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ title: 'chat tool runtime test', mode: 'general' }),
+    });
+    assert.equal(created.status, 201);
+    const conversationId = (await created.json()).conversation_id;
+
+    const sent = await fetch(`http://127.0.0.1:${port}/api/v1/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        content: 'Compute 7 + 5 for the plan',
+        tools: ['fake_calculator', 'fake_send_notification'],
+        tool_args: { fake_calculator: { a: 7, b: 5, operation: 'add' } },
+      }),
+    });
+    assert.equal(sent.status, 201);
+    const runId = (await sent.json()).run_id;
+    let run: any;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/runs/${runId}`, {
+        headers: { 'X-Actor-ID': 'usr_platform_admin' },
+      });
+      run = (await res.json()).data;
+      const calc = run?.tool_calls?.find((tool: any) => tool.tool_id === 'fake_calculator');
+      if (calc && calc.status !== 'PENDING' && calc.status !== 'RUNNING') break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const calc = run.tool_calls.find((tool: any) => tool.tool_id === 'fake_calculator');
+    assert.equal(calc.status, 'COMPLETED');
+    assert.match(calc.result_summary, /"result":12/);
+    assert.equal(calc.status_text, 'Completed through ToolRuntime');
+    const notification = run.tool_calls.find((tool: any) => tool.tool_id === 'fake_send_notification');
+    assert.equal(notification.status, 'PENDING');
+    assert.match(notification.status_text, /Arguments not supplied/);
+    assert.equal(notification.result_summary, undefined);
+  } finally {
+    server.close();
+  }
+});
