@@ -1,6 +1,7 @@
 import { ToolCall, ToolDefinition, ToolResult } from '../contracts/types';
 import { DataSanitizer } from './sanitizer';
-import { QUANTUM_PRESETS, simulateQuantumCircuit, QuantumGateType } from './quantumAgent';
+import { QUANTUM_PRESETS, simulateQuantumCircuit, runH2VqeSweep, QuantumGateType } from './quantumAgent';
+import { globalPaymentGateway } from './paymentGateway';
 
 /**
  * Single execution path for tool calls. It never reports SUCCESS for an
@@ -27,6 +28,12 @@ export class ToolRuntime {
           return this.ok(call, this.calculate(call.args), startedAt);
         case 'quantum_circuit_simulate':
           return this.ok(call, this.quantum(call.args), startedAt);
+        case 'quantum_vqe_optimize':
+          return this.ok(call, this.vqe(call.args), startedAt);
+        case 'alipay_refund_trade':
+        case 'wechat_pay_refund':
+        case 'stripe_refund_payment':
+          return this.ok(call, this.refund(call.args, call), startedAt);
         case 'fake_db_query':
         case 'fake_cloud_deploy':
         case 'fake_send_notification':
@@ -87,7 +94,7 @@ export class ToolRuntime {
           theta: gate.theta !== undefined ? Number(gate.theta) : undefined,
         }))
       : preset.gates;
-    return simulateQuantumCircuit({
+    const sim = simulateQuantumCircuit({
       name: String(args.circuit_name || preset.name),
       description: preset.description,
       description_zh: preset.description_zh,
@@ -95,6 +102,55 @@ export class ToolRuntime {
       gates,
       preset_id: preset.id,
     }, { shots: Number(args.shots || 1024), noise_depolarizing: Number(args.noise_depolarizing || 0) });
+    return {
+      run_id: sim.run_id,
+      execution_backend: sim.execution_backend,
+      simulation_baseline: true,
+      num_qubits: sim.circuit.num_qubits,
+      circuit_depth: sim.circuit_depth,
+      entanglement_entropy_bits: sim.entanglement_entropy_bits,
+      overall_purity: sim.overall_purity,
+      top_states: sim.measurement_histogram.slice().sort((a, b) => b.theoretical_prob - a.theoretical_prob).slice(0, 4),
+      openqasm_2: sim.openqasm_2,
+    };
+  }
+
+  private static vqe(args: Record<string, any>) {
+    const vqe = runH2VqeSweep({
+      steps: Math.max(9, Math.min(41, Number(args.steps || 21))),
+      noise_depolarizing: Math.max(0, Math.min(0.2, Number(args.noise_depolarizing || 0))),
+      shots: 1024,
+      bond_length_angstrom: args.bond_length_angstrom !== undefined ? Number(args.bond_length_angstrom) : 0.735,
+    });
+    return {
+      molecule: vqe.molecule,
+      ansatz: vqe.ansatz,
+      bond_length_angstrom: vqe.bond_length_angstrom,
+      optimal_theta: vqe.optimal_theta,
+      ground_energy_hartree: vqe.ground_energy_hartree,
+      exact_fci_hartree: vqe.exact_fci_hartree,
+      chemical_accuracy_delta_ha: vqe.chemical_accuracy_delta_ha,
+      simulation_baseline: true,
+    };
+  }
+
+  private static refund(args: Record<string, any>, call: ToolCall) {
+    const outTradeNo = String(args.out_trade_no || '').trim();
+    const refundAmount = String(args.refund_amount || '').trim();
+    const order = globalPaymentGateway.getOrder(call.actor!, outTradeNo);
+    const outRefundNo = String(args.out_refund_no || '').trim() || `REF_${outTradeNo}_${(order?.refunds.length || 0) + 1}`;
+    const refunded = globalPaymentGateway.refundOrder(call.actor!, {
+      out_trade_no: outTradeNo,
+      refund_amount: refundAmount,
+      out_refund_no: outRefundNo,
+      reason: args.reason,
+      confirmed_plan_hash: globalPaymentGateway.computeRefundPlanHash({
+        out_trade_no: outTradeNo,
+        refund_amount: Number(refundAmount).toFixed(2),
+        out_refund_no: outRefundNo,
+      }),
+    });
+    return refunded;
   }
 
   private static ok(call: ToolCall, output: any, startedAt: number): ToolResult {
