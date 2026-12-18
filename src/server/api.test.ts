@@ -307,3 +307,55 @@ test('workflow TOOL nodes honor retry policy and still fail closed', async () =>
     server.close();
   }
 });
+
+test('workflow conditional nodes skip without executing when run_if is false', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Conditional Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          {
+            id: 'tool_branch',
+            name: 'Conditional calculate',
+            type: 'TOOL',
+            config: {
+              tool_id: 'fake_calculator',
+              args: { a: 1, b: 2, operation: 'add' },
+              run_if: { node_id: 'start_1', path: 'status', equals: 'FAILED' },
+            },
+            position: { x: 240, y: 80 },
+          },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 440, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'tool_branch' },
+          { id: 'e2', source: 'tool_branch', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(created.status, 200);
+    const wfId = (await created.json()).data.id;
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(run.status, 200);
+    const body = await run.json();
+    assert.equal(body.data.state, 'SUCCEEDED');
+    const branch = body.data.steps.find((step: any) => step.node_id === 'tool_branch');
+    assert.equal(branch.state, 'SKIPPED');
+    assert.equal(branch.output.skipped, true);
+    const end = body.data.steps.find((step: any) => step.node_id === 'end_1');
+    assert.equal(end.state, 'SKIPPED');
+  } finally {
+    server.close();
+  }
+});

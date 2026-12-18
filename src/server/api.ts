@@ -334,6 +334,50 @@ async function executeGovernedLlmStep(params: {
   };
 }
 
+function readJsonPath(value: any, path: string): any {
+  if (!path) return value;
+  return path.split('.').reduce((current: any, key: string) => {
+    if (current === null || current === undefined) return undefined;
+    return current[key];
+  }, value);
+}
+
+function evaluateNodeCondition(
+  condition: any,
+  inputParams: Record<string, any>,
+  completedSteps: StepRun[],
+): { run: boolean; reason: string } {
+  if (!condition || typeof condition !== 'object') return { run: true, reason: '' };
+  if (typeof condition.input_param === 'string') {
+    const actual = inputParams[condition.input_param];
+    if ('equals' in condition) {
+      return {
+        run: JSON.stringify(actual) === JSON.stringify(condition.equals),
+        reason: `input_param ${condition.input_param}=${JSON.stringify(actual)}`,
+      };
+    }
+    return { run: Boolean(actual), reason: `input_param ${condition.input_param} truthy` };
+  }
+  if (typeof condition.node_id === 'string') {
+    const source = [...completedSteps].reverse().find(step => step.node_id === condition.node_id);
+    if (!source) {
+      throw new Error(`CONDITION_SOURCE_NOT_FOUND: ${condition.node_id}`);
+    }
+    if (source.state === 'SKIPPED') {
+      return { run: false, reason: `source ${condition.node_id} skipped` };
+    }
+    const actual = readJsonPath(source.output, String(condition.path || ''));
+    if ('equals' in condition) {
+      return {
+        run: JSON.stringify(actual) === JSON.stringify(condition.equals),
+        reason: `node ${condition.node_id}.${condition.path} = ${JSON.stringify(actual)}`,
+      };
+    }
+    return { run: Boolean(actual), reason: `node ${condition.node_id}.${condition.path} truthy` };
+  }
+  throw new Error('CONDITION_INVALID: condition must specify input_param or node_id');
+}
+
 function workflowRetryPolicy(node: any): { max_attempts: number; backoff_ms: number } {
   const retry = node?.config?.retry;
   const maxAttempts = Number(retry?.max_attempts ?? node?.config?.max_attempts ?? 1);
@@ -3190,6 +3234,40 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
       if (workflowFailed) break;
       const node = wf.current_draft.nodes.find(n => n.id === nodeId);
       if (!node) continue;
+
+      // Conditional execution: explicit run_if, plus implicit skip when every
+      // incoming dependency was skipped (so a skipped branch cannot fan back in).
+      let skipReason = '';
+      try {
+        const condition = evaluateNodeCondition(node.config?.run_if, req.body?.input_params || {}, steps);
+        if (!condition.run) skipReason = `run_if false: ${condition.reason}`;
+      } catch (err: any) {
+        workflowFailed = { code: 'CONDITION_INVALID', message: String(err?.message || err) };
+        break;
+      }
+      if (!skipReason) {
+        const incoming = wf.current_draft.edges.filter(edge => edge.target === node.id).map(edge => edge.source);
+        if (incoming.length > 0) {
+          const allSkipped = incoming.every(sourceId => {
+            const step = [...steps].reverse().find(candidate => candidate.node_id === sourceId);
+            return step?.state === 'SKIPPED';
+          });
+          if (allSkipped) skipReason = `all incoming dependencies skipped: ${incoming.join(', ')}`;
+        }
+      }
+      if (skipReason) {
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'SKIPPED',
+          input: { layer: layerIdx + 1, node_id: node.id },
+          output: { status: 'SKIPPED', skipped: true, reason: skipReason },
+          duration_ms: 0,
+        });
+        continue;
+      }
 
       if (resumedOutputs.has(node.id)) {
         steps.push({

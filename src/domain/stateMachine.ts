@@ -12,6 +12,7 @@ export const VALID_TRANSITIONS: Record<RunState, RunState[]> = {
   FAILED: [],
   CANCELLED: [],
   PARTIALLY_SUCCEEDED: [],
+  SKIPPED: [],
 };
 
 export const TERMINAL_STATES: Set<RunState> = new Set([
@@ -19,6 +20,7 @@ export const TERMINAL_STATES: Set<RunState> = new Set([
   'FAILED',
   'CANCELLED',
   'PARTIALLY_SUCCEEDED',
+  'SKIPPED',
 ]);
 
 export interface TransitionResult {

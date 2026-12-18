@@ -162,7 +162,8 @@ export type RunState =
   | 'SUCCEEDED'
   | 'FAILED'
   | 'PARTIALLY_SUCCEEDED'
-  | 'COMPENSATING';
+  | 'COMPENSATING'
+  | 'SKIPPED';
 
 export interface StepRun {
   step_id: string;
