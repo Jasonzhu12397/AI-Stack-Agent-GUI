@@ -11,6 +11,7 @@ Nova Atlas is a general-purpose AI Agent Studio and infrastructure automation co
 - [Current implementation status and open gaps](docs/current-implementation-status.md)
 - [Product architecture and requirements](docs/architecture-v2.md)
 - [Architecture baseline](docs/architecture-baseline.md)
+- [Data Fabric and Network Architecture](docs/network-fabric.md) · [简体中文](docs/network-fabric.zh-CN.md)
 - [Metal3 release management](docs/metal3-release-management.md)
 - [Kubernetes/CAPI/Metal3 version upgrades](docs/kubernetes-version-upgrades.md)
 - [Shared inference and hardware acceptance](docs/metal3-shared-inference-and-hardware-acceptance.md)
