@@ -392,6 +392,153 @@ function workflowRetryPolicy(node: any): { max_attempts: number; backoff_ms: num
   };
 }
 
+
+function renderLoopValue(value: any, item: any, index: number): any {
+  if (typeof value === 'string') {
+    const exact = value.trim().match(/^\{\{\s*(item|index)(?:\.([a-zA-Z0-9_]+))?\s*\}\}$/);
+    if (exact) {
+      if (exact[1] === 'index') return index;
+      if (exact[2]) return item?.[exact[2]];
+      return item;
+    }
+    return value.replace(/\{\{\s*(item|index)(?:\.([a-zA-Z0-9_]+))?\s*\}\}/g, (_m, name, field) => {
+      const resolved = name === 'index' ? index : field ? item?.[field] : item;
+      return resolved === undefined || resolved === null ? '' : String(resolved);
+    });
+  }
+  if (Array.isArray(value)) return value.map(v => renderLoopValue(v, item, index));
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = renderLoopValue(v, item, index);
+    return out;
+  }
+  return value;
+}
+
+function resolveLoopItems(node: any, inputParams: Record<string, any>): any[] {
+  const body = node?.config?.body && typeof node.config.body === 'object' ? node.config.body : node?.config || {};
+  const configured = node?.config?.items;
+  if (Array.isArray(configured)) return configured;
+  const paramName = String(node?.config?.items_param || body?.items_param || '').trim();
+  if (paramName && Array.isArray(inputParams?.[paramName])) return inputParams[paramName];
+  const count = Math.max(0, Math.min(Number(node?.config?.max_iterations ?? body?.max_iterations ?? 0), 50));
+  return Array.from({ length: finiteInteger(count) }, (_, i) => i);
+}
+
+function finiteInteger(value: number): number {
+  return Number.isFinite(value) ? Math.floor(value) : 0;
+}
+
+/**
+ * Execute a bounded LOOP node. The body is a TOOL definition (either
+ * `config.body` or the node itself). Every iteration goes through policy and
+ * the real ToolRuntime; a failed iteration fails the node closed.
+ */
+async function executeWorkflowLoopNode(args: {
+  node: any;
+  principal: Principal;
+  runId: string;
+  traceId: string;
+  layer: number;
+  stepId: string;
+  inputParams: Record<string, any>;
+  wfName: string;
+}): Promise<{ ok: boolean; code?: string; message?: string; step: StepRun }> {
+  const { node, principal, runId, traceId, layer, stepId, inputParams, wfName } = args;
+  const body = node?.config?.body && typeof node.config.body === 'object' ? node.config.body : node.config || {};
+  const bodyType = String(body.type || 'TOOL').toUpperCase();
+  const startedAt = Date.now();
+  const base: StepRun = {
+    step_id: stepId,
+    step_name: `Layer ${layer + 1}: ${node.name}`,
+    node_id: node.id,
+    node_type: 'LOOP',
+    state: 'FAILED',
+    execution_mode: 'mock_sandbox',
+    input: { layer: layer + 1, node_id: node.id, body_type: bodyType },
+    duration_ms: 0,
+  };
+  if (bodyType !== 'TOOL') {
+    base.error = `LOOP body type '${bodyType}' is not implemented; only TOOL loops execute.`;
+    return { ok: false, code: 'LOOP_BODY_NOT_EXECUTABLE', message: base.error, step: base };
+  }
+  const toolId = String(body.tool_id || node?.config?.tool_id || '');
+  const toolDef = globalStore.tools.get(toolId);
+  if (!toolDef) {
+    base.error = `Loop tool '${toolId}' is not registered in the Tool Registry.`;
+    return { ok: false, code: 'TOOL_NOT_EXECUTABLE', message: base.error, step: base };
+  }
+  const items = resolveLoopItems(node, inputParams);
+  if (items.length === 0) {
+    base.error = 'LOOP requires a non-empty items array, items_param or max_iterations.';
+    return { ok: false, code: 'LOOP_EMPTY', message: base.error, step: base };
+  }
+  const iterations: any[] = [];
+  const stopOnError = node?.config?.stop_on_error !== false;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    const callArgs = renderLoopValue(body.args || node?.config?.args || {}, item, index);
+    const toolCall: ToolCall = {
+      tool_id: toolDef.id,
+      version: toolDef.version,
+      args: callArgs,
+      actor: principal,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      run_id: runId,
+      step_id: `${stepId}_iter_${index}`,
+      trace_id: traceId,
+    };
+    const policyDecision = PolicyEngine.evaluateToolCall({
+      principal,
+      agentWhitelist: [toolDef.id],
+      tool: toolDef,
+      args: callArgs,
+    });
+    if (policyDecision.decision !== 'ALLOW') {
+      iterations.push({ index, item, status: 'BLOCKED', decision: policyDecision.decision, reason: policyDecision.reason });
+      if (stopOnError) {
+        base.error = `Iteration ${index} blocked by policy: ${policyDecision.decision} (${policyDecision.reason})`;
+        base.output = { status: 'FAILED', iterations };
+        base.duration_ms = Date.now() - startedAt;
+        return { ok: false, code: policyDecision.decision, message: base.error, step: base };
+      }
+      continue;
+    }
+    const result = await ToolRuntime.execute(toolCall, toolDef);
+    iterations.push({
+      index,
+      item,
+      status: result.status,
+      output: result.validated_output,
+      error: result.sanitized_error,
+      elapsed_ms: result.elapsed_ms,
+    });
+    if (result.status !== 'SUCCESS' && stopOnError) {
+      base.error = `Iteration ${index} failed: ${result.sanitized_error || result.status}`;
+      base.output = { status: 'FAILED', iterations };
+      base.duration_ms = Date.now() - startedAt;
+      return { ok: false, code: 'LOOP_ITERATION_FAILED', message: base.error, step: base };
+    }
+  }
+  const failed = iterations.some(it => it.status !== 'SUCCESS');
+  base.state = failed ? 'FAILED' : 'SUCCEEDED';
+  base.output = {
+    status: failed ? 'FAILED' : 'COMPLETED',
+    workflow: wfName,
+    tool_id: toolDef.id,
+    iterations,
+    iteration_count: iterations.length,
+  };
+  base.duration_ms = Date.now() - startedAt;
+  return {
+    ok: !failed,
+    code: failed ? 'LOOP_ITERATION_FAILED' : undefined,
+    message: failed ? 'One or more loop iterations failed.' : undefined,
+    step: base,
+  };
+}
+
 async function runNodeWithRetry<T>(
   node: any,
   operation: (attempt: number) => Promise<T>,
@@ -439,6 +586,7 @@ async function executeWorkflowContinuation(
   const gateStep = run.steps.find(step => step.step_id === approval.step_id);
   const gateNodeId = gateStep?.node_id;
   let workflowFailed: { code: string; message: string } | null = null;
+  let workflowWaiting: ApprovalRecord | null = null;
   let runExecutionMode = run.execution_mode || 'mock_sandbox';
 
   const alreadyDone = new Set(
@@ -448,7 +596,7 @@ async function executeWorkflowContinuation(
       .filter(Boolean),
   );
 
-  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed; layerIdx++) {
+  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed && !workflowWaiting; layerIdx++) {
     for (const nodeId of layers[layerIdx]) {
       if (workflowFailed) break;
       if (alreadyDone.has(nodeId) || nodeId === gateNodeId) continue;
@@ -592,6 +740,22 @@ async function executeWorkflowContinuation(
           workflowFailed = { code: 'TOOL_EXECUTION_FAILED', message: toolRes.sanitized_error || `Tool '${toolDef.id}' failed.` };
           break;
         }
+      } else if (node.type === 'LOOP') {
+        const loopRes = await executeWorkflowLoopNode({
+          node,
+          principal,
+          runId: run.id,
+          traceId: run.trace_id,
+          layer: layerIdx,
+          stepId: `st_${node.id}_${layerIdx + 1}`,
+          inputParams: run.input_data || {},
+          wfName: wf.name,
+        });
+        run.steps.push(loopRes.step);
+        if (!loopRes.ok) {
+          workflowFailed = { code: loopRes.code || 'LOOP_FAILED', message: loopRes.message || loopRes.step.error || 'Loop failed.' };
+          break;
+        }
       } else if (node.type === 'START' || node.type === 'END') {
         run.steps.push({
           step_id: `st_${node.id}_${layerIdx + 1}`,
@@ -604,7 +768,42 @@ async function executeWorkflowContinuation(
           duration_ms: 0,
         });
       } else if (node.type === 'HUMAN_APPROVAL') {
-        workflowFailed = { code: 'HUMAN_APPROVAL_ALREADY_PENDING', message: 'Workflow cannot continue through a second unapproved human gate.' };
+        const gateNow = new Date().toISOString();
+        const planHash = PolicyEngine.computePlanHash('__human_gate__', {
+          run_id: run.id,
+          workflow_id: wf.id,
+          node_id: node.id,
+          execution_mode: runExecutionMode,
+          resumed_after_approval: approval.id,
+        });
+        const nextApproval: ApprovalRecord = {
+          id: `appr_${crypto.randomBytes(6).toString('hex')}`,
+          run_id: run.id,
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          target_name: String(node.config?.title || node.name || 'Workflow human approval'),
+          tool_id: '__human_gate__',
+          tenant_id: run.tenant_id,
+          project_id: run.project_id,
+          risk_level: 'HIGH',
+          plan_hash: planHash,
+          args_summary: { workflow_id: wf.id, node_id: node.id, message: String(node.config?.message || '') },
+          status: 'PENDING',
+          requested_at: gateNow,
+          requested_by: principal.actor_name,
+          expires_at: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+        };
+        run.steps.push({
+          step_id: nextApproval.step_id,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'WAITING_APPROVAL',
+          input: { layer: layerIdx + 1, node_id: node.id, approval_id: nextApproval.id, plan_hash: planHash },
+          output: { status: 'WAITING_APPROVAL', approval_id: nextApproval.id, plan_hash: planHash },
+          duration_ms: 0,
+        });
+        globalStore.approvals.set(nextApproval.id, nextApproval);
+        workflowWaiting = nextApproval;
         break;
       } else {
         workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: `Workflow node type '${node.type}' has no implemented executor.` };
@@ -615,16 +814,23 @@ async function executeWorkflowContinuation(
 
   const now = new Date().toISOString();
   run.execution_mode = runExecutionMode;
-  run.state = workflowFailed ? 'FAILED' : 'SUCCEEDED';
+  run.state = workflowWaiting ? 'WAITING_APPROVAL' : workflowFailed ? 'FAILED' : 'SUCCEEDED';
   run.error_message = workflowFailed?.message;
-  run.final_output = workflowFailed
+  run.final_output = workflowWaiting
+    ? {
+        status: 'WAITING_APPROVAL',
+        approval_id: workflowWaiting.id,
+        plan_hash: workflowWaiting.plan_hash,
+        resumed_after_approval: approval.id,
+      }
+    : workflowFailed
     ? undefined
     : {
         status: 'COMPLETE',
         resumed_after_approval: approval.id,
         summary: `Workflow '${wf.name}' resumed after human approval and completed ${run.steps.length} total nodes.`,
       };
-  run.completed_at = now;
+  run.completed_at = workflowWaiting ? undefined : now;
   run.updated_at = now;
   globalStore.recordAudit({
     trace_id: run.trace_id,
@@ -637,11 +843,13 @@ async function executeWorkflowContinuation(
     target_resource: `Workflow/${wf.id}`,
     summary: workflowFailed
       ? `Workflow '${wf.name}' failed after approval (${workflowFailed.code})`
+      : workflowWaiting
+      ? `Workflow '${wf.name}' paused at a subsequent human gate ${workflowWaiting.id}`
       : `Workflow '${wf.name}' resumed after approval ${approval.id}`,
-    payload_redacted: { run_id: run.id, approval_id: approval.id },
+    payload_redacted: { run_id: run.id, approval_id: approval.id, next_approval_id: workflowWaiting?.id },
     status: workflowFailed ? 'FAILURE' : 'SUCCESS',
   });
-  return { failed: workflowFailed };
+  return { failed: workflowFailed, waiting: workflowWaiting };
 }
 
 // 2. OpenAPI 3.1 Spec endpoint
@@ -3669,6 +3877,22 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             duration_ms: 0,
           });
           workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: reason };
+          break;
+        }
+      } else if (node.type === 'LOOP') {
+        const loopRes = await executeWorkflowLoopNode({
+          node,
+          principal,
+          runId,
+          traceId,
+          layer: layerIdx,
+          stepId: `st_${node.id}_${layerIdx + 1}`,
+          inputParams: req.body?.input_params || {},
+          wfName: wf.name,
+        });
+        steps.push(loopRes.step);
+        if (!loopRes.ok) {
+          workflowFailed = { code: loopRes.code || 'LOOP_FAILED', message: loopRes.message || loopRes.step.error || 'Loop failed.' };
           break;
         }
       } else if (node.type === 'HUMAN_APPROVAL') {

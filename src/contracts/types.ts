@@ -302,7 +302,7 @@ export interface AgentDefinition {
 export interface WorkflowNode {
   id: string;
   name: string;
-  type: 'START' | 'LLM' | 'AGENT' | 'TOOL' | 'CONDITION' | 'HUMAN_APPROVAL' | 'END';
+  type: 'START' | 'LLM' | 'AGENT' | 'TOOL' | 'LOOP' | 'CONDITION' | 'HUMAN_APPROVAL' | 'END';
   config: Record<string, any>;
   position: { x: number; y: number };
 }

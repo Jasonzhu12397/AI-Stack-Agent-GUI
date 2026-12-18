@@ -542,3 +542,118 @@ test('workflow HUMAN_APPROVAL pauses with a persisted approval and resumes after
     server.close();
   }
 });
+
+test('API /workflows/:id/run executes bounded TOOL loop iterations through the tool runtime', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const port = (server.address() as any).port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Loop Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          {
+            id: 'loop_1', name: 'Add One', type: 'LOOP',
+            config: { items: [1, 2, 3], body: { type: 'TOOL', tool_id: 'fake_calculator', args: { a: '{{item}}', b: 1, operation: 'add' } } },
+            position: { x: 240, y: 80 },
+          },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 440, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'loop_1' },
+          { id: 'e2', source: 'loop_1', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(created.status, 200);
+    const wf = await created.json();
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wf.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(run.status, 200);
+    const payload = await run.json();
+    assert.equal(payload.success, true);
+    const loopStep = payload.data.steps.find((step: any) => step.node_type === 'LOOP');
+    assert.equal(loopStep.state, 'SUCCEEDED');
+    assert.equal(loopStep.output.iteration_count, 3);
+    assert.deepEqual(loopStep.output.iterations.map((it: any) => it.output.result), [2, 3, 4]);
+  } finally {
+    server.close();
+  }
+});
+
+test('API workflow can pause at a second human gate after the first approval instead of failing', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const port = (server.address() as any).port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Sequential Gates DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          { id: 'gate_1', name: 'Gate One', type: 'HUMAN_APPROVAL', config: { title: 'First gate' }, position: { x: 200, y: 80 } },
+          { id: 'gate_2', name: 'Gate Two', type: 'HUMAN_APPROVAL', config: { title: 'Second gate' }, position: { x: 360, y: 80 } },
+          { id: 'tool_1', name: 'Compute', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 7, b: 5, operation: 'add' } }, position: { x: 520, y: 80 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 680, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'gate_1' },
+          { id: 'e2', source: 'gate_1', target: 'gate_2' },
+          { id: 'e3', source: 'gate_2', target: 'tool_1' },
+          { id: 'e4', source: 'tool_1', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(created.status, 200);
+    const wf = await created.json();
+    const runResp = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wf.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(runResp.status, 202);
+    const first = await runResp.json();
+    const runId = first.data.id;
+    const firstApproval = first.approval;
+
+    const firstDecision = await fetch(`http://127.0.0.1:${port}/api/v1/approvals/${firstApproval.id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_security_approver' },
+      body: JSON.stringify({ decision: 'APPROVE', plan_hash: firstApproval.plan_hash }),
+    });
+    assert.equal(firstDecision.status, 200);
+
+    const runAfterFirst = await fetch(`http://127.0.0.1:${port}/api/v1/runs/${runId}`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    const runState = await runAfterFirst.json();
+    const runObj = runState.data;
+    assert.equal(runObj.state, 'WAITING_APPROVAL');
+    assert.equal(runObj.final_output.status, 'WAITING_APPROVAL');
+    assert.ok(runObj.final_output.approval_id);
+
+    const secondDecision = await fetch(`http://127.0.0.1:${port}/api/v1/approvals/${runObj.final_output.approval_id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_security_approver' },
+      body: JSON.stringify({ decision: 'APPROVE', plan_hash: runObj.final_output.plan_hash }),
+    });
+    assert.equal(secondDecision.status, 200);
+    const finalRun = await fetch(`http://127.0.0.1:${port}/api/v1/runs/${runId}`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    const finalState = await finalRun.json();
+    assert.equal(finalState.data.state, 'SUCCEEDED');
+    const toolStep = finalState.data.steps.find((step: any) => step.node_type === 'TOOL');
+    assert.equal(toolStep.output.validated_output.result, 12);
+  } finally {
+    server.close();
+  }
+});
