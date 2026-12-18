@@ -3410,15 +3410,20 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             break;
           }
         } else {
+          const reason = `Tool '${toolId}' is not registered in the Tool Registry.`;
           steps.push({
             step_id: `st_${node.id}_${layerIdx + 1}`,
             step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
             node_type: node.type,
-            state: 'SUCCEEDED',
-            input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
-            output: { status: 'COMPLETED', node_type: node.type, verified_dag_layer: layerIdx + 1 },
-            duration_ms: 14,
+            state: 'FAILED',
+            execution_mode: 'mock_sandbox',
+            input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolId },
+            error: reason,
+            duration_ms: 0,
           });
+          workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: reason };
+          break;
         }
       } else {
         steps.push({
