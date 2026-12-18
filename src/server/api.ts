@@ -14,6 +14,7 @@ import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
+import { globalProviderHealth } from '../domain/providerHealth';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -1241,6 +1242,14 @@ apiRouter.post('/auth/oauth/exchange', (req: Request, res: Response) => {
 // 4. Models & Providers (Auto Router + OpenAI / Qwen / Doubao / DeepSeek / Gemini / Sandbox)
 apiRouter.get('/models', (req: Request, res: Response) => {
   res.json({ data: enrichModelsWithEnv(Array.from(globalStore.models.values()), process.env, (req as any).principal?.tenant_id) });
+});
+
+apiRouter.get('/models/health', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only platform administrators can inspect provider health.' } });
+  }
+  res.json({ success: true, data: { providers: globalProviderHealth.snapshot(), timestamp: new Date().toISOString() } });
 });
 
 apiRouter.post('/models/route-preview', (req: Request, res: Response) => {

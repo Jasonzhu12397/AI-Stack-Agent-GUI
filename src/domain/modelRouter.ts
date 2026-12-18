@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { ModelConfig } from '../contracts/types';
 import { globalAiGateway, isBootstrapTenant } from './aiGateway';
+import { globalProviderHealth } from './providerHealth';
 
 export const SEEDED_MODELS: ModelConfig[] = [
   {
@@ -1167,18 +1168,34 @@ export async function streamUnifiedModelCompletion(params: {
   onDelta?: (delta: string) => void;
   signal?: AbortSignal;
 }): Promise<UnifiedModelResult> {
-  if (params.decision.selectedProvider === 'GOOGLE_GEMINI') {
-    return callGeminiChatCompletion({
-      decision: params.decision,
-      prompt: params.prompt,
-      systemPrompt: params.systemPrompt,
-      history: params.history,
-      env: params.env,
-      tenantId: params.tenantId,
-      onDelta: params.onDelta,
-      signal: params.signal,
-    });
+  const healthKey = `${params.decision.selectedProvider}:${params.decision.selectedModelId}`;
+  const gate = globalProviderHealth.allow(healthKey);
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      code: 'PROVIDER_CIRCUIT_OPEN',
+      reason: gate.reason || 'Provider circuit is open.',
+      retryable: true,
+    };
   }
 
-  return callOpenAICompatibleChatCompletion(params);
+  const result = params.decision.selectedProvider === 'GOOGLE_GEMINI'
+    ? await callGeminiChatCompletion({
+        decision: params.decision,
+        prompt: params.prompt,
+        systemPrompt: params.systemPrompt,
+        history: params.history,
+        env: params.env,
+        tenantId: params.tenantId,
+        onDelta: params.onDelta,
+        signal: params.signal,
+      })
+    : await callOpenAICompatibleChatCompletion(params);
+
+  if (result.ok) {
+    globalProviderHealth.recordSuccess(healthKey);
+  } else {
+    globalProviderHealth.recordFailure(healthKey, `${result.code}: ${result.reason}`, result.retryable);
+  }
+  return result;
 }
