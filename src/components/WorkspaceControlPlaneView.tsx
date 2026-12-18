@@ -19,6 +19,7 @@ import { WorkflowStudioView } from './WorkflowStudioView';
 import { GovernanceView } from './GovernanceView';
 import { OrgMembersView } from './OrgMembersView';
 import { Metal3FleetView } from './Metal3FleetView';
+import { NetworkFabricCenterView } from './NetworkFabricCenterView';
 import { BackendConsoleView } from './BackendConsoleView';
 import { AuditView } from './AuditView';
 import { DocsAndMatrixView } from './DocsAndMatrixView';
@@ -108,6 +109,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
     { id: 'agents', label: isZh ? '智能体编排' : 'Agent Factory' },
     { id: 'workflows', label: isZh ? '工作流 DAG' : 'Workflow DAG' },
     { id: 'metal3', label: isZh ? 'Metal3 裸金属与 EPH' : 'Metal3 BareMetal & EPH' },
+    { id: 'fabric', label: isZh ? '网络 Fabric 管理中心' : 'Network Fabric Center' },
     { id: 'metal3-images', label: isZh ? '镜像中心 (K8s·Pod·VM)' : 'Image Center (K8s·Pod·VM)' },
     { id: 'quantum', label: isZh ? '量子计算 AI Agent' : 'Quantum AI Agent' },
     { id: 'approvals', label: isZh ? '治理与审批' : 'Governance & Approvals' },
@@ -218,6 +220,8 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
               onNavigateWorkspaceTab={onSelectSubtab}
             />
           )}
+
+          {activeSubtab === 'fabric' && <NetworkFabricCenterView />}
 
           {activeSubtab === 'backend' && (
             <BackendConsoleView

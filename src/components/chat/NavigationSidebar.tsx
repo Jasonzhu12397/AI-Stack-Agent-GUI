@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Atom,
   KeyRound,
+  Network,
 } from 'lucide-react';
 import { ConversationRecord, PersonalAgentProfile } from '../../contracts/chat';
 import { Principal, ProjectInfo } from '../../contracts/types';
@@ -321,6 +322,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
               {[
                 { id: 'dashboard', label: isZh ? '集群与平台总览' : 'Platform Overview', icon: LayoutDashboard },
                 { id: 'metal3-images', label: isZh ? '镜像中心 · K8s/Pod/VM' : 'Image Center · K8s/Pod/VM', icon: HardDrive },
+                { id: 'fabric', label: isZh ? '网络 Fabric 管理中心' : 'Network Fabric Center', icon: Network },
                 { id: 'agents', label: isZh ? '多代理编排工厂' : 'Agent Factory', icon: Bot },
                 { id: 'approvals', label: isZh ? '治理与高危审批' : 'Governance & Approvals', icon: ShieldCheck },
                 { id: 'org', label: isZh ? '组织与 RBAC 权限' : 'Org & RBAC', icon: Users },
