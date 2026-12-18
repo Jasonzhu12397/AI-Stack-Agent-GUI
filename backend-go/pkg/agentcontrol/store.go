@@ -316,12 +316,14 @@ func (s *Service) Heartbeat(input Agent, sequence int64, readiness string, capab
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	agent, ok := s.agents[id]
-	if ok && agent.Role != role {
+	if !ok {
+		// Heartbeats are not a registration mechanism: an unknown agent must
+		// be explicitly registered first, otherwise anyone could mint an
+		// identity by sending a heartbeat with an arbitrary id.
 		return nil, ErrUnauthorized
 	}
-	if !ok {
-		agent = &Agent{ID: id, Role: role, Readiness: "ready"}
-		s.agents[id] = agent
+	if agent.Role != role {
+		return nil, ErrUnauthorized
 	}
 	if input.InstallationID != "" {
 		agent.InstallationID = input.InstallationID

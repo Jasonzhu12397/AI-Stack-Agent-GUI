@@ -17,6 +17,12 @@ func newTestService(t *testing.T) *Service {
 
 func TestCommandLifecycleAdvancesDeployment(t *testing.T) {
 	s := newTestService(t)
+	if _, err := s.RegisterAgent(Agent{ID: "eph-1", Role: "eph"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterAgent(Agent{ID: "target-1", Role: "target", ClusterID: "cluster-a"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +65,7 @@ func TestCommandLifecycleAdvancesDeployment(t *testing.T) {
 
 func TestCheckpointRejectsStaleSequenceAndLease(t *testing.T) {
 	s := newTestService(t)
+	_, _ = s.RegisterAgent(Agent{ID: "eph-1", Role: "eph"})
 	_, _ = s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil)
 	_, _ = s.CreateDeployment("dep-1", "", "eph-1", "")
 	first, err := s.Claim(Agent{ID: "eph-1", Role: "eph"})
@@ -92,6 +99,9 @@ func TestIdempotentCommandIsNotDuplicated(t *testing.T) {
 
 func TestSnapshotHidesCommandPayloadAndInspectReturnsIt(t *testing.T) {
 	s := newTestService(t)
+	if _, err := s.RegisterAgent(Agent{ID: "eph-1", Role: "eph"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Heartbeat(Agent{ID: "eph-1", Role: "eph"}, 1, "ready", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +133,7 @@ func TestSnapshotHidesCommandPayloadAndInspectReturnsIt(t *testing.T) {
 
 func TestCommandStatusReturnsResultWithoutPayloadOrLease(t *testing.T) {
 	s := newTestService(t)
+	_, _ = s.RegisterAgent(Agent{ID: "target-1", Role: "target", ClusterID: "cluster-a"})
 	_, err := s.Heartbeat(Agent{
 		ID: "target-1",
 		Role: "target",
@@ -177,5 +188,13 @@ func TestCommandStatusReturnsResultWithoutPayloadOrLease(t *testing.T) {
 	}
 	if status.Result["deployment_gate_ready"] != false {
 		t.Fatalf("expected reconciliation result, got %+v", status.Result)
+	}
+}
+
+
+func TestHeartbeatRejectsUnregisteredAgent(t *testing.T) {
+	s := newTestService(t)
+	if _, err := s.Heartbeat(Agent{ID: "attacker-1", Role: "eph"}, 1, "ready", nil); err != ErrUnauthorized {
+		t.Fatalf("unregistered heartbeat must be rejected, got %v", err)
 	}
 }
