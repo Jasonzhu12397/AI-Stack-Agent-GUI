@@ -1,7 +1,12 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +19,7 @@ type ServerInfo struct {
 	Status               string       `json:"status"`
 	Protocol             string       `json:"protocol"`
 	Transport            string       `json:"transport"`
+	Endpoint             string       `json:"endpoint,omitempty"`
 	ToolsCount           int          `json:"tools_count"`
 	UntrustedBoundary    bool         `json:"untrusted_boundary"`
 	SanitizedDescription string       `json:"sanitized_description"`
@@ -83,7 +89,31 @@ func NewRegistry() *Registry {
 		skills:  make(map[string]*SkillEntry),
 	}
 	r.seed()
+	r.loadEndpoints()
 	return r
+}
+
+// loadEndpoints binds registered servers to real MCP transports. Configuration
+// comes from MCP_SERVER_ENDPOINTS as {"server_id":"https://host/mcp"} or from
+// MCP_<SERVER_ID>_ENDPOINT. A server without an endpoint stays disconnected and
+// tools/call fails closed instead of pretending to execute.
+func (r *Registry) loadEndpoints() {
+	var configured map[string]string
+	if raw := strings.TrimSpace(os.Getenv("MCP_SERVER_ENDPOINTS")); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &configured)
+	}
+	for id, srv := range r.servers {
+		endpoint := strings.TrimSpace(configured[id])
+		if endpoint == "" {
+			envKey := "MCP_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_ENDPOINT"
+			endpoint = strings.TrimSpace(os.Getenv(envKey))
+		}
+		if endpoint != "" {
+			srv.Endpoint = endpoint
+			srv.Transport = "streamable-http"
+			srv.Status = "CONNECTED"
+		}
+	}
 }
 
 func (r *Registry) seed() {
@@ -321,6 +351,45 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 		}, nil
 	}
 
+	if strings.TrimSpace(srv.Endpoint) == "" {
+		return nil, fmt.Errorf("MCP_SERVER_NOT_CONNECTED: server '%s' has no configured endpoint; set MCP_SERVER_ENDPOINTS", serverID)
+	}
+
+	payload := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      fmt.Sprintf("mcp_%d", time.Now().UnixNano()),
+		"method":  "tools/call",
+		"params": map[string]interface{}{
+			"name":      toolName,
+			"arguments": args,
+		},
+	}
+	body, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 30 * time.Second}
+	request, err := http.NewRequest(http.MethodPost, srv.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("MCP_ENDPOINT_INVALID: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	if token := strings.TrimSpace(os.Getenv("MCP_SERVER_BEARER_TOKEN")); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("MCP_TRANSPORT_ERROR: %v", err)
+	}
+	defer response.Body.Close()
+	var document map[string]interface{}
+	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
+		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: HTTP %d returned a non JSON-RPC body", response.StatusCode)
+	}
+	if rpcErr, ok := document["error"].(map[string]interface{}); ok {
+		return nil, fmt.Errorf("MCP_RPC_ERROR: %v", rpcErr["message"])
+	}
+	if response.StatusCode >= 300 {
+		return nil, fmt.Errorf("MCP_TRANSPORT_ERROR: HTTP %d", response.StatusCode)
+	}
 	return map[string]interface{}{
 		"jsonrpc":          "2.0",
 		"decision":         "ALLOW",
@@ -328,12 +397,7 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 		"tool":             toolName,
 		"untrusted_output": true,
 		"executed_at":      time.Now().UTC().Format(time.RFC3339),
-		"result": map[string]interface{}{
-			"status":           "SANDBOX_OK",
-			"args_echo":        args,
-			"safe_description": targetTool.SafeDescription,
-			"telemetry_note":   fmt.Sprintf("Executed %s via stdio-sandbox (%s)", toolName, srv.Protocol),
-		},
+		"result":           document["result"],
 	}, nil
 }
 
@@ -414,52 +478,58 @@ func (r *Registry) SearchKnowledge(tenantID, projectID, query string) []Knowledg
 	return hits
 }
 
-// QueryEnterpriseConnector simulates contract-verified read-only enterprise connectors (P6-1: GitHub, Jira, Confluence).
+// QueryEnterpriseConnector calls a real read-only enterprise connector.
+// Endpoints come from ENTERPRISE_CONNECTOR_ENDPOINTS, e.g.
+// {"github":"https://gateway.example/connectors/github"}. Without a configured
+// endpoint the call fails closed; it never returns seeded sample records.
 func (r *Registry) QueryEnterpriseConnector(provider, action, resourceRef string) (map[string]interface{}, error) {
 	prov := strings.ToLower(strings.TrimSpace(provider))
 	act := strings.ToLower(strings.TrimSpace(action))
 	if act == "" {
 		act = "read"
 	}
-	// Strictly read-only per P6-1 verification contract
 	if act != "read" && act != "list" && act != "get" && act != "search" {
 		return nil, fmt.Errorf("CONTRACT_VIOLATION: enterprise connector '%s' permits read-only operations (got '%s')", prov, action)
 	}
-
-	switch prov {
-	case "github":
-		return map[string]interface{}{
-			"provider":       "github",
-			"mode":           "READ_ONLY_CONTRACT",
-			"resource":       resourceRef,
-			"untrusted_data": true,
-			"items": []map[string]interface{}{
-				{"id": "pr-412", "title": "feat(cni): enforce SR-IOV VF bounds in pkg/cni", "state": "merged", "sha": "9f32b8c"},
-				{"id": "pr-419", "title": "feat(telemetry): add Metal3 node utilization stream", "state": "open", "sha": "2e81a4d"},
-			},
-		}, nil
-	case "jira":
-		return map[string]interface{}{
-			"provider":       "jira",
-			"mode":           "READ_ONLY_CONTRACT",
-			"resource":       resourceRef,
-			"untrusted_data": true,
-			"items": []map[string]interface{}{
-				{"key": "INFRA-804", "summary": "Verify K8s v1.35 DRA + RoCEv2 upgrade across SuperPod", "status": "In Progress"},
-				{"key": "SEC-219", "summary": "Audit SHA-256 PlanHash expiration on approval queue", "status": "Done"},
-			},
-		}, nil
-	case "confluence":
-		return map[string]interface{}{
-			"provider":       "confluence",
-			"mode":           "READ_ONLY_CONTRACT",
-			"resource":       resourceRef,
-			"untrusted_data": true,
-			"items": []map[string]interface{}{
-				{"page_id": "conf-991", "title": "Zero-Trust BareMetal Provisioning SOP", "space": "INFRA-OPS"},
-			},
-		}, nil
-	default:
-		return nil, fmt.Errorf("unsupported enterprise connector '%s' (supported: github, jira, confluence)", provider)
+	var endpoints map[string]string
+	if raw := strings.TrimSpace(os.Getenv("ENTERPRISE_CONNECTOR_ENDPOINTS")); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &endpoints)
 	}
+	endpoint := strings.TrimSpace(endpoints[prov])
+	if endpoint == "" {
+		return nil, fmt.Errorf("CONNECTOR_NOT_CONFIGURED: no endpoint for enterprise connector '%s'", prov)
+	}
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("CONNECTOR_ENDPOINT_INVALID: %v", err)
+	}
+	query := target.Query()
+	query.Set("action", act)
+	query.Set("resource", resourceRef)
+	target.RawQuery = query.Encode()
+	request, _ := http.NewRequest(http.MethodGet, target.String(), nil)
+	request.Header.Set("Accept", "application/json")
+	if token := strings.TrimSpace(os.Getenv("ENTERPRISE_CONNECTOR_TOKEN")); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("CONNECTOR_TRANSPORT_ERROR: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 300 {
+		return nil, fmt.Errorf("CONNECTOR_HTTP_ERROR: %d", response.StatusCode)
+	}
+	var document map[string]interface{}
+	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
+		return nil, fmt.Errorf("CONNECTOR_RESPONSE_INVALID: %v", err)
+	}
+	return map[string]interface{}{
+		"provider":       prov,
+		"mode":           "READ_ONLY_CONTRACT",
+		"resource":       resourceRef,
+		"untrusted_data": true,
+		"result":         document,
+	}, nil
 }

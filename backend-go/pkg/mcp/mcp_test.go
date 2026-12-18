@@ -1,6 +1,10 @@
 package mcp
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -52,8 +56,58 @@ func TestMCPSandboxSkillsRAGAndEnterpriseReadOnly(t *testing.T) {
 	if _, err := reg.QueryEnterpriseConnector("github", "write", "repo/main"); err == nil {
 		t.Fatalf("expected write action to be rejected on read-only enterprise connector")
 	}
+	if _, err := reg.QueryEnterpriseConnector("github", "read", "ai-agent-studio"); err == nil {
+		t.Fatalf("expected unconfigured connector to fail closed instead of returning sample data")
+	}
+	connector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("action") != "read" {
+			t.Errorf("expected read action, got %s", r.URL.Query().Get("action"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": []map[string]interface{}{{"id": "pr-412", "state": "merged"}}})
+	}))
+	defer connector.Close()
+	t.Setenv("ENTERPRISE_CONNECTOR_ENDPOINTS", `{"github":"`+connector.URL+`"}`)
 	ghRes, err := reg.QueryEnterpriseConnector("github", "read", "ai-agent-studio")
-	if err != nil || ghRes["mode"] != "READ_ONLY_CONTRACT" {
+	if err != nil || ghRes["mode"] != "READ_ONLY_CONTRACT" || ghRes["untrusted_data"] != true {
 		t.Fatalf("expected read-only github response, got %v err=%v", ghRes, err)
+	}
+}
+
+func TestInvokeToolFailsClosedWithoutEndpoint(t *testing.T) {
+	os.Unsetenv("MCP_SERVER_ENDPOINTS")
+	os.Unsetenv("MCP_MCP_K8S_CLUSTER_API_ENDPOINT")
+	registry := NewRegistry()
+	if _, err := registry.InvokeTool("mcp_k8s_cluster_api", "capi_list_machine_conditions", map[string]interface{}{"namespace": "default"}, []string{"*"}); err == nil {
+		t.Fatal("expected unconfigured MCP server to be rejected")
+	}
+}
+
+func TestInvokeToolCallsConfiguredJSONRPCTransport(t *testing.T) {
+	var received map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&received)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      received["id"],
+			"result":  map[string]interface{}{"content": []map[string]interface{}{{"type": "text", "text": "pod-a Running"}}},
+		})
+	}))
+	defer server.Close()
+	t.Setenv("MCP_SERVER_ENDPOINTS", `{"mcp_k8s_cluster_api":"`+server.URL+`"}`)
+
+	registry := NewRegistry()
+	result, err := registry.InvokeTool("mcp_k8s_cluster_api", "capi_list_machine_conditions", map[string]interface{}{"namespace": "default"}, []string{"*"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if received["method"] != "tools/call" {
+		t.Fatalf("expected tools/call, got %v", received["method"])
+	}
+	params, _ := received["params"].(map[string]interface{})
+	if params["name"] != "capi_list_machine_conditions" {
+		t.Fatalf("expected k8s_list_pods, got %v", params["name"])
+	}
+	if result["untrusted_output"] != true {
+		t.Fatal("MCP output must remain untrusted")
 	}
 }
