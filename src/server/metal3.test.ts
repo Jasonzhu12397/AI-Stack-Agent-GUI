@@ -1826,3 +1826,92 @@ test('Metal3 Site LLD: reject CIDR and gateway on OVS-DPDK', () => {
     globalMetal3Engine.resetSiteNetworkLld();
   }
 });
+
+test('Data fabrics are independent: OVS-DPDK can be enabled without RoCEv2', () => {
+  try {
+    const imported = globalMetal3Engine.importSiteNetworkLld({
+      site_name: 'dpdk-only-test',
+      planes: {
+        external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'], driver_binding: 'kernel' },
+        ovs_dpdk: {
+          enabled: true,
+          interfaces: ['ens5f0'],
+          pci_addresses: ['0000:05:00.0'],
+          driver_binding: 'vfio-pci',
+          service_interface: 'bond-data',
+          ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5' },
+        },
+        roce_v2: { enabled: false, interfaces: [], pci_addresses: [] },
+      },
+    });
+    assert.equal(imported.planes.ovs_dpdk.enabled, true);
+    assert.equal(imported.planes.ovs_dpdk.service_interface, 'bond-data');
+    assert.equal(imported.planes.roce_v2.enabled, false);
+    assert.deepEqual(imported.planes.roce_v2.interfaces, []);
+  } finally {
+    globalMetal3Engine.resetSiteNetworkLld();
+  }
+});
+
+test('Data fabrics are independent: RoCEv2 can be enabled without OVS-DPDK', () => {
+  try {
+    const imported = globalMetal3Engine.importSiteNetworkLld({
+      site_name: 'roce-only-test',
+      planes: {
+        external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'], driver_binding: 'kernel' },
+        ovs_dpdk: { enabled: false, interfaces: [], pci_addresses: [] },
+        roce_v2: {
+          enabled: true,
+          interfaces: ['ens6f0'],
+          pci_addresses: ['0000:06:00.0'],
+          driver_binding: 'mlx5_core',
+          rdma: { transport: 'RoCEv2', gid_index: 3, pfc_enabled: true, pfc_priority: 3, ecn_enabled: true },
+        },
+      },
+    });
+    assert.equal(imported.planes.ovs_dpdk.enabled, false);
+    assert.equal(imported.planes.roce_v2.enabled, true);
+    assert.equal(imported.planes.roce_v2.driver_binding, 'mlx5_core');
+  } finally {
+    globalMetal3Engine.resetSiteNetworkLld();
+  }
+});
+
+test('OVS-DPDK service_interface must stay on bond-data', () => {
+  assert.throws(
+    () => globalMetal3Engine.importSiteNetworkLld({
+      site_name: 'dpdk-service-iface-test',
+      planes: {
+        external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'], driver_binding: 'kernel' },
+        ovs_dpdk: {
+          enabled: true,
+          interfaces: ['ens5f0'],
+          pci_addresses: ['0000:05:00.0'],
+          driver_binding: 'vfio-pci',
+          service_interface: 'bond-dpdk',
+          ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5' },
+        },
+        roce_v2: { enabled: false, interfaces: [], pci_addresses: [] },
+      },
+    }),
+    /service_interface must be 'bond-data'/,
+  );
+  globalMetal3Engine.resetSiteNetworkLld();
+});
+
+test('Provisioning stays on eth0.101 and is not tied to bond-control', () => {
+  try {
+    const imported = globalMetal3Engine.importSiteNetworkLld({
+      site_name: 'provisioning-test',
+      planes: {
+        external_data: { interfaces: ['ens4f0'], pci_addresses: ['0000:04:00.0'], driver_binding: 'kernel' },
+        pxe_provisioning: { vlan_id: 101, cidr: '172.22.0.0/24', interfaces: ['eth0.101'] },
+      },
+    });
+    assert.deepEqual(imported.planes.pxe_provisioning.interfaces, ['eth0.101']);
+    assert.equal(imported.planes.pxe_provisioning.vlan_id, 101);
+    assert.ok(!imported.planes.pxe_provisioning.interfaces.includes('bond-control'));
+  } finally {
+    globalMetal3Engine.resetSiteNetworkLld();
+  }
+});

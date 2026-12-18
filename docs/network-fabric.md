@@ -41,6 +41,7 @@ Mandatory bindings:
 - bond-dpdk must not carry ordinary Linux IP configuration, a default route or ordinary OVS traffic.
 - bond-roce must not fall back to bond-data.
 - When DPDK is disabled, its service-interface setting is not required; ordinary OVS remains on bond-data.
+- Ironic provisioning is outside this bond contract: PXE boot uses the `eth0.101` VLAN sub-interface and `pxe-br`, never `bond-control`. Management/control on `bond-control` and provisioning are separate planes.
 
 ## 3. Fixed Spine-Leaf address plan
 
@@ -65,7 +66,6 @@ Spine is the iBGP Route Reflector; Leaf and Border Leaf are Route Reflector Clie
 ## 4. Isolated routing domains
 
 Manage ASN, router ID, peers, prefix policy and address pools independently for:
-
 1. Switch fabric iBGP — Spine/Leaf/Border Leaf over the dedicated underlay and loopbacks.
 2. Calico iBGP — Kubernetes node routing.
 3. Workload eBGP — MetalLB/FRR-K8s workers to Border Leaf.

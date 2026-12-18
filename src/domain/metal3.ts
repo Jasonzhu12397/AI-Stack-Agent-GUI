@@ -264,6 +264,8 @@ export type SiteNetworkPlaneKey =
 
 export interface NetworkPlaneLLD {
   id: SiteNetworkPlaneKey;
+  enabled?: boolean;
+  service_interface?: string;
   name: string;
   name_zh: string;
   vlan_id: number;
@@ -834,9 +836,9 @@ export function createDefaultSiteNetworkLLD(): SiteNetworkLLD {
         purpose: 'Cluster API, Kube-Apiserver, etcd Raft heartbeats & chronyd NTP hierarchy',
         purpose_zh: '承载 kube-apiserver、etcd 仲裁、Cluster API Pivot 与节点 chronyd NTP 同步',
       },
-      external_data: { id: 'external_data', name: 'External Workload Data Network', name_zh: '普通业务数据平面', vlan_id: 200, cidr: '10.250.0.0/16', gateway: '10.250.0.1', mtu: 9000, interfaces: ['ens1f0', 'ens1f1'], driver_binding: 'kernel', bandwidth: 'Dedicated workload data uplink', purpose: 'Regular workload, service and tenant data traffic; separate from OVS-DPDK and RDMA fabrics', purpose_zh: '承载普通业务、服务和租户数据流量，与 OVS-DPDK、RoCEv2 专网使用独立物理网卡' },
-      ovs_dpdk: { id: 'ovs_dpdk', name: 'OVS-DPDK Userspace Switching Fabric', name_zh: 'OVS-DPDK 用户态高速交换平面', vlan_id: 202, cidr: '', gateway: '', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'vfio-pci', ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5', vlan_id: 202, mtu: 9000 }, bandwidth: 'Dedicated DPDK NIC ports', purpose: 'Dedicated NICs bound to vfio-pci for OVS-DPDK userspace datapath; not shared with kernel or RDMA ports', purpose_zh: '独立网卡绑定 vfio-pci，由 OVS-DPDK 用户态转发使用，不与普通业务网或 RoCE 网卡复用' },
-      roce_v2: { id: 'roce_v2', name: 'RoCEv2 RDMA High-Speed Fabric', name_zh: 'RoCEv2 RDMA GPU 高速专网', vlan_id: 203, cidr: '10.253.0.0/24', gateway: '10.253.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'mlx5_core', rdma: { transport: 'RoCEv2', gid_index: 3, pfc_enabled: true, pfc_priority: 3, ecn_enabled: true }, bandwidth: 'Dedicated lossless RDMA fabric', purpose: 'Dedicated mlx5 RDMA ports for GPU Direct and east-west RoCEv2 traffic with PFC/ECN', purpose_zh: '独立 mlx5 RDMA 网卡承载 GPU Direct 与 RoCEv2 东西向流量，配置 PFC/ECN' },
+      external_data: { enabled: true, id: 'external_data', name: 'External Workload Data Network', name_zh: '普通业务数据平面', vlan_id: 200, cidr: '10.250.0.0/16', gateway: '10.250.0.1', mtu: 9000, interfaces: ['ens1f0', 'ens1f1'], driver_binding: 'kernel', bandwidth: 'Dedicated workload data uplink', purpose: 'Regular workload, service and tenant data traffic; separate from OVS-DPDK and RDMA fabrics', purpose_zh: '承载普通业务、服务和租户数据流量，与 OVS-DPDK、RoCEv2 专网使用独立物理网卡' },
+      ovs_dpdk: { enabled: false, service_interface: 'bond-data', id: 'ovs_dpdk', name: 'OVS-DPDK Userspace Switching Fabric', name_zh: 'OVS-DPDK 用户态高速交换平面', vlan_id: 202, cidr: '', gateway: '', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'vfio-pci', ovs_dpdk: { bridge_name: 'br-dpdk', hugepages_1g: 4, cpu_cores: '2-5', vlan_id: 202, mtu: 9000 }, bandwidth: 'Dedicated DPDK NIC ports', purpose: 'Dedicated NICs bound to vfio-pci for OVS-DPDK userspace datapath; not shared with kernel or RDMA ports', purpose_zh: '独立网卡绑定 vfio-pci，由 OVS-DPDK 用户态转发使用，不与普通业务网或 RoCE 网卡复用' },
+      roce_v2: { enabled: false, id: 'roce_v2', name: 'RoCEv2 RDMA High-Speed Fabric', name_zh: 'RoCEv2 RDMA GPU 高速专网', vlan_id: 203, cidr: '10.253.0.0/24', gateway: '10.253.0.1', mtu: 9000, interfaces: [], pci_addresses: [], driver_binding: 'mlx5_core', rdma: { transport: 'RoCEv2', gid_index: 3, pfc_enabled: true, pfc_priority: 3, ecn_enabled: true }, bandwidth: 'Dedicated lossless RDMA fabric', purpose: 'Dedicated mlx5 RDMA ports for GPU Direct and east-west RoCEv2 traffic with PFC/ECN', purpose_zh: '独立 mlx5 RDMA 网卡承载 GPU Direct 与 RoCEv2 东西向流量，配置 PFC/ECN' },
       rook_ceph_external: {
         id: 'rook_ceph_external',
         name: 'Rook-Ceph Storage External (Public / CSI) Network',
@@ -2153,6 +2155,8 @@ export class Metal3Engine {
         }
         nextPlanes[key].mtu = mtu;
       }
+      if (override.enabled !== undefined) nextPlanes[key].enabled = Boolean(override.enabled);
+      if (override.service_interface !== undefined) nextPlanes[key].service_interface = String(override.service_interface).trim() || undefined;
       if (Array.isArray(override.interfaces)) nextPlanes[key].interfaces = override.interfaces.map((i: string) => String(i).trim()).filter(Boolean);
       if (Array.isArray(override.pci_addresses)) nextPlanes[key].pci_addresses = override.pci_addresses.map((i: string) => String(i).trim().toLowerCase()).filter(Boolean);
       if (override.driver_binding !== undefined) nextPlanes[key].driver_binding = override.driver_binding;
@@ -2161,17 +2165,41 @@ export class Metal3Engine {
     }
 
     const fabricKeys: SiteNetworkPlaneKey[] = ['external_data', 'ovs_dpdk', 'roce_v2'];
-    const fabricConfigured = fabricKeys.slice(1).some((key) => nextPlanes[key].interfaces.length > 0 || (nextPlanes[key].pci_addresses || []).length > 0);
-    if (fabricConfigured) {
-      const assignedInterfaces = new Map<string, SiteNetworkPlaneKey>();
-      const assignedPci = new Map<string, SiteNetworkPlaneKey>();
-      for (const key of fabricKeys) {
-        const plane = nextPlanes[key];
-        if (!plane.interfaces.length || !(plane.pci_addresses || []).length) throw new Error(`Fabric split requires interface names and PCI BDFs for '${key}'.`);
-        for (const iface of plane.interfaces) { const normalized = iface.trim().toLowerCase(); const owner = assignedInterfaces.get(normalized); if (owner) throw new Error(`Physical interface '${iface}' is assigned to both '${owner}' and '${key}'.`); assignedInterfaces.set(normalized, key); }
-        for (const bdf of plane.pci_addresses || []) { const normalized = bdf.trim().toLowerCase(); if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`); const owner = assignedPci.get(normalized); if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`); assignedPci.set(normalized, key); }
+    const isFabricEnabled = (key: SiteNetworkPlaneKey): boolean => {
+      const plane = nextPlanes[key];
+      if (key === 'external_data') return true;
+      if (plane.enabled === false) return false;
+      return plane.enabled === true || plane.interfaces.length > 0 || (plane.pci_addresses || []).length > 0;
+    };
+    const enabledFabricKeys = fabricKeys.filter(isFabricEnabled);
+    if (!enabledFabricKeys.includes('external_data')) throw new Error("Business data plane 'external_data' cannot be disabled.");
+    const assignedInterfaces = new Map<string, SiteNetworkPlaneKey>();
+    const assignedPci = new Map<string, SiteNetworkPlaneKey>();
+    for (const key of enabledFabricKeys) {
+      const plane = nextPlanes[key];
+      if (!plane.interfaces.length || !(plane.pci_addresses || []).length) {
+        throw new Error(`Plane '${key}' is enabled and requires interface names and PCI BDFs.`);
       }
+      for (const iface of plane.interfaces) {
+        const normalized = iface.trim().toLowerCase();
+        const owner = assignedInterfaces.get(normalized);
+        if (owner) throw new Error(`Physical interface '${iface}' is assigned to both '${owner}' and '${key}'.`);
+        assignedInterfaces.set(normalized, key);
+      }
+      for (const bdf of plane.pci_addresses || []) {
+        const normalized = bdf.trim().toLowerCase();
+        if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`);
+        const owner = assignedPci.get(normalized);
+        if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`);
+        assignedPci.set(normalized, key);
+      }
+    }
+    if (isFabricEnabled('ovs_dpdk')) {
       if (nextPlanes.ovs_dpdk.driver_binding !== 'vfio-pci') throw new Error('OVS-DPDK interfaces must use vfio-pci driver binding.');
+      if (nextPlanes.ovs_dpdk.cidr.trim() || nextPlanes.ovs_dpdk.gateway.trim()) throw new Error('OVS-DPDK is an L2-only fabric and cannot define a CIDR or gateway.');
+      if (nextPlanes.ovs_dpdk.service_interface !== 'bond-data') throw new Error("OVS-DPDK service_interface must be 'bond-data'; DPDK NICs are never reused for services.");
+    }
+    if (isFabricEnabled('roce_v2')) {
       if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
     }
     // Reject overlapping CIDRs between distinct network planes

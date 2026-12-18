@@ -640,10 +640,10 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
     for role in ("control", "data", "storage-internal", "storage-external", "ovs-dpdk", "roce-v2"):
         if sum(1 for network in networks if network["role"] == role) > 1:
             raise InfraNetworkError("INFRA_NETWORK_ROLE_DUPLICATE")
+    # Each data fabric is independent: business data always exists, while the
+    # OVS-DPDK and RoCEv2 planes are optional and only validated when declared.
     fabric_roles = {"data", "ovs-dpdk", "roce-v2"}
     if roles.intersection({"ovs-dpdk", "roce-v2"}):
-        if not fabric_roles.issubset(roles):
-            raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_ROLES_REQUIRED")
         claimed_interfaces: dict[str, str] = {}
         claimed_pci: dict[str, str] = {}
         for network in networks:
@@ -656,7 +656,11 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
             )
             if network.get("interface"):
                 ports.append(network["interface"])
-            if not ports or not network["pci_addresses"]:
+            if not ports:
+                raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_BINDING_REQUIRED")
+            # The business data plane stays on Linux/OVS and needs no VFIO BDF;
+            # only the DPDK and RoCEv2 planes must name their PCI devices.
+            if network["role"] != "data" and not network["pci_addresses"]:
                 raise InfraNetworkError("INFRA_NETWORK_THREE_FABRIC_BINDING_REQUIRED")
             for port in ports:
                 key = port.lower()
