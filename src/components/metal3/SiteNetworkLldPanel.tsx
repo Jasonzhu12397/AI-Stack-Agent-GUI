@@ -493,207 +493,119 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     );
   };
 
-  const renderFabricCard = (key: SiteNetworkPlaneKey) => {
+  const renderPlaneRow = (key: SiteNetworkPlaneKey) => {
     const plane = active?.planes?.[key];
     const draft = planeDrafts[key];
     if (!plane || !draft) return null;
-    const meta = FABRIC_META[key];
-    const disabledL3 = key === 'ovs_dpdk';
+    const isDpdk = key === 'ovs_dpdk';
+    const isRoce = key === 'roce_v2';
+    const isIndependentDataPlane = FABRIC_KEYS.includes(key);
+    const duplicateNic = splitList(draft.interfaces).filter((nic) => duplicateInterfaces.has(nic.toLowerCase()));
+    const duplicateBdf = splitList(draft.pci_addresses).filter((pci) => duplicatePci.has(pci.toLowerCase()));
+    const name = zh ? plane.name_zh : plane.name;
     return (
-      <div key={key} className={`rounded-xl border ${meta.accent} bg-white p-4 space-y-3`}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-start gap-2">
-            <span className={`mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-lg border ${meta.chip}`}>
-              {meta.icon}
-            </span>
-            <div>
-              <div className="text-sm font-bold text-slate-900">{t(meta.zh, meta.en)}</div>
-              <div className="font-mono text-[10px] text-slate-500">
-                {key} · {meta.driver}
+      <React.Fragment key={key}>
+        <tr className="border-t border-slate-100 align-top">
+          <td className="min-w-44 px-3 py-3">
+            <div className="text-xs font-semibold text-slate-900">{name}</div>
+            <div className="mt-1 font-mono text-[10px] text-slate-500">{key}</div>
+            {isIndependentDataPlane && (
+              <div className="mt-1 text-[10px] font-semibold text-[#3B5F82]">
+                {key === 'external_data' ? 'bond-data · kernel' : key === 'ovs_dpdk' ? 'bond-dpdk · vfio-pci' : 'bond-roce · mlx5_core'}
               </div>
-            </div>
-          </div>
-          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.chip}`}>
-            {t('独立网卡', 'Dedicated NIC')}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              {key === 'ovs_dpdk' ? t('OVS Port VLAN Tag', 'OVS Port VLAN Tag') : 'VLAN ID'}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={4094}
-              value={draft.vlan_id}
+            )}
+          </td>
+          <td className="w-24 px-2 py-3">
+            <input type="number" min={1} max={4094} value={draft.vlan_id}
               onChange={(e) => updateDraft(key, { vlan_id: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">MTU</span>
-            <input
-              type="number"
-              min={576}
-              max={9216}
-              value={draft.mtu}
-              onChange={(e) => updateDraft(key, { mtu: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Subnet CIDR</span>
-            <input
-              type="text"
-              value={disabledL3 ? '' : draft.cidr}
-              disabled={disabledL3}
-              placeholder={disabledL3 ? t('纯 L2，不配 Linux IP', 'L2 only, no Linux IP') : '10.250.0.0/16'}
+              aria-label={`${key} VLAN ID`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs" />
+          </td>
+          <td className="min-w-36 px-2 py-3">
+            <input type="text" value={isDpdk ? '' : draft.cidr} disabled={isDpdk}
+              placeholder={isDpdk ? t('L2，不配置 IP', 'L2 only') : '10.x.x.0/24'}
               onChange={(e) => updateDraft(key, { cidr: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Gateway</span>
-            <input
-              type="text"
-              value={disabledL3 ? '' : draft.gateway}
-              disabled={disabledL3}
-              placeholder={disabledL3 ? t('不使用', 'Not used') : '10.250.0.1'}
+              aria-label={`${key} subnet CIDR`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs disabled:bg-slate-50 disabled:text-slate-400" />
+          </td>
+          <td className="min-w-32 px-2 py-3">
+            <input type="text" value={isDpdk ? '' : draft.gateway} disabled={isDpdk}
+              placeholder={isDpdk ? t('不使用', 'Not used') : '10.x.x.1'}
               onChange={(e) => updateDraft(key, { gateway: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
-            />
-          </label>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2">
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              {t('物理网卡 / 绑定接口', 'Physical NIC / Bond Interface')}
-            </span>
-            <input
-              type="text"
-              value={draft.interfaces}
-              placeholder={key === 'ovs_dpdk' ? 'ens5f0' : 'bond0.200'}
+              aria-label={`${key} gateway`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs disabled:bg-slate-50 disabled:text-slate-400" />
+          </td>
+          <td className="w-24 px-2 py-3">
+            <input type="number" min={576} max={9216} value={draft.mtu}
+              onChange={(e) => updateDraft(key, { mtu: e.target.value })}
+              aria-label={`${key} MTU`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs" />
+          </td>
+          <td className="min-w-40 px-2 py-3">
+            <input type="text" value={draft.interfaces}
+              placeholder={key === 'external_data' ? 'bond-data' : isDpdk ? 'bond-dpdk' : isRoce ? 'bond-roce' : 'interface / bond'}
               onChange={(e) => updateDraft(key, { interfaces: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">PCI BDF</span>
-            <input
-              type="text"
-              value={draft.pci_addresses}
+              aria-label={`${key} physical NIC or bond`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs" />
+          </td>
+          <td className="min-w-36 px-2 py-3">
+            <input type="text" value={draft.pci_addresses}
               placeholder="0000:05:00.0"
               onChange={(e) => updateDraft(key, { pci_addresses: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-[#00A971] focus:outline-none"
-            />
-          </label>
-        </div>
-
-        {key === 'external_data' && (
-          <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
-            {t(
-              '普通 IP/VLAN 业务流量走内核 netdevice；禁止与 DPDK、RoCEv2 复用同一块网卡。',
-              'Runs on the kernel netdevice for regular IP/VLAN traffic. Never share a NIC with DPDK or RoCEv2.',
+              aria-label={`${key} PCI BDF`}
+              className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs" />
+            {(duplicateNic.length > 0 || duplicateBdf.length > 0) && (
+              <div className="mt-1 text-[10px] text-rose-700">
+                {t('重复占用：', 'Duplicate: ')}{[...duplicateNic, ...duplicateBdf].join(', ')}
+              </div>
             )}
-          </p>
-        )}
-
-        {key === 'ovs_dpdk' && (
-          <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800">
-              <Cpu className="h-3.5 w-3.5" />
-              {t('OVS-DPDK 主机参数', 'OVS-DPDK Host Settings')}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                type="text"
-                value={draft.ovs_bridge_name}
-                onChange={(e) => updateDraft(key, { ovs_bridge_name: e.target.value })}
-                placeholder="br-dpdk"
-                aria-label="OVS-DPDK bridge name"
-                className="w-full rounded-md border border-indigo-200 bg-white px-2 py-1 font-mono text-xs"
-              />
-              <input
-                type="number"
-                min={1}
-                value={draft.ovs_hugepages_1g}
-                onChange={(e) => updateDraft(key, { ovs_hugepages_1g: e.target.value })}
-                placeholder={t('1G HugePages 数量', '1G HugePages count')}
-                aria-label="1G hugepages"
-                className="w-full rounded-md border border-indigo-200 bg-white px-2 py-1 font-mono text-xs"
-              />
-              <input
-                type="text"
-                value={draft.ovs_cpu_cores}
-                onChange={(e) => updateDraft(key, { ovs_cpu_cores: e.target.value })}
-                placeholder={t('PMD 核心，如 2-5', 'PMD cores, e.g. 2-5')}
-                aria-label="OVS-DPDK CPU cores"
-                className="w-full rounded-md border border-indigo-200 bg-white px-2 py-1 font-mono text-xs"
-              />
-            </div>
-            <p className="text-[10px] text-indigo-700">
-              {t(
-                '需要 IOMMU Group 独占、1GiB HugePages 已挂载；OVS 初始化后如返回 restart_required，部署门禁保持关闭。',
-                'Requires an exclusive IOMMU group and mounted 1GiB hugepages. A restart_required result keeps the deployment gate closed.',
+          </td>
+        </tr>
+        {(isDpdk || isRoce) && (
+          <tr className="border-t border-slate-100 bg-slate-50/70">
+            <td colSpan={7} className="px-3 py-2">
+              {isDpdk ? (
+                <div className="flex flex-wrap items-end gap-3">
+                  <span className="text-[10px] font-semibold text-indigo-700">OVS-DPDK</span>
+                  <label className="text-[10px] text-slate-600">{t('Bridge', 'Bridge')}
+                    <input value={draft.ovs_bridge_name} onChange={(e) => updateDraft(key, { ovs_bridge_name: e.target.value })}
+                      className="ml-2 w-28 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
+                  </label>
+                  <label className="text-[10px] text-slate-600">1G HugePages
+                    <input type="number" min={1} value={draft.ovs_hugepages_1g}
+                      onChange={(e) => updateDraft(key, { ovs_hugepages_1g: e.target.value })}
+                      className="ml-2 w-20 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
+                  </label>
+                  <label className="text-[10px] text-slate-600">PMD CPU
+                    <input value={draft.ovs_cpu_cores} onChange={(e) => updateDraft(key, { ovs_cpu_cores: e.target.value })}
+                      placeholder="2-5" className="ml-2 w-24 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
+                  </label>
+                  <span className="text-[10px] text-slate-500">{t('服务流量固定走 bond-data；DPDK 专网不承载 K8s Service。', 'Service traffic stays on bond-data; DPDK does not carry Kubernetes services.')}</span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-end gap-3">
+                  <span className="text-[10px] font-semibold text-emerald-700">RoCEv2</span>
+                  <label className="text-[10px] text-slate-600">GID Index
+                    <input type="number" min={0} max={255} value={draft.rdma_gid_index}
+                      onChange={(e) => updateDraft(key, { rdma_gid_index: e.target.value })}
+                      className="ml-2 w-20 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
+                  </label>
+                  <label className="text-[10px] text-slate-600">PFC Priority
+                    <input type="number" min={0} max={7} value={draft.rdma_pfc_priority}
+                      onChange={(e) => updateDraft(key, { rdma_pfc_priority: e.target.value })}
+                      className="ml-2 w-20 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
+                  </label>
+                  <span className="text-[10px] text-slate-500">{t('独立 RDMA 专网，要求 PFC/ECN；禁止绑定 vfio-pci。', 'Dedicated RDMA plane with PFC/ECN; never bind to vfio-pci.')}</span>
+                </div>
               )}
-            </p>
-          </div>
+            </td>
+          </tr>
         )}
-
-        {key === 'roce_v2' && (
-          <div className="space-y-2 rounded-lg border border-emerald-100 bg-emerald-50/40 p-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
-              <Layers className="h-3.5 w-3.5" />
-              {t('RoCEv2 参数', 'RoCEv2 Settings')}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">GID Index</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={255}
-                  value={draft.rdma_gid_index}
-                  onChange={(e) => updateDraft(key, { rdma_gid_index: e.target.value })}
-                  aria-label="RoCEv2 GID index"
-                  className="w-full rounded-md border border-emerald-200 bg-white px-2 py-1 font-mono text-xs"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">PFC Priority</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={7}
-                  value={draft.rdma_pfc_priority}
-                  onChange={(e) => updateDraft(key, { rdma_pfc_priority: e.target.value })}
-                  aria-label="RoCEv2 PFC priority"
-                  className="w-full rounded-md border border-emerald-200 bg-white px-2 py-1 font-mono text-xs"
-                />
-              </label>
-            </div>
-            <p className="text-[10px] text-emerald-700">
-              {t(
-                '要求 RDMA Link ACTIVE、PFC/ECN 开启，并提供交换机侧签名证明；RoCE 网卡不得绑定 vfio-pci。',
-                'Requires an ACTIVE RDMA link, PFC/ECN enabled and a signed switch attestation. Never bind RoCE NICs to vfio-pci.',
-              )}
-            </p>
-          </div>
-        )}
-
-        {renderDuplicateWarning(draft)}
-      </div>
+      </React.Fragment>
     );
   };
 
-  const renderSupportRow = (key: SiteNetworkPlaneKey) => {
-    const plane = active?.planes?.[key];
-    const draft = planeDrafts[key];
-    if (!plane || !draft) return null;
-    return (
+  return (
       <div
         key={key}
         className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-12 md:items-end"
@@ -984,50 +896,40 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
           </div>
         </section>
 
-        {/* 2. Three fabrics */}
+        {/* 2. Unified network plane matrix */}
         <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#3B5F82] text-[11px] font-bold text-white">
-                2
-              </span>
-              <div>
-                <div className="text-sm font-semibold text-slate-900">{t('三个独立数据平面', 'Three Isolated Data Fabrics')}</div>
-                <div className="text-[11px] text-slate-500">
-                  {t('每块物理网卡只能归属一个平面；重复占用会在保存和部署前被拒绝。', 'Each NIC belongs to exactly one fabric; reuse is rejected before save and deploy.')}
-                </div>
-              </div>
-            </div>
-            <span
-              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                fabricReadyCount === 3
-                  ? 'border-emerald-200 bg-emerald-50 text-[#00875A]'
-                  : 'border-amber-200 bg-amber-50 text-amber-700'
-              }`}
-            >
-              {t(`${fabricReadyCount}/3 已绑定独立网卡与 BDF`, `${fabricReadyCount}/3 fabrics bound`)}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">{FABRIC_KEYS.map(renderFabricCard)}</div>
-        </section>
-
-        {/* 3. Support planes */}
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#3B5F82] text-[11px] font-bold text-white">
-              3
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-sm font-semibold text-slate-900">{t('控制面、装机与存储平面', 'Control, Provisioning & Storage Planes')}</div>
+              <div className="text-sm font-semibold text-slate-900">{t('网络平面配置（6 类网络，数据面独立拆分）', 'Network Plane Matrix (6 network classes, isolated data planes)')}</div>
               <div className="text-[11px] text-slate-500">
-                {t(
-                  'K8s Init 是控制面专网；物理 Metal3 路径不在 EPH 或 Target 上创建 pxe-br，PXE 使用 VLAN 子接口。',
-                  'K8s Init is the control-plane network. Physical Metal3 does not create pxe-br on EPH or Target; PXE uses VLAN sub-interfaces.',
-                )}
+                {t('每块物理网卡 / PCI BDF 只能归属一个平面；普通业务、OVS-DPDK、RoCEv2 分别绑定独立网卡。重复占用在保存和部署前均会被拒绝。', 'Each NIC / PCI BDF belongs to one plane only. Workload, OVS-DPDK and RoCEv2 use separate NICs; duplicates are rejected before save and deploy.')}
               </div>
             </div>
+            <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+              fabricReadyCount === 3 ? 'border-emerald-200 bg-emerald-50 text-[#00875A]' : 'border-amber-200 bg-amber-50 text-amber-700'
+            }`}>
+              {t(`${fabricReadyCount}/3 个数据平面已绑定独立网卡与 BDF`, `${fabricReadyCount}/3 data planes bound`)}
+            </span>
           </div>
-          <div className="space-y-2">{SUPPORT_KEYS.map(renderSupportRow)}</div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[1120px] border-collapse text-left">
+              <thead className="bg-slate-50">
+                <tr className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  <th className="px-3 py-2">{t('网络平面', 'Network Plane')}</th>
+                  <th className="px-2 py-2">VLAN ID</th>
+                  <th className="px-2 py-2">Subnet CIDR</th>
+                  <th className="px-2 py-2">Gateway</th>
+                  <th className="px-2 py-2">MTU</th>
+                  <th className="px-2 py-2">{t('物理网卡 / 绑定接口', 'Physical NIC / Bond')}</th>
+                  <th className="px-2 py-2">PCI BDF</th>
+                </tr>
+              </thead>
+              <tbody>{PLANE_ORDER.map(renderPlaneRow)}</tbody>
+            </table>
+          </div>
+          <p className="text-[10px] text-slate-500">
+            {t('OVS-DPDK 为独立 L2 高速平面，不配置 Linux CIDR / Gateway；其 Kubernetes Service 流量固定使用 bond-data。RoCEv2 使用独立 RDMA 网卡。', 'OVS-DPDK is an isolated L2 high-speed plane with no Linux CIDR / gateway; Kubernetes service traffic stays on bond-data. RoCEv2 uses a dedicated RDMA NIC.')}
+          </p>
         </section>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
