@@ -17,6 +17,51 @@ type FabricReconcileResult struct {
 	Applied  bool     `json:"applied"`
 }
 
+func reconcileOneDevice(ctx context.Context, store *fabriccfg.Store, record fabriccfg.DesiredConfig, target fabricexec.SwitchTarget, dryRun bool) FabricReconcileResult {
+	result := FabricReconcileResult{DeviceID: record.DeviceID}
+	readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	actual, readErr := fabricexec.ReadRunningConfig(readCtx, target)
+	cancel()
+	if readErr != nil {
+		result.Status = "READ_FAILED"
+		result.Error = readErr.Error()
+		_ = store.UpdateStatus(record.DeviceID, result.Status, result.Error)
+		return result
+	}
+	matched, missing := fabricexec.CompareRunningConfig(actual, record.Config)
+	result.Missing = missing
+	if matched {
+		result.Status = "IN_SYNC"
+		_ = store.UpdateStatus(record.DeviceID, result.Status, "")
+		return result
+	}
+	if dryRun {
+		result.Status = "DRIFT_DETECTED"
+		return result
+	}
+	applyCtx, applyCancel := context.WithTimeout(ctx, 60*time.Second)
+	applyResult := fabricexec.ApplyAndVerify(applyCtx, target, record.Config, false)
+	if applyResult.Status != "VERIFIED" {
+		previous := actual
+		rollbackCtx, rollbackCancel := context.WithTimeout(ctx, 60*time.Second)
+		rollbackStatus, rollbackErr := fabricexec.RollbackConfig(rollbackCtx, target, previous)
+		rollbackCancel()
+		result.Status = "DRIFT_SYNC_FAILED"
+		result.Error = applyResult.Error
+		if rollbackErr == nil {
+			result.Error += "; restored previous config (" + rollbackStatus + ")"
+		} else {
+			result.Error += "; rollback failed: " + rollbackErr.Error()
+		}
+	} else {
+		result.Status = "SYNCED"
+		result.Applied = true
+	}
+	applyCancel()
+	_ = store.UpdateStatus(record.DeviceID, result.Status, result.Error)
+	return result
+}
+
 func reconcileFabricConfigs(ctx context.Context, store *fabriccfg.Store, deviceIDs []string, dryRun bool) ([]FabricReconcileResult, error) {
 	records, err := store.List()
 	if err != nil {
@@ -32,54 +77,25 @@ func reconcileFabricConfigs(ctx context.Context, store *fabriccfg.Store, deviceI
 			continue
 		}
 		result := FabricReconcileResult{DeviceID: record.DeviceID}
+		leaseID, acquired, leaseErr := store.AcquireLease(record.DeviceID, 2*time.Minute)
+		if leaseErr != nil {
+			result.Status = "LEASE_ERROR"
+			result.Error = leaseErr.Error()
+			results = append(results, result)
+			continue
+		}
+		if !acquired {
+			result.Status = "LEASE_HELD"
+			result.Error = "another controller instance holds the reconciliation lease"
+			results = append(results, result)
+			continue
+		}
 		target := resolveSwitchTarget(fabricSwitchRequest{
 			ID: record.DeviceID, Host: record.Host, Port: record.Port, Vendor: record.Vendor,
 			Username: record.Username, HostKey: record.HostKeyFile, Insecure: record.Insecure,
 		})
-		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		actual, readErr := fabricexec.ReadRunningConfig(readCtx, target)
-		cancel()
-		if readErr != nil {
-			result.Status = "READ_FAILED"
-			result.Error = readErr.Error()
-			_ = store.UpdateStatus(record.DeviceID, result.Status, result.Error)
-			results = append(results, result)
-			continue
-		}
-		matched, missing := fabricexec.CompareRunningConfig(actual, record.Config)
-		result.Missing = missing
-		if matched {
-			result.Status = "IN_SYNC"
-			_ = store.UpdateStatus(record.DeviceID, result.Status, "")
-			results = append(results, result)
-			continue
-		}
-		if dryRun {
-			result.Status = "DRIFT_DETECTED"
-			results = append(results, result)
-			continue
-		}
-		applyCtx, applyCancel := context.WithTimeout(ctx, 60*time.Second)
-		applyResult := fabricexec.ApplyAndVerify(applyCtx, target, record.Config, false)
-		if applyResult.Status != "VERIFIED" {
-			// Desired state could not be enforced; restore the pre-change state.
-			previous := actual
-			rollbackCtx, rollbackCancel := context.WithTimeout(ctx, 60*time.Second)
-			rollbackStatus, rollbackErr := fabricexec.RollbackConfig(rollbackCtx, target, previous)
-			rollbackCancel()
-			result.Status = "DRIFT_SYNC_FAILED"
-			result.Error = applyResult.Error
-			if rollbackErr == nil {
-				result.Error += "; restored previous config (" + rollbackStatus + ")"
-			} else {
-				result.Error += "; rollback failed: " + rollbackErr.Error()
-			}
-		} else {
-			result.Status = "SYNCED"
-			result.Applied = true
-		}
-		applyCancel()
-		_ = store.UpdateStatus(record.DeviceID, result.Status, result.Error)
+		result = reconcileOneDevice(ctx, store, record, target, dryRun)
+		_ = store.ReleaseLease(record.DeviceID, leaseID)
 		results = append(results, result)
 	}
 	return results, nil

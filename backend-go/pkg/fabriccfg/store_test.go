@@ -3,6 +3,7 @@ package fabriccfg
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestFileStorePersistsDesiredConfigAndStatus(t *testing.T) {
@@ -53,5 +54,28 @@ func TestStoreRejectsEmptyConfig(t *testing.T) {
 	defer store.Close()
 	if _, err := store.Save(DesiredConfig{DeviceID: "leaf-1"}); err == nil {
 		t.Fatal("empty config must be rejected")
+	}
+}
+
+func TestLeaseIsExclusiveAndReleasable(t *testing.T) {
+	t.Setenv("FABRIC_DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	store, err := NewStore(filepath.Join(t.TempDir(), "desired.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lease, ok, err := store.AcquireLease("leaf-1", time.Minute)
+	if err != nil || !ok || lease == "" {
+		t.Fatalf("first lease failed: lease=%q ok=%v err=%v", lease, ok, err)
+	}
+	if _, ok, err := store.AcquireLease("leaf-1", time.Minute); err != nil || ok {
+		t.Fatalf("second lease must be denied: ok=%v err=%v", ok, err)
+	}
+	if err := store.ReleaseLease("leaf-1", lease); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.AcquireLease("leaf-1", time.Minute); err != nil || !ok {
+		t.Fatalf("lease was not released: ok=%v err=%v", ok, err)
 	}
 }

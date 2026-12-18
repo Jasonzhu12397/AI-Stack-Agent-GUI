@@ -5,7 +5,9 @@
 package fabriccfg
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -34,18 +36,33 @@ type DesiredConfig struct {
 	LastReconcileError string `json:"last_reconcile_error,omitempty"`
 }
 
+type leaseRecord struct {
+	LeaseID   string
+	ExpiresAt time.Time
+}
+
 type Store struct {
-	mu       sync.Mutex
-	db       *sql.DB
-	filePath string
-	records  map[string]DesiredConfig
+	mu         sync.Mutex
+	db         *sql.DB
+	filePath   string
+	records    map[string]DesiredConfig
+	leases     map[string]leaseRecord
+	instanceID string
 }
 
 func NewStore(filePath string) (*Store, error) {
 	if filePath == "" {
 		filePath = filepath.Join(".data", "fabric-desired-configs.json")
 	}
-	s := &Store{filePath: filePath, records: map[string]DesiredConfig{}}
+	hostname, _ := os.Hostname()
+	buf := make([]byte, 6)
+	_, _ = rand.Read(buf)
+	s := &Store{
+		filePath:   filePath,
+		records:    map[string]DesiredConfig{},
+		leases:     map[string]leaseRecord{},
+		instanceID: fmt.Sprintf("%s-%d-%s", hostname, os.Getpid(), hex.EncodeToString(buf)),
+	}
 	dsn := strings.TrimSpace(os.Getenv("FABRIC_DATABASE_URL"))
 	if dsn == "" {
 		dsn = strings.TrimSpace(os.Getenv("DATABASE_URL"))
@@ -75,6 +92,15 @@ func NewStore(filePath string) (*Store, error) {
 		)`); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("fabric config database migration: %w", err)
+		}
+		if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS fabric_reconcile_leases (
+			device_id TEXT PRIMARY KEY,
+			lease_id TEXT NOT NULL,
+			owner TEXT NOT NULL,
+			expires_at TIMESTAMPTZ NOT NULL
+		)`); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("fabric lease database migration: %w", err)
 		}
 		s.db = db
 		return s, nil
@@ -205,6 +231,61 @@ func (s *Store) UpdateStatus(deviceID, status, message string) error {
 	record.LastReconcileError = message
 	s.records[deviceID] = record
 	return s.persistFileLocked()
+}
+
+func (s *Store) InstanceID() string { return s.instanceID }
+
+func newLeaseID() string {
+	buf := make([]byte, 12)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
+}
+
+// AcquireLease grants exclusive reconciliation rights for one switch. In
+// PostgreSQL the row is only taken when absent/expired, so multiple controller
+// replicas cannot push the same device concurrently.
+func (s *Store) AcquireLease(deviceID string, ttl time.Duration) (string, bool, error) {
+	if ttl <= 0 {
+		ttl = 2 * time.Minute
+	}
+	leaseID := newLeaseID()
+	now := time.Now().UTC()
+	expires := now.Add(ttl)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		var returned string
+		err := s.db.QueryRow(`INSERT INTO fabric_reconcile_leases (device_id, lease_id, owner, expires_at)
+			VALUES ($1,$2,$3,$4)
+			ON CONFLICT (device_id) DO UPDATE SET lease_id=EXCLUDED.lease_id, owner=EXCLUDED.owner, expires_at=EXCLUDED.expires_at
+			WHERE fabric_reconcile_leases.expires_at < $5
+			RETURNING lease_id`, deviceID, leaseID, s.instanceID, expires, now).Scan(&returned)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return returned, true, nil
+	}
+	if current, ok := s.leases[deviceID]; ok && current.ExpiresAt.After(now) {
+		return "", false, nil
+	}
+	s.leases[deviceID] = leaseRecord{LeaseID: leaseID, ExpiresAt: expires}
+	return leaseID, true, nil
+}
+
+func (s *Store) ReleaseLease(deviceID, leaseID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		_, err := s.db.Exec(`DELETE FROM fabric_reconcile_leases WHERE device_id=$1 AND lease_id=$2`, deviceID, leaseID)
+		return err
+	}
+	if current, ok := s.leases[deviceID]; ok && current.LeaseID == leaseID {
+		delete(s.leases, deviceID)
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
