@@ -2168,8 +2168,10 @@ export class Metal3Engine {
     const isFabricEnabled = (key: SiteNetworkPlaneKey): boolean => {
       const plane = nextPlanes[key];
       if (key === 'external_data') return true;
-      if (plane.enabled === false) return false;
-      return plane.enabled === true || plane.interfaces.length > 0 || (plane.pci_addresses || []).length > 0;
+      const explicitlyEnabled = plane.enabled === true;
+      const hasInterfaces = plane.interfaces.length > 0 || (plane.pci_addresses || []).length > 0;
+      if (plane.enabled === false) return hasInterfaces; // explicit config wins over a stale toggle
+      return explicitlyEnabled || hasInterfaces;
     };
     const enabledFabricKeys = fabricKeys.filter(isFabricEnabled);
     if (!enabledFabricKeys.includes('external_data')) throw new Error("Business data plane 'external_data' cannot be disabled.");
@@ -2197,7 +2199,7 @@ export class Metal3Engine {
     if (isFabricEnabled('ovs_dpdk')) {
       if (nextPlanes.ovs_dpdk.driver_binding !== 'vfio-pci') throw new Error('OVS-DPDK interfaces must use vfio-pci driver binding.');
       if (nextPlanes.ovs_dpdk.cidr.trim() || nextPlanes.ovs_dpdk.gateway.trim()) throw new Error('OVS-DPDK is an L2-only fabric and cannot define a CIDR or gateway.');
-      if (nextPlanes.ovs_dpdk.service_interface !== 'bond-data') throw new Error("OVS-DPDK service_interface must be 'bond-data'; DPDK NICs are never reused for services.");
+      if ((nextPlanes.ovs_dpdk.service_interface || 'bond-data') !== 'bond-data') throw new Error("OVS-DPDK service_interface must be 'bond-data'; DPDK NICs are never reused for services.");
     }
     if (isFabricEnabled('roce_v2')) {
       if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
