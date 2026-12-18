@@ -171,6 +171,14 @@ export class ComputerUseRuntime {
       });
       child.on('close', (code) => {
         clearTimeout(timer);
+        if (
+          code !== 0 &&
+          stdout.length === 0 &&
+          /unshare|operation not permitted|permission denied/i.test(stderr)
+        ) {
+          reject(new ComputerUseError('SANDBOX_UNAVAILABLE', `network namespace unavailable: ${stderr.trim().slice(0, 300)}`));
+          return;
+        }
         session.commands_run++;
         resolve({
           exit_code: code ?? -1,
