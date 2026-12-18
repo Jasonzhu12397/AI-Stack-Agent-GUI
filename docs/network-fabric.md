@@ -86,6 +86,16 @@ The VIP pool CIDR, gateway and VLAN are site LLD inputs; do not invent a fixed v
 
 The Data Fabric GUI must be a real lifecycle console, not a static diagram or YAML editor. It must cover:
 
+**UI ownership boundaries:**
+
+- Spine–Leaf switch fabric, fabric iBGP, Calico iBGP, workload eBGP, customer/DC edge eBGP and MetalLB BGP advertisement belong in the dedicated Network Fabric Management Center. Do not embed a duplicate Switch Fabric panel in the Metal3 dual-network / Multi-CNI view.
+- Metal3 Site Network LLD owns host network-plane parameters and uses one compact matrix for BMC OOB, PXE provisioning, K8s Init, workload data, OVS-DPDK, RoCEv2, Ceph External and Ceph Init.
+- Workload data, OVS-DPDK and RoCEv2 are three independent data planes. Each has its own NIC and PCI BDF row in the Site LLD matrix; do not expose a second duplicate editor for the same planes.
+- OVS-DPDK is an isolated L2 plane with no Linux CIDR/gateway; Kubernetes Service traffic remains on bond-data. Workload traffic uses the kernel netdevice, while RoCEv2 uses a dedicated RDMA NIC.
+- A physical NIC or PCI BDF may belong to only one plane. Validate interactively in the UI and enforce the same rule again on backend save and deployment.
+
+
+
 - Inventory: Site, Fabric, Spine, Leaf, Border Leaf, model, management address, role, ASN, router ID, software version and health.
 - Topology: physical links, /31 underlay, /32 loopbacks, link state, speed, MTU and discovered neighbors.
 - BGP Groups: routing-domain scoped groups, ASN, peer role, RR/client role, timers, BFD, credential references and policy templates.
