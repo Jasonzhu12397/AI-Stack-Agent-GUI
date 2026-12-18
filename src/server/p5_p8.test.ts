@@ -65,11 +65,12 @@ test('POST /workflows/:id/run executes topological DAG layers cleanly', async ()
       },
       body: JSON.stringify({ input_params: { target_cluster: 'cluster-prod-gpu-k8s' } }),
     });
-    assert.equal(runRes.status, 200);
+    assert.equal(runRes.status, 202);
     const runJson = await runRes.json();
     assert.equal(runJson.success, true);
     assert.equal(runJson.data.target_type, 'WORKFLOW');
-    assert.equal(runJson.data.state, 'SUCCEEDED');
+    assert.equal(runJson.data.state, 'WAITING_APPROVAL');
+    assert.equal(runJson.approval.tool_id, '__human_gate__');
     assert.ok(runJson.data.steps.length >= 2);
   } finally {
     server.close();
