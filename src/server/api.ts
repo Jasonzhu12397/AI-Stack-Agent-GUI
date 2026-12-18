@@ -3933,7 +3933,7 @@ apiRouter.get('/approvals', (req: Request, res: Response) => {
   res.json({ data: list });
 });
 
-apiRouter.post('/approvals/:id/decide', (req: Request, res: Response) => {
+apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const approval = globalStore.approvals.get(req.params.id);
   if (!approval) {
@@ -3947,22 +3947,71 @@ apiRouter.post('/approvals/:id/decide', (req: Request, res: Response) => {
     });
   }
 
-  const { decision, reason } = req.body; // 'APPROVE' | 'REJECT'
+  const { decision, reason, plan_hash } = req.body; // 'APPROVE' | 'REJECT'
   if (decision === 'APPROVE') {
+    if (!plan_hash || String(plan_hash) !== approval.plan_hash) {
+      return res.status(409).json({
+        error: {
+          code: 'PLAN_HASH_MISMATCH',
+          message: 'Approve request must carry the exact plan_hash shown on the approval card.',
+        },
+      });
+    }
     approval.status = 'APPROVED';
     approval.reviewed_at = new Date().toISOString();
     approval.reviewed_by = principal.actor_name;
 
-    // Advance associated run if found
+    // Approval must actually execute the frozen tool call; it cannot mark the
+    // run successful merely because a human clicked Approve.
     const run = globalStore.runs.get(approval.run_id);
     if (run && run.state === 'WAITING_APPROVAL') {
-      run.state = 'SUCCEEDED';
-      run.final_output = {
-        status: 'COMPLETE',
-        approval_record: approval.id,
-        message: 'High risk operation executed successfully following verified human approval.',
-      };
-      run.completed_at = new Date().toISOString();
+      const toolDef = globalStore.tools.get(approval.tool_id);
+      const step = run.steps.find(candidate => candidate.step_id === approval.step_id);
+      if (!toolDef) {
+        run.state = 'FAILED';
+        run.error_message = `APPROVED_TOOL_NOT_FOUND: ${approval.tool_id}`;
+        run.completed_at = new Date().toISOString();
+        if (step) {
+          step.state = 'FAILED';
+          step.error = run.error_message;
+        }
+      } else {
+        const toolCall: ToolCall = {
+          tool_id: toolDef.id,
+          version: toolDef.version,
+          args: approval.args_summary || {},
+          actor: run.initiator,
+          tenant_id: approval.tenant_id,
+          project_id: approval.project_id,
+          run_id: run.id,
+          step_id: approval.step_id,
+          trace_id: run.trace_id,
+        };
+        const result = await ToolRuntime.execute(toolCall, toolDef);
+        if (step) {
+          step.state = result.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
+          step.output = result.validated_output;
+          step.error = result.sanitized_error;
+          step.duration_ms = result.elapsed_ms;
+          step.approval_id = approval.id;
+        }
+        run.state = result.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
+        run.error_message = result.status === 'SUCCESS' ? undefined : result.sanitized_error;
+        run.final_output = result.status === 'SUCCESS'
+          ? {
+              status: 'COMPLETE',
+              approval_record: approval.id,
+              tool_result: result.validated_output,
+              message: 'High risk operation executed after verified human approval.',
+            }
+          : {
+              status: 'FAILED',
+              approval_record: approval.id,
+              message: result.sanitized_error || 'Approved tool execution failed.',
+            };
+        run.completed_at = new Date().toISOString();
+      }
+      run.updated_at = new Date().toISOString();
     }
   } else {
     approval.status = 'REJECTED';
