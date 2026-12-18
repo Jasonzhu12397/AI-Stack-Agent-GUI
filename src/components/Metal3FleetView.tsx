@@ -5275,304 +5275,66 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
             onUpdated={fetchMetal3Data}
           />
 
-          {/* Dual Physical Network Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* 1. Control Network Card */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-[#3B5F82]">
-                    <Radio className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {dualNetwork?.control_network?.purpose_zh && language === 'zh'
-                        ? '管理与控制平面专网 (Control Network)'
-                        : 'Control-Plane Management Network'}
-                    </h3>
-                    <span className="text-xs text-slate-500 font-mono">
-                      VLAN {dualNetwork?.control_network?.vlan || 100} • MTU {dualNetwork?.control_network?.mtu || 1500}
-                    </span>
-                  </div>
-                </div>
-
-                <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200 text-xs font-mono font-bold">
-                  ONLINE
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-500 block mb-1">Subnet CIDR</span>
-                  <span className="text-[#3B5F82] font-bold">{dualNetwork?.control_network?.cidr || '10.240.10.0/24'}</span>
-                </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-500 block mb-1">Gateway</span>
-                  <span className="text-slate-900 font-bold">{dualNetwork?.control_network?.gateway || '10.240.10.1'}</span>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
-                {language === 'zh'
-                  ? dualNetwork?.control_network?.purpose_zh ||
-                    '管理控制面专网：承载 Kube-apiserver、etcd 仲裁、Ironic 裸机装机 PXE/DHCP/VirtualMedia 镜像注入与 BMC 带外控制。'
-                  : dualNetwork?.control_network?.purpose}
-              </p>
-
-              <div className="pt-2 text-[11px] text-slate-500 font-mono flex items-center justify-between">
-                <span>Interfaces: {(dualNetwork?.control_network?.interfaces || ['eno1', 'eno2']).join(', ')}</span>
-                <span className="text-[#3B5F82] font-semibold">{dualNetwork?.control_network?.bandwidth || '2x 10Gbps Bonded'}</span>
-              </div>
-            </div>
-
-            {/* 2. Data Network Card */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[#00875A]">
-                    <Zap className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {dualNetwork?.data_network?.purpose_zh && language === 'zh'
-                        ? '超高速业务数据专网 (Data Network)'
-                        : 'High-Throughput Data Network'}
-                    </h3>
-                    <span className="text-xs text-slate-500 font-mono">
-                      VLAN {dualNetwork?.data_network?.vlan || 200} • MTU {dualNetwork?.data_network?.mtu || 9000} (Jumbo)
-                    </span>
-                  </div>
-                </div>
-
-                <span className="px-2 py-0.5 rounded bg-sky-50 text-[#3B5F82] border border-sky-200 text-xs font-mono font-bold">
-                  200G RoCEv2
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-500 block mb-1">Subnet CIDR</span>
-                  <span className="text-[#00875A] font-bold">{dualNetwork?.data_network?.cidr || '10.250.0.0/16'}</span>
-                </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-500 block mb-1">Gateway</span>
-                  <span className="text-slate-900 font-bold">{dualNetwork?.data_network?.gateway || '10.250.0.1'}</span>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
-                {language === 'zh'
-                  ? dualNetwork?.data_network?.purpose_zh ||
-                    '超高速数据专网：承载 Pod 东西向流量、GPU Direct RDMA、NCCL 分布式并行训练、超高带宽微秒级超低时延。'
-                  : dualNetwork?.data_network?.purpose}
-              </p>
-
-              <div className="pt-2 text-[11px] text-slate-500 font-mono flex items-center justify-between">
-                <span>Interfaces: {(dualNetwork?.data_network?.interfaces || ['ens1f0', 'ens1f1']).join(', ')}</span>
-                <span className="text-[#00875A] font-semibold">{dualNetwork?.data_network?.bandwidth || '2x 200Gbps Dual-Port RoCEv2'}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 5-CNI Coexistence Architecture Matrix */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="text-sm font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                <Network className="w-4 h-4 text-[#00A971]" />
-                <span>
+          {/* CNI runtime overview; physical NIC ownership is configured only in Site Network LLD above */}
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {language === 'zh' ? 'Kubernetes CNI 运行时协同' : 'Kubernetes CNI Runtime Integration'}
+                </h3>
+                <p className="mt-1 text-[11px] text-slate-500">
                   {language === 'zh'
-                    ? '多 CNI 融合协同工作矩阵 (Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV)'
-                    : 'Multi-CNI Coexistence Operational Matrix (Multus + Calico + Kube-OVN + OVS-DPDK + SR-IOV)'}
-                </span>
-              </h3>
-              <span className="text-xs text-slate-500 font-mono">
-                {multiCNI?.multus?.config?.delegates?.length || 5} Delegates Running Simultaneously
+                    ? '这里只展示逻辑 CNI 职责，不重复展示物理网卡、PCI BDF 或数据平面配置；这些绑定统一在上方 Site Network LLD 表格管理。'
+                    : 'Logical CNI responsibilities only. Physical NIC, PCI BDF and data-plane ownership are managed once in the Site Network LLD matrix above.'}
+                </p>
+              </div>
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-mono text-slate-500">
+                {multiCNI?.multus?.config?.delegates?.length ?? 0} delegates reported
               </span>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 pt-1">
-              {/* 1. Multus */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold font-mono text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
-                      MULTUS CNI
-                    </span>
-                    <span className="text-[10px] font-mono text-[#00875A] font-semibold">
-                      {multiCNI?.multus?.version || 'v4.1.0'} ACTIVE
-                    </span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5">
+              {[
+                {
+                  id: 'multus',
+                  title: 'Multus',
+                  role: language === 'zh' ? '为 Pod / VMI 附加多个逻辑网络接口' : 'Attaches secondary logical interfaces to Pods / VMIs',
+                  version: multiCNI?.multus?.version,
+                },
+                {
+                  id: 'calico',
+                  title: 'Calico',
+                  role: language === 'zh' ? '默认 Pod 网络、NetworkPolicy 与集群路由' : 'Primary Pod network, NetworkPolicy and cluster routing',
+                  version: multiCNI?.calico?.version,
+                },
+                {
+                  id: 'kube-ovn',
+                  title: 'Kube-OVN',
+                  role: language === 'zh' ? '租户 VPC、Subnet 与虚拟网络隔离' : 'Tenant VPCs, subnets and virtual network isolation',
+                  version: kubeOvnOverview?.version,
+                },
+                {
+                  id: 'ovs-dpdk',
+                  title: 'OVS-DPDK',
+                  role: language === 'zh' ? '可选的用户态二层交换能力' : 'Optional userspace L2 switching capability',
+                  version: multiCNI?.ovs?.version,
+                },
+                {
+                  id: 'sriov',
+                  title: 'SR-IOV',
+                  role: language === 'zh' ? '可选 VF 直通；RoCEv2 RDMA 由独立数据平面承载' : 'Optional VF attachment; RoCEv2 RDMA remains a separate data plane',
+                  version: multiCNI?.sriov?.version,
+                },
+              ].map((item) => (
+                <div key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">{item.title}</span>
+                    <span className="font-mono text-[10px] text-slate-500">{item.version || '—'}</span>
                   </div>
-                  <div className="text-xs font-bold text-slate-900">Meta-Plugin Multi-NIC</div>
-                  <div className="text-[11px] text-slate-600 mt-1">
-                    {language === 'zh'
-                      ? '多网卡附着调度器，为 Pod/VMI 同步注入 Calico、Kube-OVN、OVS-DPDK 与 SR-IOV 网卡'
-                      : 'Meta-plugin attaching primary Calico eth0 plus Kube-OVN, OVS-DPDK & SR-IOV NICs'}
-                  </div>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-slate-600">{item.role}</p>
                 </div>
-                <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-500">
-                  <div>Delegates: {(multiCNI?.multus?.config?.delegates || ['calico', 'kube-ovn', 'ovs-dpdk', 'sriov-pf0']).join(', ')}</div>
-                  <div className="text-purple-700">CRD: NetworkAttachmentDefinition</div>
-                </div>
-              </div>
-
-              {/* 2. Calico */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold font-mono text-[#3B5F82] px-2 py-0.5 rounded bg-sky-50 border border-sky-200">
-                      CALICO CNI
-                    </span>
-                    <span className="text-[10px] font-mono text-[#00875A] font-semibold">
-                      eth0 (Default)
-                    </span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-900">Default Primary Network</div>
-                  <div className="text-[11px] text-slate-600 mt-1">
-                    {language === 'zh'
-                      ? '默认主网络平面 (BGP 路由反射 + Calico IPAM + K8s NetworkPolicy 零信任隔离)'
-                      : 'Default Pod eth0 handling BGP routing, Service ClusterIP & NetworkPolicy'}
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-500">
-                  <div>Version: {multiCNI?.calico?.version || 'v3.28.1'} • Latency {multiCNI?.calico?.latency || '~12µs'}</div>
-                  <div className="text-[#3B5F82]">IP Pool: {multiCNI?.calico?.config?.ipPools?.[0] || '10.244.100.0/24'}</div>
-                </div>
-              </div>
-
-              {/* 3. Kube-OVN */}
-              <div className="bg-sky-50/50 border border-sky-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold font-mono text-[#3B5F82] px-2 py-0.5 rounded bg-white border border-sky-200">
-                      KUBE-OVN
-                    </span>
-                    <span className="text-[10px] font-mono text-[#00875A] font-semibold">
-                      {kubeOvnOverview?.version || 'v1.13.4'} ACTIVE
-                    </span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-900">OVN VPC + Underlay VLAN</div>
-                  <div className="text-[11px] text-slate-600 mt-1">
-                    {language === 'zh'
-                      ? 'OVN 分布式 SDN：多租户 VPC、Underlay VLAN 200 (U2O)、固定 IP 与 KubeVirt 热迁移'
-                      : 'OVN SDN fabric: Multi-tenant VPC, Underlay VLAN 200 (U2O) & KubeVirt fixed IPAM'}
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-sky-200 text-[11px] font-mono text-slate-600">
-                  <div>VPCs: {kubeOvnOverview?.summary.total_vpcs ?? 2} • Subnets: {kubeOvnOverview?.summary.total_subnets ?? 4}</div>
-                  <div className="text-[#3B5F82]">OVN {kubeOvnOverview?.ovn_version || '24.09'} • Geneve + VLAN</div>
-                </div>
-              </div>
-
-              {/* 4. OVS-DPDK */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold font-mono text-[#00875A] px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
-                      OVS-DPDK CNI
-                    </span>
-                    <span className="text-[10px] font-mono text-[#3B5F82] font-semibold">
-                      net1 ({multiCNI?.ovs?.config?.bridge || 'br-data'})
-                    </span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-900">Userspace netdev + vhost-user</div>
-                  <div className="text-[11px] text-slate-600 mt-1">
-                    {language === 'zh'
-                      ? '基于 DPDK 轮询态 Open vSwitch 二层网桥，支持 VLAN 200 隔离与零内核拷贝交换'
-                      : 'Open vSwitch netdev DPDK vhost-user L2 bridge with VLAN 200 trunking & QoS'}
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-500">
-                  <div>Datapath: {multiCNI?.ovs?.config?.datapath_type || 'netdev'} (DPDK PMD)</div>
-                  <div className="text-[#00875A]">Mode: {multiCNI?.ovs?.config?.vhost_mode || 'dpdkvhostuserclient'}</div>
-                </div>
-              </div>
-
-              {/* 5. Multi-DPDK & SR-IOV */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold font-mono text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200">
-                      MULTI-DPDK / SR-IOV
-                    </span>
-                    <span className="text-[10px] font-mono text-amber-700 font-semibold">net2 + net3 (VF)</span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-900">vfio-pci PMD + ConnectX-7 RDMA</div>
-                  <div className="text-[11px] text-slate-600 mt-1">
-                    {language === 'zh'
-                      ? '多路物理 VF 并行绑定：net2 跑 vfio-pci DPDK 1Gi 巨页池，net3 跑 CX-7 RoCEv2 直通'
-                      : 'Dual VF planes: net2 vfio-pci DPDK 1Gi HugePages PMD & net3 ConnectX-7 RoCEv2 RDMA'}
-                  </div>
-                </div>
-                <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-500">
-                  <div>VF Pool: {multiCNI?.sriov?.config?.vfCount || 32} VFs ({multiCNI?.sriov?.config?.dpdk_driver || 'vfio-pci'} + mlx5)</div>
-                  <div className="text-amber-700">Line-Rate: 100G PMD + 200G RoCEv2</div>
-                </div>
-              </div>
+              ))}
             </div>
-
-            {/* Multi-DPDK & SR-IOV Plane Breakdown + Multus NADs */}
-            <div className="pt-4 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-7 space-y-2">
-                <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                  <span>
-                    {language === 'zh'
-                      ? '多路 DPDK / SR-IOV 高速用户态数据平面'
-                      : 'Active Multi-DPDK & SR-IOV High-Speed Planes'}
-                  </span>
-                  <span className="text-[10px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">HugePages 1Gi Enabled</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {(multiCNI?.dpdk_planes || [
-                    { name: 'Plane 1: OVS-DPDK vhost-user Bridge', version: 'OVS 2.17 + DPDK 24.11', interface: 'net1 (br-data / vhost-user0)', latency: '3.2µs', throughput: '100Gbps Userspace Switch', config: { driver: 'dpdkvhostuserclient' }, status: 'ACTIVE' },
-                    { name: 'Plane 2: SR-IOV DPDK vfio-pci PF0', version: 'DPDK 24.11 LTS', interface: 'net2 (dpdk0 / 0000:4b:02.0)', latency: '1.8µs', throughput: '100Gbps Full-Duplex PMD', config: { driver: 'vfio-pci' }, status: 'ACTIVE' },
-                    { name: 'Plane 3: Mellanox ConnectX-7 RoCEv2 PF1', version: 'mlx5_core / OFED 24.10', interface: 'net3 (mlx5_vf1 / 0000:98:04.0)', latency: '1.15µs', throughput: '200Gbps Line-Rate RDMA', config: { driver: 'mlx5_ib' }, status: 'ACTIVE' },
-                  ]).map((plane: any, idx: number) => (
-                    <div key={idx} className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] font-mono space-y-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold text-amber-700 truncate">{plane.interface}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-[#00875A] border border-emerald-200 shrink-0">
-                          {plane.status || 'ACTIVE'}
-                        </span>
-                      </div>
-                      <div className="text-slate-900 font-semibold truncate">{plane.name}</div>
-                      <div className="text-slate-500 text-[10px]">Driver: {plane.config?.driver || plane.version}</div>
-                      <div className="text-[#3B5F82] text-[10px] truncate">{plane.latency} • {plane.throughput}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 space-y-2">
-                <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                  <span>Multus NetworkAttachmentDefinitions (CRDs)</span>
-                  <span className="text-[10px] font-mono text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded">k8s.cni.cncf.io/v1</span>
-                </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-[11px] font-mono">
-                  {(multiCNI?.network_attachment_definitions || [
-                    { name: 'calico-primary', type: 'calico', cni: 'Default eth0 (BGP Routed + NetworkPolicy)' },
-                    { name: 'ovs-dpdk-vlan200', type: 'ovs-dpdk', cni: 'Secondary net1 (OVS-DPDK br-data + vhost-user, VLAN 200)' },
-                    { name: 'dpdk-sriov-vfio-pf0', type: 'sriov-dpdk', cni: 'DPDK Plane net2 (vfio-pci Userspace PMD + 1Gi HugePages)' },
-                    { name: 'sriov-rocev2-mlx5-pf1', type: 'sriov-rdma', cni: 'RDMA Plane net3 (ConnectX-7 VF RoCEv2, GPU Direct)' },
-                  ]).map((nad: any, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 text-slate-700">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-                        <span className="text-purple-700 font-semibold shrink-0">{typeof nad === 'string' ? nad : nad.name}</span>
-                        {typeof nad !== 'string' && nad.cni && (
-                          <span className="text-slate-500 text-[10px] truncate">{nad.cni}</span>
-                        )}
-                      </div>
-                      {typeof nad !== 'string' && nad.type && (
-                        <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-[#3B5F82] shrink-0">
-                          {nad.type}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          </section>
 
           {/* Kube-OVN VPC, Underlay VLAN & Subnet Governance Panel */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-5">
