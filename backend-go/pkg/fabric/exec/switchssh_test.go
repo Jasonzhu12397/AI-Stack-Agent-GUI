@@ -41,3 +41,23 @@ func TestSwitchApplyRejectsUnsupportedVendorAndEmptyConfig(t *testing.T) {
 		t.Fatalf("empty config must fail: %+v", res)
 	}
 }
+
+func TestRequiredConfigMarkersKeepCriticalLinesOnly(t *testing.T) {
+	cfg := "hostname leaf-1\n!\nrouter bgp 65001\n bgp router-id 10.255.0.11\n neighbor 10.255.0.1 remote-as 65001\n address-family ipv4 unicast\n  network 10.255.0.11/32\n"
+	markers := requiredConfigMarkers(cfg)
+	if len(markers) < 5 {
+		t.Fatalf("expected critical markers, got %#v", markers)
+	}
+	for _, marker := range markers {
+		if strings.HasPrefix(marker, "!") || strings.TrimSpace(marker) == "" {
+			t.Fatalf("comment marker leaked into verification: %q", marker)
+		}
+	}
+}
+
+func TestVerifyConfigFailsClosedWithoutCredentials(t *testing.T) {
+	res := VerifyConfig(context.Background(), SwitchTarget{DeviceID: "leaf-1", Host: "10.0.0.1"}, "hostname leaf-1\n")
+	if res.Status != "VERIFY_FAILED" || res.Error == "" {
+		t.Fatalf("verification without credentials must fail closed: %+v", res)
+	}
+}

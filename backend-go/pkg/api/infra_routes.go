@@ -86,7 +86,7 @@ func resolveSwitchTarget(device fabricSwitchRequest) fabricexec.SwitchTarget {
 	}
 }
 
-func applyFabricConfigs(ctx context.Context, configs map[string]string, devices []fabricSwitchRequest, vendor string, dryRun bool, timeout time.Duration) []fabricexec.SwitchApplyResult {
+func applyFabricConfigs(ctx context.Context, configs map[string]string, devices []fabricSwitchRequest, vendor string, dryRun bool, verify bool, timeout time.Duration) []fabricexec.SwitchApplyResult {
 	if len(configs) == 0 {
 		return nil
 	}
@@ -107,7 +107,12 @@ func applyFabricConfigs(ctx context.Context, configs map[string]string, devices 
 			device.Vendor = vendor
 		}
 		applyCtx, cancel := context.WithTimeout(ctx, timeout)
-		result := fabricexec.ApplyConfig(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+		var result fabricexec.SwitchApplyResult
+		if verify {
+			result = fabricexec.ApplyAndVerify(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+		} else {
+			result = fabricexec.ApplyConfig(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+		}
 		cancel()
 		results = append(results, result)
 	}
@@ -194,6 +199,7 @@ func (s *Server) registerInfraRoutes() {
 			AutoApply    bool                   `json:"auto_apply"`
 			DryRun       bool                   `json:"dry_run"`
 			ApplyDevices []fabricSwitchRequest  `json:"apply_devices"`
+			Verify       bool                   `json:"verify"`
 		}
 		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
@@ -205,7 +211,7 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		if request.AutoApply {
-			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, "", request.DryRun, 30*time.Second)
+			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, "", request.DryRun, request.Verify, 30*time.Second)
 			failed := 0
 			for _, item := range applyResults {
 				if item.Status == "FAILED" {
@@ -246,6 +252,7 @@ func (s *Server) registerInfraRoutes() {
 			Devices []fabricSwitchRequest `json:"devices"`
 			Vendor  string                `json:"vendor"`
 			DryRun  bool                  `json:"dry_run"`
+			Verify  bool                  `json:"verify"`
 		}
 		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
@@ -255,10 +262,10 @@ func (s *Server) registerInfraRoutes() {
 			writeError(w, http.StatusBadRequest, "FABRIC_CONFIGS_REQUIRED")
 			return
 		}
-		results := applyFabricConfigs(r.Context(), request.Configs, request.Devices, request.Vendor, request.DryRun, 30*time.Second)
+		results := applyFabricConfigs(r.Context(), request.Configs, request.Devices, request.Vendor, request.DryRun, request.Verify, 30*time.Second)
 		failed := 0
 		for _, item := range results {
-			if item.Status == "FAILED" {
+			if item.Status == "FAILED" || item.Status == "VERIFY_FAILED" {
 				failed++
 			}
 		}

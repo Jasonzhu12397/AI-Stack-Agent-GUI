@@ -62,7 +62,7 @@ func renderSwitchScript(target SwitchTarget, config string) (string, error) {
 	}
 	switch vendor {
 	case "arista", "eos", "cisco", "nxos", "ios":
-		return "configure terminal\n" + config + "\nend\nwrite memory\n", nil
+		return "configure terminal\n" + config + "\nend\nwrite memory\nexit\n", nil
 	default:
 		return "", fmt.Errorf("switch %s: unsupported vendor %q", target.DeviceID, vendor)
 	}
@@ -110,6 +110,104 @@ func dialSwitch(ctx context.Context, target SwitchTarget, timeout time.Duration)
 	return ssh.NewClient(clientConn, chans, reqs), nil
 }
 
+// requiredConfigMarkers extracts stable, non-comment lines that must be visible
+// in the running configuration for a push to count as verified.
+func requiredConfigMarkers(config string) []string {
+	var markers []string
+	for _, raw := range strings.Split(config, "\n") {
+		line := strings.Join(strings.Fields(raw), " ")
+		if line == "" || line == "!" || strings.HasPrefix(line, "!") {
+			continue
+		}
+		if strings.HasPrefix(line, "hostname ") ||
+			strings.HasPrefix(line, "router bgp ") ||
+			strings.HasPrefix(line, "neighbor ") ||
+			strings.HasPrefix(line, "network ") ||
+			strings.HasPrefix(line, "ip address ") ||
+			strings.HasPrefix(line, "interface ") ||
+			strings.HasPrefix(line, "address-family ") ||
+			strings.HasPrefix(line, "bgp router-id ") {
+			markers = append(markers, line)
+		}
+	}
+	return markers
+}
+
+func runSwitchScript(ctx context.Context, target SwitchTarget, script string, timeout time.Duration) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client, err := dialSwitch(ctx, target, timeout)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("switch %s: open session: %v", target.DeviceID, err)
+	}
+	defer session.Close()
+	var out bytes.Buffer
+	session.Stdout = &out
+	session.Stderr = &out
+	if err := session.RequestPty("vt100", 120, 40, ssh.TerminalModes{ssh.ECHO: 0}); err != nil {
+		return out.String(), fmt.Errorf("switch %s: request pty: %v", target.DeviceID, err)
+	}
+	session.Stdin = strings.NewReader(script)
+	if err := session.Shell(); err != nil {
+		return out.String(), fmt.Errorf("switch %s: start shell: %v", target.DeviceID, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case <-ctx.Done():
+		_ = session.Signal(ssh.SIGKILL)
+		return out.String(), fmt.Errorf("switch %s: command timed out: %v", target.DeviceID, ctx.Err())
+	case waitErr := <-done:
+		if waitErr != nil {
+			return out.String(), fmt.Errorf("switch %s: CLI session failed: %v", target.DeviceID, waitErr)
+		}
+	}
+	return out.String(), nil
+}
+
+func readRunningConfig(ctx context.Context, target SwitchTarget) (string, error) {
+	cmd := strings.TrimSpace(os.Getenv("SWITCH_SSH_READ_CONFIG_COMMAND"))
+	if cmd == "" {
+		cmd = "show running-config"
+	}
+	return runSwitchScript(ctx, target, cmd+"\nexit\n", 25*time.Second)
+}
+
+// VerifyConfig reads the running configuration back and requires every critical
+// rendered line to be present. It never reports success from a mere HTTP 200.
+func VerifyConfig(ctx context.Context, target SwitchTarget, config string) SwitchApplyResult {
+	result := SwitchApplyResult{DeviceID: target.DeviceID}
+	markers := requiredConfigMarkers(config)
+	if len(markers) == 0 {
+		result.Status = "VERIFY_FAILED"
+		result.Error = "no critical configuration markers to verify"
+		return result
+	}
+	output, err := readRunningConfig(ctx, target)
+	result.Output = output
+	if err != nil {
+		result.Status = "VERIFY_FAILED"
+		result.Error = err.Error()
+		return result
+	}
+	normalized := strings.Join(strings.Fields(output), " ")
+	for _, marker := range markers {
+		if !strings.Contains(normalized, strings.Join(strings.Fields(marker), " ")) {
+			result.Status = "VERIFY_FAILED"
+			result.Error = fmt.Sprintf("running configuration is missing marker: %s", marker)
+			return result
+		}
+	}
+	result.Status = "VERIFIED"
+	return result
+}
+
 // ApplyConfig renders and pushes one switch configuration. Missing
 // credentials or host-key policy fail closed; dry-run only renders commands and
 // never opens a network connection.
@@ -126,63 +224,38 @@ func ApplyConfig(ctx context.Context, target SwitchTarget, config string, dryRun
 		result.Status = "DRY_RUN"
 		return result
 	}
-	if target.Insecure && strings.EqualFold(strings.TrimSpace(os.Getenv("SWITCH_ALLOW_INSECURE_HOST_KEY")), "true") == false {
+	if target.Insecure && !strings.EqualFold(strings.TrimSpace(os.Getenv("SWITCH_ALLOW_INSECURE_HOST_KEY")), "true") {
 		result.Status = "FAILED"
 		result.Error = "insecure host key mode requires SWITCH_ALLOW_INSECURE_HOST_KEY=true"
 		return result
 	}
 	timeout := 25 * time.Second
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	client, err := dialSwitch(ctx, target, timeout)
+	output, err := runSwitchScript(ctx, target, script, timeout)
+	result.Output = output
 	if err != nil {
 		result.Status = "FAILED"
 		result.Error = err.Error()
 		return result
 	}
-	defer client.Close()
-
-	session, err := client.NewSession()
-	if err != nil {
-		result.Status = "FAILED"
-		result.Error = fmt.Sprintf("switch %s: open session: %v", target.DeviceID, err)
-		return result
-	}
-	defer session.Close()
-
-	var out bytes.Buffer
-	session.Stdout = &out
-	session.Stderr = &out
-	if err := session.RequestPty("vt100", 80, 40, ssh.TerminalModes{ssh.ECHO: 0}); err != nil {
-		result.Status = "FAILED"
-		result.Error = fmt.Sprintf("switch %s: request pty: %v", target.DeviceID, err)
-		return result
-	}
-	session.Stdin = strings.NewReader(script)
-	if err := session.Shell(); err != nil {
-		result.Status = "FAILED"
-		result.Error = fmt.Sprintf("switch %s: start shell: %v", target.DeviceID, err)
-		return result
-	}
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
-	select {
-	case <-ctx.Done():
-		_ = session.Signal(ssh.SIGKILL)
-		_ = client.Close()
-		result.Status = "FAILED"
-		result.Error = fmt.Sprintf("switch %s: apply cancelled: %v", target.DeviceID, ctx.Err())
-		result.Output = out.String()
-		return result
-	case waitErr := <-done:
-		result.Output = out.String()
-		if waitErr != nil {
-			result.Status = "FAILED"
-			result.Error = fmt.Sprintf("switch %s: CLI session failed: %v", target.DeviceID, waitErr)
-			return result
-		}
-	}
 	result.Status = "APPLIED"
+	return result
+}
+
+// ApplyAndVerify pushes the config, then reads the running configuration back.
+func ApplyAndVerify(ctx context.Context, target SwitchTarget, config string, dryRun bool) SwitchApplyResult {
+	result := ApplyConfig(ctx, target, config, dryRun)
+	if result.Status != "APPLIED" {
+		return result
+	}
+	verify := VerifyConfig(ctx, target, config)
+	verify.DryRun = false
+	if verify.Status == "VERIFIED" {
+		result.Status = "VERIFIED"
+		result.Output = verify.Output
+		return result
+	}
+	result.Status = "VERIFY_FAILED"
+	result.Error = verify.Error
+	result.Output = verify.Output
 	return result
 }
