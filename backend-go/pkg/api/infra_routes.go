@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +22,106 @@ import (
 // simplified /api/v1/metal3 prefix, while keeping the original resource
 // contracts for OS images, node bundles, agents, networks, registry artifacts
 // and cluster deployments.
+type fabricSwitchRequest struct {
+	ID       string `json:"id"`
+	Host     string `json:"host"`
+	Port     int    `json:"port,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	HostKey  string `json:"host_key_file,omitempty"`
+	Vendor   string `json:"vendor,omitempty"`
+	Insecure bool   `json:"insecure_ignore_host_key,omitempty"`
+}
+
+func envName(id string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_", ":", "_").Replace(strings.TrimSpace(id)))
+}
+
+func resolveSwitchTarget(device fabricSwitchRequest) fabricexec.SwitchTarget {
+	prefix := "SWITCH_" + envName(device.ID) + "_"
+	host := strings.TrimSpace(device.Host)
+	if host == "" {
+		host = strings.TrimSpace(os.Getenv(prefix + "HOST"))
+	}
+	user := strings.TrimSpace(device.Username)
+	if user == "" {
+		user = strings.TrimSpace(os.Getenv(prefix + "USERNAME"))
+	}
+	if user == "" {
+		user = strings.TrimSpace(os.Getenv("SWITCH_SSH_USERNAME"))
+	}
+	password := device.Password
+	if password == "" {
+		password = os.Getenv(prefix + "PASSWORD")
+	}
+	if password == "" {
+		password = os.Getenv("SWITCH_SSH_PASSWORD")
+	}
+	hostKey := strings.TrimSpace(device.HostKey)
+	if hostKey == "" {
+		hostKey = strings.TrimSpace(os.Getenv(prefix + "HOST_KEY_FILE"))
+	}
+	if hostKey == "" {
+		hostKey = strings.TrimSpace(os.Getenv("SWITCH_SSH_KNOWN_HOSTS"))
+	}
+	vendor := strings.TrimSpace(device.Vendor)
+	if vendor == "" {
+		vendor = strings.TrimSpace(os.Getenv(prefix + "VENDOR"))
+	}
+	if vendor == "" {
+		vendor = strings.TrimSpace(os.Getenv("SWITCH_SSH_VENDOR"))
+	}
+	if vendor == "" {
+		vendor = "arista"
+	}
+	return fabricexec.SwitchTarget{
+		DeviceID:    device.ID,
+		Host:        host,
+		Port:        device.Port,
+		Username:    user,
+		Password:    password,
+		HostKeyFile: hostKey,
+		Vendor:      vendor,
+		Insecure:    device.Insecure,
+	}
+}
+
+func applyFabricConfigs(ctx context.Context, configs map[string]string, devices []fabricSwitchRequest, vendor string, dryRun bool, timeout time.Duration) []fabricexec.SwitchApplyResult {
+	if len(configs) == 0 {
+		return nil
+	}
+	byID := map[string]fabricSwitchRequest{}
+	for _, device := range devices {
+		byID[device.ID] = device
+	}
+	ids := make([]string, 0, len(configs))
+	for id := range configs {
+		ids = append(ids, id)
+	}
+	sortStrings(ids)
+	results := make([]fabricexec.SwitchApplyResult, 0, len(ids))
+	for _, id := range ids {
+		device := byID[id]
+		device.ID = id
+		if device.Vendor == "" {
+			device.Vendor = vendor
+		}
+		applyCtx, cancel := context.WithTimeout(ctx, timeout)
+		result := fabricexec.ApplyConfig(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+		cancel()
+		results = append(results, result)
+	}
+	return results
+}
+
+func sortStrings(items []string) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j] < items[j-1]; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+}
+
 func (s *Server) registerInfraRoutes() {
 	// Reserved switch fabric + independent Calico routing domain. The two
 	// CIDRs below are product constants; this endpoint validates and rejects,
@@ -88,8 +189,11 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		var request struct {
-			FabricASN int                    `json:"fabric_asn"`
-			Devices   []fabric.OnboardDevice `json:"devices"`
+			FabricASN    int                    `json:"fabric_asn"`
+			Devices      []fabric.OnboardDevice `json:"devices"`
+			AutoApply    bool                   `json:"auto_apply"`
+			DryRun       bool                   `json:"dry_run"`
+			ApplyDevices []fabricSwitchRequest  `json:"apply_devices"`
 		}
 		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
@@ -100,7 +204,74 @@ func (s *Server) registerInfraRoutes() {
 			writeError(w, http.StatusBadRequest, onboardErr.Error())
 			return
 		}
+		if request.AutoApply {
+			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, "", request.DryRun, 30*time.Second)
+			failed := 0
+			for _, item := range applyResults {
+				if item.Status == "FAILED" {
+					failed++
+				}
+			}
+			status := http.StatusOK
+			if failed > 0 {
+				status = http.StatusBadGateway
+			}
+			writeJSON(w, status, map[string]interface{}{
+				"success":       failed == 0,
+				"data":          result,
+				"apply_results": applyResults,
+				"failed":        failed,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/ibgp/apply", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Apply", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		var request struct {
+			Configs map[string]string     `json:"configs"`
+			Devices []fabricSwitchRequest `json:"devices"`
+			Vendor  string                `json:"vendor"`
+			DryRun  bool                  `json:"dry_run"`
+		}
+		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		if len(request.Configs) == 0 {
+			writeError(w, http.StatusBadRequest, "FABRIC_CONFIGS_REQUIRED")
+			return
+		}
+		results := applyFabricConfigs(r.Context(), request.Configs, request.Devices, request.Vendor, request.DryRun, 30*time.Second)
+		failed := 0
+		for _, item := range results {
+			if item.Status == "FAILED" {
+				failed++
+			}
+		}
+		status := http.StatusOK
+		if failed > 0 {
+			status = http.StatusBadGateway
+		}
+		writeJSON(w, status, map[string]interface{}{
+			"success": failed == 0,
+			"count":   len(results),
+			"failed":  failed,
+			"data":    results,
+		})
 	})
 
 	// ---------------------------------------------------------------

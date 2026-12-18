@@ -62,6 +62,7 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [onboardResult, setOnboardResult] = useState<any>(null);
   const [onboardError, setOnboardError] = useState('');
   const [onboarding, setOnboarding] = useState(false);
+  const [applyResults, setApplyResults] = useState<any[]>([]);
 
   const safeJsonFetch = async (url: string, options?: RequestInit) => {
     try {
@@ -111,15 +112,25 @@ export const NetworkFabricCenterView: React.FC = () => {
     setOnboarding(true);
     setOnboardError('');
     setOnboardResult(null);
+    setApplyResults([]);
     try {
       const devices = JSON.parse(deviceDraft);
       const res = await safeJsonFetch('/api/v1/metal3/fabric/ibgp/onboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fabric_asn: Number(fabricASN), devices }),
+        body: JSON.stringify({
+          fabric_asn: Number(fabricASN),
+          devices,
+          auto_apply: true,
+          apply_devices: devices,
+        }),
       });
-      if (!res.ok) throw new Error(res?.error?.message || res?.error || `HTTP ${res.status}`);
-      setOnboardResult(res.data);
+      if (res.data) setOnboardResult(res.data);
+      if (Array.isArray(res.apply_results)) setApplyResults(res.apply_results);
+      const failed = Number(res.failed || 0);
+      if (!res.ok || failed > 0) {
+        throw new Error(res?.error?.message || res?.error || `${failed} switch(es) failed to apply`);
+      }
     } catch (e: any) {
       setOnboardError(e?.message || String(e));
     } finally {
@@ -277,7 +288,7 @@ export const NetworkFabricCenterView: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
                 >
                   {onboarding ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
-                  {zh ? '生成并推送 iBGP' : 'Render & push iBGP'}
+                  {zh ? '生成并下发 iBGP' : 'Render & apply iBGP'}
                 </button>
               </div>
               {onboardError && <div className="mt-2 text-[11px] text-red-600">{onboardError}</div>}
@@ -296,6 +307,18 @@ export const NetworkFabricCenterView: React.FC = () => {
   ? Object.entries(onboardResult.configs || {}).map(([id, cfg]) => `# ${id}\n${cfg}`).join('\n')
   : (zh ? '设备接入后在此显示自动生成的 Loopback、ASN 与 RR/Client 邻居。' : 'Loopbacks, ASN and RR/client peers appear here after onboarding.')}
               </pre>
+              {applyResults.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {applyResults.map((item) => (
+                    <div key={item.device_id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1 text-[11px]">
+                      <span className="font-mono text-slate-700">{item.device_id}</span>
+                      <span className={item.status === 'APPLIED' ? 'text-emerald-600' : item.status === 'FAILED' ? 'text-red-600' : 'text-amber-600'}>
+                        {item.status}{item.error ? `: ${item.error}` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>
