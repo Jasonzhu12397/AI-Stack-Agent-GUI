@@ -2189,7 +2189,7 @@ export class Metal3Engine {
       }
       for (const bdf of plane.pci_addresses || []) {
         const normalized = bdf.trim().toLowerCase();
-        if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$/.test(normalized)) {
+        if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(normalized)) {
           throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`);
         }
         const owner = assignedPci.get(normalized);
