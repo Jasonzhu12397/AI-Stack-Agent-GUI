@@ -757,9 +757,9 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-sm font-semibold text-slate-900">{t('网络平面配置（6 类网络，数据面独立拆分）', 'Network Plane Matrix (6 network classes, isolated data planes)')}</div>
+              <div className="text-sm font-semibold text-slate-900">{t('网络平面配置（8 个独立网络平面）', 'Network Plane Matrix (6 network classes, isolated data planes)')}</div>
               <div className="text-[11px] text-slate-500">
-                {t('每块物理网卡 / PCI BDF 只能归属一个平面；普通业务、OVS-DPDK、RoCEv2 分别绑定独立网卡。重复占用在保存和部署前均会被拒绝。', 'Each NIC / PCI BDF belongs to one plane only. Workload, OVS-DPDK and RoCEv2 use separate NICs; duplicates are rejected before save and deploy.')}
+                {t('BMC、PXE、K8s Init、普通业务、OVS-DPDK、RoCEv2、Ceph External、Ceph Init 统一在此表配置；每块物理网卡 / PCI BDF 只能归属一个平面，重复占用会在保存和部署前被拒绝。', 'Each NIC / PCI BDF belongs to one plane only. Workload, OVS-DPDK and RoCEv2 use separate NICs; duplicates are rejected before save and deploy.')}
               </div>
             </div>
             <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
