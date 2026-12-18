@@ -2176,27 +2176,34 @@ export class Metal3Engine {
     };
     const enabledFabricKeys = fabricKeys.filter(isFabricEnabled);
     if (!enabledFabricKeys.includes('external_data')) throw new Error("Business data plane 'external_data' cannot be disabled.");
-    if (hasPhysicalFabric) {
     const assignedInterfaces = new Map<string, SiteNetworkPlaneKey>();
     const assignedPci = new Map<string, SiteNetworkPlaneKey>();
-    for (const key of enabledFabricKeys) {
+    for (const key of planeKeys) {
       const plane = nextPlanes[key];
-      const pciList = plane.pci_addresses || [];
-      if (!plane.interfaces.length || (key !== 'external_data' && !pciList.length)) {
-        throw new Error(`Plane '${key}' is enabled and requires interface names${key === 'external_data' ? '' : ' and PCI BDFs'}.`);
-      }
       for (const iface of plane.interfaces) {
         const normalized = iface.trim().toLowerCase();
+        if (!normalized) continue;
         const owner = assignedInterfaces.get(normalized);
         if (owner) throw new Error(`Physical interface '${iface}' is assigned to both '${owner}' and '${key}'.`);
         assignedInterfaces.set(normalized, key);
       }
-      for (const bdf of pciList) {
+      for (const bdf of plane.pci_addresses || []) {
         const normalized = bdf.trim().toLowerCase();
-        if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/.test(normalized)) throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`);
+        if (!/^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$/.test(normalized)) {
+          throw new Error(`Invalid PCI BDF '${bdf}' for plane '${key}'.`);
+        }
         const owner = assignedPci.get(normalized);
         if (owner) throw new Error(`PCI device '${bdf}' is assigned to both '${owner}' and '${key}'.`);
         assignedPci.set(normalized, key);
+      }
+    }
+    if (hasPhysicalFabric) {
+      for (const key of enabledFabricKeys) {
+        const plane = nextPlanes[key];
+        const pciList = plane.pci_addresses || [];
+        if (!plane.interfaces.length || (key !== 'external_data' && !pciList.length)) {
+          throw new Error(`Plane '${key}' is enabled and requires interface names${key === 'external_data' ? '' : ' and PCI BDFs'}.`);
+        }
       }
     }
     if (isFabricEnabled('ovs_dpdk')) {
@@ -2206,7 +2213,6 @@ export class Metal3Engine {
     }
     if (isFabricEnabled('roce_v2')) {
       if (nextPlanes.roce_v2.driver_binding !== 'mlx5_core' || nextPlanes.roce_v2.rdma?.transport !== 'RoCEv2') throw new Error('RoCEv2 interfaces must use mlx5_core and the RoCEv2 transport.');
-    }
     }
     // Reject overlapping CIDRs between distinct network planes
     const ranges = planeKeys
