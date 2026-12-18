@@ -12,8 +12,6 @@ import { ImageCenterSection } from './metal3/ImageCenterSection';
 import ReleaseManagerPanel from './metal3/ReleaseManagerPanel';
 import ImageFactoryCiPanel from './metal3/ImageFactoryCiPanel';
 import { SiteNetworkLldPanel, type SiteNetworkLldPayload } from './metal3/SiteNetworkLldPanel';
-import { SwitchFabricPanel } from './metal3/SwitchFabricPanel';
-import { DataFabricPlanesPanel } from './metal3/DataFabricPlanesPanel';
 import { Day2ResiliencePanel } from './metal3/Day2ResiliencePanel';
 import { AgentMemoryAndAcceptancePanel } from './metal3/AgentMemoryAndAcceptancePanel';
 import { CniUpgradeRevisionPanel } from './metal3/CniUpgradeRevisionPanel';
@@ -5276,17 +5274,6 @@ export const Metal3FleetView: React.FC<Metal3FleetViewProps> = ({
             safeJsonFetch={safeJsonFetch}
             onUpdated={fetchMetal3Data}
           />
-
-          {/* Business data / OVS-DPDK / RoCEv2 kept as three independent planes */}
-          <DataFabricPlanesPanel
-            language={language}
-            siteLldData={siteLldData}
-            safeJsonFetch={safeJsonFetch}
-            onUpdated={fetchMetal3Data}
-          />
-
-          {/* Switch Spine-Leaf fabric and Calico iBGP (read-only reserved CIDRs) */}
-          <SwitchFabricPanel language={language} safeJsonFetch={safeJsonFetch} />
 
           {/* Dual Physical Network Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
