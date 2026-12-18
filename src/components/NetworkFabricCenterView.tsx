@@ -123,6 +123,7 @@ export const NetworkFabricCenterView: React.FC = () => {
           devices,
           auto_apply: true,
           verify: true,
+          rollback_on_failure: true,
           apply_devices: devices,
         }),
       });
@@ -313,7 +314,7 @@ export const NetworkFabricCenterView: React.FC = () => {
                   {applyResults.map((item) => (
                     <div key={item.device_id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1 text-[11px]">
                       <span className="font-mono text-slate-700">{item.device_id}</span>
-                      <span className={item.status === 'APPLIED' || item.status === 'VERIFIED' ? 'text-emerald-600' : item.status === 'FAILED' || item.status === 'VERIFY_FAILED' ? 'text-red-600' : 'text-amber-600'}>
+                      <span className={item.status === 'APPLIED' || item.status === 'VERIFIED' ? 'text-emerald-600' : item.status === 'ROLLED_BACK' ? 'text-amber-600' : item.status === 'FAILED' || item.status === 'VERIFY_FAILED' || item.status === 'ROLLBACK_FAILED' ? 'text-red-600' : 'text-amber-600'}>
                         {item.status}{item.error ? `: ${item.error}` : ''}
                       </span>
                     </div>

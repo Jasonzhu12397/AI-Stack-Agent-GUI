@@ -86,7 +86,14 @@ func resolveSwitchTarget(device fabricSwitchRequest) fabricexec.SwitchTarget {
 	}
 }
 
-func applyFabricConfigs(ctx context.Context, configs map[string]string, devices []fabricSwitchRequest, vendor string, dryRun bool, verify bool, timeout time.Duration) []fabricexec.SwitchApplyResult {
+type fabricApplyOptions struct {
+	Vendor            string
+	DryRun            bool
+	Verify            bool
+	RollbackOnFailure bool
+}
+
+func applyFabricConfigs(ctx context.Context, configs map[string]string, devices []fabricSwitchRequest, options fabricApplyOptions, timeout time.Duration) []fabricexec.SwitchApplyResult {
 	if len(configs) == 0 {
 		return nil
 	}
@@ -104,14 +111,43 @@ func applyFabricConfigs(ctx context.Context, configs map[string]string, devices 
 		device := byID[id]
 		device.ID = id
 		if device.Vendor == "" {
-			device.Vendor = vendor
+			device.Vendor = options.Vendor
 		}
 		applyCtx, cancel := context.WithTimeout(ctx, timeout)
+		target := resolveSwitchTarget(device)
+		previous := ""
+		if options.RollbackOnFailure && !options.DryRun {
+			backupCtx, backupCancel := context.WithTimeout(ctx, timeout)
+			var backupErr error
+			previous, backupErr = fabricexec.ReadRunningConfig(backupCtx, target)
+			backupCancel()
+			if backupErr != nil {
+				results = append(results, fabricexec.SwitchApplyResult{
+					DeviceID: id, Status: "FAILED", DryRun: options.DryRun,
+					Error: "BACKUP_FAILED: " + backupErr.Error(),
+				})
+				cancel()
+				continue
+			}
+		}
 		var result fabricexec.SwitchApplyResult
-		if verify {
-			result = fabricexec.ApplyAndVerify(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+		if options.Verify {
+			result = fabricexec.ApplyAndVerify(applyCtx, target, configs[id], options.DryRun)
 		} else {
-			result = fabricexec.ApplyConfig(applyCtx, resolveSwitchTarget(device), configs[id], dryRun)
+			result = fabricexec.ApplyConfig(applyCtx, target, configs[id], options.DryRun)
+		}
+		if options.RollbackOnFailure && !options.DryRun && (result.Status == "FAILED" || result.Status == "VERIFY_FAILED") {
+			originalErr := result.Error
+			rollbackCtx, rollbackCancel := context.WithTimeout(ctx, timeout)
+			rollbackStatus, rollbackErr := fabricexec.RollbackConfig(rollbackCtx, target, previous)
+			rollbackCancel()
+			if rollbackErr == nil {
+				result.Status = "ROLLED_BACK"
+				result.Error = originalErr + "; configuration rolled back and verified"
+			} else {
+				result.Status = "ROLLBACK_FAILED"
+				result.Error = originalErr + "; rollback failed: " + rollbackStatus + " " + rollbackErr.Error()
+			}
 		}
 		cancel()
 		results = append(results, result)
@@ -194,12 +230,13 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		var request struct {
-			FabricASN    int                    `json:"fabric_asn"`
-			Devices      []fabric.OnboardDevice `json:"devices"`
-			AutoApply    bool                   `json:"auto_apply"`
-			DryRun       bool                   `json:"dry_run"`
-			ApplyDevices []fabricSwitchRequest  `json:"apply_devices"`
-			Verify       bool                   `json:"verify"`
+			FabricASN         int                    `json:"fabric_asn"`
+			Devices           []fabric.OnboardDevice `json:"devices"`
+			AutoApply         bool                   `json:"auto_apply"`
+			DryRun            bool                   `json:"dry_run"`
+			ApplyDevices      []fabricSwitchRequest  `json:"apply_devices"`
+			Verify            bool                   `json:"verify"`
+			RollbackOnFailure bool                   `json:"rollback_on_failure"`
 		}
 		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
@@ -211,7 +248,9 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		if request.AutoApply {
-			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, "", request.DryRun, request.Verify, 30*time.Second)
+			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, fabricApplyOptions{
+				DryRun: request.DryRun, Verify: request.Verify, RollbackOnFailure: request.RollbackOnFailure,
+			}, 30*time.Second)
 			failed := 0
 			for _, item := range applyResults {
 				if item.Status == "FAILED" {
@@ -248,11 +287,12 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		var request struct {
-			Configs map[string]string     `json:"configs"`
-			Devices []fabricSwitchRequest `json:"devices"`
-			Vendor  string                `json:"vendor"`
-			DryRun  bool                  `json:"dry_run"`
-			Verify  bool                  `json:"verify"`
+			Configs           map[string]string     `json:"configs"`
+			Devices           []fabricSwitchRequest `json:"devices"`
+			Vendor            string                `json:"vendor"`
+			DryRun            bool                  `json:"dry_run"`
+			Verify            bool                  `json:"verify"`
+			RollbackOnFailure bool                  `json:"rollback_on_failure"`
 		}
 		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
 			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
@@ -262,10 +302,12 @@ func (s *Server) registerInfraRoutes() {
 			writeError(w, http.StatusBadRequest, "FABRIC_CONFIGS_REQUIRED")
 			return
 		}
-		results := applyFabricConfigs(r.Context(), request.Configs, request.Devices, request.Vendor, request.DryRun, request.Verify, 30*time.Second)
+		results := applyFabricConfigs(r.Context(), request.Configs, request.Devices, fabricApplyOptions{
+			Vendor: request.Vendor, DryRun: request.DryRun, Verify: request.Verify, RollbackOnFailure: request.RollbackOnFailure,
+		}, 30*time.Second)
 		failed := 0
 		for _, item := range results {
-			if item.Status == "FAILED" || item.Status == "VERIFY_FAILED" {
+			if item.Status == "FAILED" || item.Status == "VERIFY_FAILED" || item.Status == "ROLLED_BACK" || item.Status == "ROLLBACK_FAILED" {
 				failed++
 			}
 		}

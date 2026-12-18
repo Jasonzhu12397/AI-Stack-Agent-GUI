@@ -171,7 +171,7 @@ func runSwitchScript(ctx context.Context, target SwitchTarget, script string, ti
 	return out.String(), nil
 }
 
-func readRunningConfig(ctx context.Context, target SwitchTarget) (string, error) {
+func ReadRunningConfig(ctx context.Context, target SwitchTarget) (string, error) {
 	cmd := strings.TrimSpace(os.Getenv("SWITCH_SSH_READ_CONFIG_COMMAND"))
 	if cmd == "" {
 		cmd = "show running-config"
@@ -189,7 +189,7 @@ func VerifyConfig(ctx context.Context, target SwitchTarget, config string) Switc
 		result.Error = "no critical configuration markers to verify"
 		return result
 	}
-	output, err := readRunningConfig(ctx, target)
+	output, err := ReadRunningConfig(ctx, target)
 	result.Output = output
 	if err != nil {
 		result.Status = "VERIFY_FAILED"
@@ -239,6 +239,57 @@ func ApplyConfig(ctx context.Context, target SwitchTarget, config string, dryRun
 	}
 	result.Status = "APPLIED"
 	return result
+}
+
+// SanitizeRunningConfig strips CLI banners, echoed commands and prompts so a
+// captured running configuration can be replayed as a rollback payload.
+func SanitizeRunningConfig(raw string) (string, error) {
+	var kept []string
+	started := false
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r", ""), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "show running-config") {
+			continue
+		}
+		if !started {
+			if strings.HasPrefix(trimmed, "hostname ") || strings.HasPrefix(trimmed, "version ") ||
+				strings.HasPrefix(trimmed, "interface ") || strings.HasPrefix(trimmed, "router ") ||
+				strings.HasPrefix(trimmed, "vlan ") || strings.HasPrefix(trimmed, "ip route") ||
+				trimmed == "!" {
+				started = true
+			} else {
+				continue
+			}
+		}
+		if strings.HasSuffix(trimmed, "#") || strings.HasSuffix(trimmed, ">") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "end") && len(trimmed) == 3 {
+			break
+		}
+		kept = append(kept, line)
+	}
+	config := strings.TrimSpace(strings.Join(kept, "\n"))
+	if config == "" {
+		return "", fmt.Errorf("running configuration did not contain a replayable body")
+	}
+	return config, nil
+}
+
+func RollbackConfig(ctx context.Context, target SwitchTarget, previous string) (string, error) {
+	clean, err := SanitizeRunningConfig(previous)
+	if err != nil {
+		return "", err
+	}
+	res := ApplyConfig(ctx, target, clean, false)
+	if res.Status != "APPLIED" {
+		return res.Status, fmt.Errorf("%s", res.Error)
+	}
+	verify := VerifyConfig(ctx, target, clean)
+	if verify.Status != "VERIFIED" {
+		return verify.Status, fmt.Errorf("%s", verify.Error)
+	}
+	return "VERIFIED", nil
 }
 
 // ApplyAndVerify pushes the config, then reads the running configuration back.

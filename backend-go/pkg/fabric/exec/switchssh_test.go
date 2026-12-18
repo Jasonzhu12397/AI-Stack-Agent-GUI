@@ -61,3 +61,23 @@ func TestVerifyConfigFailsClosedWithoutCredentials(t *testing.T) {
 		t.Fatalf("verification without credentials must fail closed: %+v", res)
 	}
 }
+
+func TestSanitizeRunningConfigStripsBannerPromptsAndEcho(t *testing.T) {
+	raw := "switch-1#show running-config\nBuilding configuration...\n!\nhostname leaf-1\n!\ninterface lo\n ip address 10.255.0.11/32\n!\nend\nswitch-1#"
+	clean, err := SanitizeRunningConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(clean, "show running-config") || strings.Contains(clean, "Building configuration") || strings.Contains(clean, "switch-1#") {
+		t.Fatalf("banner/prompt leaked into rollback payload: %q", clean)
+	}
+	if !strings.Contains(clean, "hostname leaf-1") || !strings.Contains(clean, "ip address 10.255.0.11/32") {
+		t.Fatalf("rollback payload lost configuration: %q", clean)
+	}
+}
+
+func TestSanitizeRunningConfigRejectsEmptyBody(t *testing.T) {
+	if _, err := SanitizeRunningConfig("switch-1#\nend\n"); err == nil {
+		t.Fatal("empty running-config must not become a replayable rollback payload")
+	}
+}
