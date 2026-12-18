@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/connectors"
@@ -51,8 +52,11 @@ func TestTelemetryCollectorMetricsAndMCPHTTP(t *testing.T) {
 		"tool_name": "redfish_inspect_sensors",
 		"args":      map[string]interface{}{"host_name": "bmh-worker-k8s-01"},
 	})
-	if rrInvoke.Code != http.StatusOK {
-		t.Fatalf("expected 200 for allowed MCP invoke, got %d: %s", rrInvoke.Code, rrInvoke.Body.String())
+	if rrInvoke.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 fail-closed for unconfigured MCP transport, got %d: %s", rrInvoke.Code, rrInvoke.Body.String())
+	}
+	if !strings.Contains(rrInvoke.Body.String(), "MCP_SERVER_NOT_CONNECTED") {
+		t.Fatalf("expected explicit MCP_SERVER_NOT_CONNECTED, got %s", rrInvoke.Body.String())
 	}
 
 	rrRAG := doJSONReq(srv, "POST", "/api/v1/knowledge/search", "usr_alex_dev", map[string]interface{}{
