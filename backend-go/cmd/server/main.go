@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,12 +18,37 @@ import (
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/store"
 )
 
-// CORS & Security Headers Middleware
+// CORS & Security Headers Middleware. Origins come from ALLOWED_ORIGINS; a
+// wildcard is never emitted, so a browser on an unknown origin gets no CORS
+// grant even if it reaches the listener.
+func allowedOrigins() map[string]bool {
+	origins := map[string]bool{}
+	for _, origin := range strings.Split(os.Getenv("ALLOWED_ORIGINS"), ",") {
+		if trimmed := strings.TrimSpace(origin); trimmed != "" {
+			origins[trimmed] = true
+		}
+	}
+	if len(origins) == 0 {
+		origins["http://localhost:3000"] = true
+		origins["http://localhost:5173"] = true
+	}
+	return origins
+}
+
 func securityMiddleware(next http.Handler) http.Handler {
+	origins := allowedOrigins()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" && origins[origin] {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Actor-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Actor-ID, X-Agent-Token, X-Platform-API-Key")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Server", "Nova-Atlas-Go-Control-Plane")
@@ -86,7 +112,16 @@ func main() {
 
 	// 3. Graceful Shutdown listener
 	go func() {
-		log.Printf("[NOVA ATLAS GO CONTROL PLANE] Listening and serving at http://0.0.0.0:%s", port)
+		certFile := strings.TrimSpace(os.Getenv("TLS_CERT_FILE"))
+		keyFile := strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
+		if certFile != "" && keyFile != "" {
+			log.Printf("[NOVA ATLAS GO CONTROL PLANE] Serving HTTPS on :%s (cert=%s)", port, certFile)
+			if err := httpServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("Fatal server error: %v", err)
+			}
+			return
+		}
+		log.Printf("[NOVA ATLAS GO CONTROL PLANE] TLS_CERT_FILE/TLS_KEY_FILE not set; serving plain HTTP on :%s. Terminate TLS at a trusted reverse proxy.", port)
 		log.Printf("[NOVA ATLAS GO CONTROL PLANE] Health check: http://0.0.0.0:%s/api/v1/health", port)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("Fatal server error: %v", err)

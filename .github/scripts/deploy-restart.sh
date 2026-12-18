@@ -23,6 +23,9 @@ else
 fi
 sleep 2
 touch /etc/aiagent-v2.env
+if ! grep -q '^ALLOWED_ORIGINS=' /etc/aiagent-v2.env; then
+  echo "ALLOWED_ORIGINS=${METAL3_PUBLIC_BASE_URL:-http://localhost:3000}" >> /etc/aiagent-v2.env
+fi
 if ! grep -q '^AGENT_CONTROL_PLATFORM_KEY=' /etc/aiagent-v2.env; then
   echo "AGENT_CONTROL_PLATFORM_KEY=$(openssl rand -hex 32)" >> /etc/aiagent-v2.env
 fi

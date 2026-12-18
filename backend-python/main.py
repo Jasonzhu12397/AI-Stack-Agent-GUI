@@ -11,7 +11,8 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -94,11 +95,11 @@ class AppRepository:
     def __init__(self) -> None:
         self.start_time = time.time()
         self.current_principal = Principal(
-            actor_id="usr_elena_admin",
-            actor_name="Elena Rostova",
-            role="PLATFORM_ADMIN",
-            tenant_id="tenant_acme_corp",
-            active_project_id="proj_prod_infra",
+            actor_id=os.getenv("LEGACY_PY_ADMIN_ACTOR", "usr_platform_admin"),
+            actor_name=os.getenv("LEGACY_PY_ADMIN_NAME", "Platform Admin"),
+            role=os.getenv("LEGACY_PY_ADMIN_ROLE", "PLATFORM_ADMIN"),
+            tenant_id=os.getenv("LEGACY_PY_TENANT", "tenant_acme_corp"),
+            active_project_id=os.getenv("LEGACY_PY_PROJECT", "proj_prod_infra"),
             permissions=[
                 "AGENT_CREATE", "AGENT_PUBLISH", "RUN_EXECUTE",
                 "APPROVE_RUNS", "USER_MANAGE", "CLUSTER_MANAGE",
@@ -176,13 +177,26 @@ app = FastAPI(
     ),
 )
 
+allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Actor-ID"],
 )
+
+
+@app.middleware("http")
+async def require_legacy_api_key(request: Request, call_next):
+    """The prototype API mutates BMH power state; it must not be anonymous."""
+    if request.url.path.startswith("/api/v1") and not request.url.path.endswith("/health"):
+        expected = os.getenv("LEGACY_PY_API_KEY", "").strip()
+        if not expected:
+            return JSONResponse(status_code=503, content={"detail": "LEGACY_PY_API_KEY is not configured; legacy Python API is disabled"})
+        if request.headers.get("X-API-Key", "").strip() != expected:
+            return JSONResponse(status_code=403, content={"detail": "invalid or missing X-API-Key"})
+    return await call_next(request)
 
 
 @app.get("/api/v1/health")
