@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -65,6 +66,125 @@ func (s *Server) registerInfraRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	// ---------------------------------------------------------------
+	// Fabric topology persistence and lifecycle
+	// ---------------------------------------------------------------
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/topologies", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricTopology/List", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		items := s.Infra.List("fabric_topologies")
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(items), "data": items})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/topologies", func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.authorize(w, r, "FabricTopology/Create", "CLUSTER_MANAGE")
+		if !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		name := firstString(body, "name")
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "FABRIC_TOPOLOGY_NAME_REQUIRED")
+			return
+		}
+		encoded, marshalErr := json.Marshal(body["request"])
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		var request fabric.Request
+		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		result, planErr := fabric.Plan(request)
+		if planErr != nil {
+			writeError(w, http.StatusBadRequest, planErr.Error())
+			return
+		}
+		record := map[string]interface{}{
+			"id":               infra.NewID("fabric"),
+			"name":             name,
+			"request":          request,
+			"status":           "PLANNED",
+			"plan_hash":        planHash(result),
+			"switch_configs":   result.SwitchConfigs,
+			"calico_manifests": result.CalicoManifests,
+			"created_by":       actor.ActorName,
+			"created_at":       nowRFC3339(),
+			"updated_at":       nowRFC3339(),
+		}
+		writeJSON(w, http.StatusCreated, map[string]interface{}{"success": true, "data": s.Infra.Add("fabric_topologies", record)})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/topologies/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricTopology/Read", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Find("fabric_topologies", r.PathValue("id"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric topology not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": item})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/topologies/{id}/replan", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricTopology/Replan", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		item, found := s.Infra.Find("fabric_topologies", r.PathValue("id"))
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric topology not found")
+			return
+		}
+		encoded, marshalErr := json.Marshal(item["request"])
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		var request fabric.Request
+		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+			writeJSON(w, http.StatusConflict, map[string]interface{}{
+				"success": false, "error_code": "FABRIC_STORED_REQUEST_INVALID",
+			})
+			return
+		}
+		result, planErr := fabric.Plan(request)
+		if planErr != nil {
+			writeError(w, http.StatusBadRequest, planErr.Error())
+			return
+		}
+		updated, found := s.Infra.Update("fabric_topologies", r.PathValue("id"), map[string]interface{}{
+			"status":           "PLANNED",
+			"plan_hash":        planHash(result),
+			"switch_configs":   result.SwitchConfigs,
+			"calico_manifests": result.CalicoManifests,
+			"updated_at":       nowRFC3339(),
+		})
+		if !found {
+			writeError(w, http.StatusNotFound, "fabric topology not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": updated})
+	})
+
+	s.Mux.HandleFunc("DELETE /api/v1/metal3/fabric/topologies/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricTopology/Delete", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if !s.Infra.Delete("fabric_topologies", r.PathValue("id")) {
+			writeError(w, http.StatusNotFound, "fabric topology not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	})
 
 	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/routing/validate", func(w http.ResponseWriter, r *http.Request) {
@@ -786,6 +906,12 @@ func (s *Server) registerInfraRoutes() {
 			"status": "READY", "updated_at": nowRFC3339(),
 		}})
 	})
+}
+
+func planHash(result *fabric.Result) string {
+	payload, _ := json.Marshal(result)
+	sum := sha256.Sum256(payload)
+	return fmt.Sprintf("%x", sum)
 }
 
 func readObject(r *http.Request) (map[string]interface{}, bool) {

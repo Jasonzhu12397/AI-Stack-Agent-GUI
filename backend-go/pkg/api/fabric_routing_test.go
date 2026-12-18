@@ -135,3 +135,54 @@ func TestFabricConstantsAreReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestFabricTopologyLifecycleIsPersisted(t *testing.T) {
+	srv := newTestServer()
+	createBody := map[string]interface{}{
+		"name":    "site-a",
+		"request": fabricPlanPayload(),
+	}
+	rrCreate := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies", "usr_elena_admin", createBody)
+	if rrCreate.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d body=%s", rrCreate.Code, rrCreate.Body.String())
+	}
+	var created struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(rrCreate.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	id, _ := created.Data["id"].(string)
+	if id == "" || created.Data["status"] != "PLANNED" || created.Data["plan_hash"] == "" {
+		t.Fatalf("unexpected created record: %v", created.Data)
+	}
+
+	rrGet := doJSONReq(srv, "GET", "/api/v1/metal3/fabric/topologies/"+id, "usr_elena_admin", nil)
+	if rrGet.Code != http.StatusOK || !strings.Contains(rrGet.Body.String(), "site-a") {
+		t.Fatalf("expected stored topology, got %d body=%s", rrGet.Code, rrGet.Body.String())
+	}
+
+	rrReplan := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies/"+id+"/replan", "usr_elena_admin", nil)
+	if rrReplan.Code != http.StatusOK {
+		t.Fatalf("expected replan 200, got %d body=%s", rrReplan.Code, rrReplan.Body.String())
+	}
+
+	rrDelete := doJSONReq(srv, "DELETE", "/api/v1/metal3/fabric/topologies/"+id, "usr_elena_admin", nil)
+	if rrDelete.Code != http.StatusOK {
+		t.Fatalf("expected delete 200, got %d body=%s", rrDelete.Code, rrDelete.Body.String())
+	}
+	rrGone := doJSONReq(srv, "GET", "/api/v1/metal3/fabric/topologies/"+id, "usr_elena_admin", nil)
+	if rrGone.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after delete, got %d", rrGone.Code)
+	}
+}
+
+func TestFabricTopologyLifecycleRequiresClusterManage(t *testing.T) {
+	srv := newTestServer()
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/topologies", "usr_alex_dev", map[string]interface{}{
+		"name": "denied", "request": fabricPlanPayload(),
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d body=%s", rr.Code, rr.Body.String())
+	}
+}
