@@ -18,6 +18,10 @@
 - [ADR 0001：历史技术选型（中文）](adr/0001-technology-stack-and-executable-skeleton.zh-CN.md) · [English](adr/0001-technology-stack-and-executable-skeleton.en.md)
 - [工程开发手册（中文）](vibe-coding.md) · [English](vibe-coding.en.md)
 
+## 网络与 Data Fabric
+
+- [Data Fabric 与网络总体设计（中文）](network-fabric.zh-CN.md) · [English](network-fabric.md)
+
 ## 安全与集成
 
 - [威胁模型（中文）](threat-model.zh-CN.md) · [English](threat-model.en.md)
