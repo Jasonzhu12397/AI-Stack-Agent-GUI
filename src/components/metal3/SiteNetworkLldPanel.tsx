@@ -126,7 +126,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     setNtpServersText((active.ntp_servers || []).join(', '));
     const nextDrafts: Record<string, PlaneDraft> = {};
     for (const key of PLANE_ORDER) {
-      const plane: NetworkPlaneLLD | undefined = active.planes?.[key];
+      const plane: NetworkPlaneLLD | undefined = active.planes?.[key] || siteLldData?.defaults?.planes?.[key];
       if (!plane) continue;
       nextDrafts[key] = {
         vlan_id: String(plane.vlan_id),
@@ -143,7 +143,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
       };
     }
     setPlaneDrafts(nextDrafts);
-  }, [active]);
+  }, [active, siteLldData?.defaults]);
 
   const updateDraft = (key: SiteNetworkPlaneKey, patch: Partial<PlaneDraft>) => {
     setPlaneDrafts((prev) => ({ ...prev, [key]: { ...(prev[key] || emptyDraft()), ...patch } }));
@@ -429,7 +429,7 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
   }).length;
 
   const renderPlaneRow = (key: SiteNetworkPlaneKey) => {
-    const plane = active?.planes?.[key];
+    const plane = active?.planes?.[key] || siteLldData?.defaults?.planes?.[key];
     const draft = planeDrafts[key];
     if (!plane || !draft) return null;
     const isDpdk = key === 'ovs_dpdk';
