@@ -1,31 +1,29 @@
 import { Principal, ToolDefinition, PolicyDecision, RiskLevel } from '../contracts/types';
+import { sha256Hex } from './sha256';
 
 export class PolicyEngine {
   public static readonly CURRENT_POLICY_VERSION = 'v1.4.0-strict';
 
   /**
-   * Deterministic SHA-256 equivalent plan hash for binding approvals to arguments.
-   * Simple portable hash for node/browser environments.
+   * SHA-256 over a canonical JSON payload. Nested object keys are sorted so an
+   * approval is bound to the exact tool, arguments and target.
    */
+  public static canonicalize(value: any): string {
+    if (Array.isArray(value)) return `[${value.map((item) => this.canonicalize(item)).join(',')}]`;
+    if (value && typeof value === 'object') {
+      const keys = Object.keys(value).sort();
+      return `{${keys.map((key) => `${JSON.stringify(key)}:${this.canonicalize(value[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value ?? null);
+  }
+
   public static computePlanHash(toolId: string, args: Record<string, any>, targetResource?: string): string {
-    const canonicalPayload = JSON.stringify({
+    const canonicalPayload = this.canonicalize({
       tool_id: toolId,
-      args: Object.keys(args || {})
-        .sort()
-        .reduce((acc, key) => {
-          acc[key] = args[key];
-          return acc;
-        }, {} as Record<string, any>),
+      args: args || {},
       target: targetResource || 'DEFAULT_TARGET',
     });
-
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < canonicalPayload.length; i++) {
-      hash ^= canonicalPayload.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    const hex = (hash >>> 0).toString(16).padStart(8, '0');
-    return `plan_hash_${hex}_len${canonicalPayload.length}`;
+    return `sha256_${sha256Hex(canonicalPayload)}`;
   }
 
   /**

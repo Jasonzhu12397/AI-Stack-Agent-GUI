@@ -7,7 +7,8 @@ import { weatherForPlace } from './workbenchRoutes';
 import { travelRouter } from './travelRoutes';
 import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
-import { FakeModel, FakeToolExecutor, FakeMCPServer } from '../domain/fakeProviders';
+import { FakeModel, FakeMCPServer } from '../domain/fakeProviders';
+import { ToolRuntime } from '../domain/toolRuntime';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -1392,7 +1393,9 @@ apiRouter.post('/tools/:id/test', async (req: Request, res: Response) => {
       decision.required_plan_hash &&
       req.body?.confirmed_plan_hash === decision.required_plan_hash,
   );
-  const result = await FakeToolExecutor.execute(call, tool, { approvedHighRisk });
+  const result = approvedHighRisk || decision.decision === 'ALLOW'
+    ? await ToolRuntime.execute(call, tool)
+    : { status: 'REJECTED' as const, sanitized_error: decision.reason, elapsed_ms: 0, trace_id: call.trace_id };
   res.json({ decision, result });
 });
 
@@ -2547,7 +2550,7 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
       });
     } else {
       // Allowed
-      const toolRes = await FakeToolExecutor.execute(toolCall, toolDef);
+      const toolRes = await ToolRuntime.execute(toolCall, toolDef);
       newRun.steps.push({
         step_id: toolCall.step_id,
         step_name: `Tool Execution: ${toolDef.name}`,
@@ -2559,11 +2562,14 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
         duration_ms: toolRes.elapsed_ms,
         policy_decision: policyDecision,
       });
-      newRun.state = 'SUCCEEDED';
-      newRun.final_output = {
-        status: 'COMPLETE',
-        summary: `Agent execution finalized with 2 steps. Safe tool calculation output: ${JSON.stringify(toolRes.validated_output)}`,
-      };
+      newRun.state = toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
+      newRun.final_output = toolRes.status === 'SUCCESS'
+        ? {
+            status: 'COMPLETE',
+            summary: `Agent execution finalized. Tool output: ${JSON.stringify(toolRes.validated_output)}`,
+          }
+        : { status: 'FAILED', summary: toolRes.sanitized_error || 'Tool execution failed.' };
+      newRun.error_message = toolRes.status === 'SUCCESS' ? undefined : toolRes.sanitized_error;
       newRun.completed_at = new Date().toISOString();
     }
   } else {
@@ -3058,7 +3064,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             args: toolCall.args,
           });
           if (policyDecision.decision === 'ALLOW') {
-            const toolRes = await FakeToolExecutor.execute(toolCall, toolDef);
+            const toolRes = await ToolRuntime.execute(toolCall, toolDef);
             steps.push({
               step_id: toolCall.step_id,
               step_name: `Layer ${layerIdx + 1}: ${node.name}`,

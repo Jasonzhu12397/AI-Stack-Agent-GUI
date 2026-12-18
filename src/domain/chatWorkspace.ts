@@ -1837,20 +1837,13 @@ export class ChatWorkspaceEngine {
       });
     }
 
-    // Complete any mounted tool cards cleanly
+    // Mounted capabilities are only advertised. This path performs no tool
+    // call, so it must never emit started/completed events or a fake duration.
     for (const tc of state.run.tool_calls) {
       if (state.cancelled) return;
-      tc.status = 'RUNNING';
-      tc.progress = 50;
-      this.emitEvent(state, 'tool.started', { tool_call_id: tc.tool_call_id, tool_name: tc.tool_name });
-      tc.status = 'COMPLETED';
-      tc.progress = 100;
-      tc.elapsed_ms = 45;
-      tc.status_text = 'Completed cleanly';
-      this.emitEvent(state, 'tool.completed', {
-        tool_call_id: tc.tool_call_id,
-        result_summary: tc.result_summary || 'Tool execution succeeded',
-      });
+      tc.status = 'PENDING';
+      tc.progress = 0;
+      tc.status_text = 'Available — not invoked in this run';
     }
 
     if (step0 && !state.cancelled) {
