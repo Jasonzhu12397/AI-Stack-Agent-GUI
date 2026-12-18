@@ -334,6 +334,33 @@ async function executeGovernedLlmStep(params: {
   };
 }
 
+function workflowRetryPolicy(node: any): { max_attempts: number; backoff_ms: number } {
+  const retry = node?.config?.retry;
+  const maxAttempts = Number(retry?.max_attempts ?? node?.config?.max_attempts ?? 1);
+  const backoffMs = Number(retry?.backoff_ms ?? 250);
+  return {
+    max_attempts: Math.max(1, Math.min(Number.isFinite(maxAttempts) ? maxAttempts : 1, 5)),
+    backoff_ms: Math.max(0, Math.min(Number.isFinite(backoffMs) ? backoffMs : 250, 5000)),
+  };
+}
+
+async function runNodeWithRetry<T>(
+  node: any,
+  operation: (attempt: number) => Promise<T>,
+  isFailure: (result: T) => boolean,
+): Promise<{ value: T; attempts: number }> {
+  const policy = workflowRetryPolicy(node);
+  let value!: T;
+  for (let attempt = 1; attempt <= policy.max_attempts; attempt++) {
+    value = await operation(attempt);
+    if (!isFailure(value)) return { value, attempts: attempt };
+    if (attempt < policy.max_attempts && policy.backoff_ms > 0) {
+      await new Promise(resolve => setTimeout(resolve, policy.backoff_ms));
+    }
+  }
+  return { value, attempts: policy.max_attempts };
+}
+
 // 2. OpenAPI 3.1 Spec endpoint
 apiRouter.get('/openapi.json', (req: Request, res: Response) => {
   res.json({
@@ -3184,13 +3211,20 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
         const promptText =
           String(node.config?.prompt || '').trim() ||
           `Execute DAG step '${node.name}' for workflow '${wf.name}' with input params: ${JSON.stringify(req.body?.input_params || {})}`;
-        const llmRes = await executeGovernedLlmStep({
-          requestedModelId: nodeModelId,
-          requestedMode,
-          prompt: promptText,
-          systemPrompt: `You are executing DAG node '${node.name}' inside workflow '${wf.name}'.`,
-          tenantId: (req as any).principal?.tenant_id,
-        });
+        const llmAttempt = await runNodeWithRetry(
+          node,
+          () =>
+            executeGovernedLlmStep({
+              requestedModelId: nodeModelId,
+              requestedMode,
+              prompt: promptText,
+              systemPrompt: `You are executing DAG node '${node.name}' inside workflow '${wf.name}'.`,
+              tenantId: (req as any).principal?.tenant_id,
+            }),
+          result => result.ok === false,
+        );
+        const llmRes = llmAttempt.value;
+        const llmAttempts = llmAttempt.attempts;
 
         if (llmRes.ok === false) {
           workflowFailed = { code: llmRes.code, message: llmRes.message };
@@ -3222,7 +3256,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           state: 'SUCCEEDED',
           execution_mode: llmRes.execution_mode,
           input: { layer: layerIdx + 1, node_id: node.id, model_id: nodeModelId, params: req.body?.input_params || {} },
-          output: { ...llmRes.output, verified_dag_layer: layerIdx + 1 },
+          output: { ...llmRes.output, verified_dag_layer: layerIdx + 1, retry_attempts: llmAttempts },
           duration_ms: llmRes.duration_ms,
           token_usage: llmRes.usage,
         });
@@ -3248,7 +3282,13 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             args: toolCall.args,
           });
           if (policyDecision.decision === 'ALLOW') {
-            const toolRes = await ToolRuntime.execute(toolCall, toolDef);
+            const toolAttempt = await runNodeWithRetry(
+              node,
+              () => ToolRuntime.execute(toolCall, toolDef),
+              result => result.status !== 'SUCCESS',
+            );
+            const toolRes = toolAttempt.value;
+            const toolAttempts = toolAttempt.attempts;
             steps.push({
               step_id: toolCall.step_id,
               step_name: `Layer ${layerIdx + 1}: ${node.name}`,
@@ -3257,11 +3297,18 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
               state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
               execution_mode: 'mock_sandbox',
               input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolDef.id, args: toolCall.args },
-              output: { status: toolRes.status, validated_output: toolRes.validated_output, verified_dag_layer: layerIdx + 1 },
+              output: { status: toolRes.status, validated_output: toolRes.validated_output, verified_dag_layer: layerIdx + 1, retry_attempts: toolAttempts },
               error: toolRes.sanitized_error,
               duration_ms: toolRes.elapsed_ms,
               policy_decision: policyDecision,
             });
+            if (toolRes.status !== 'SUCCESS') {
+              workflowFailed = {
+                code: 'TOOL_EXECUTION_FAILED',
+                message: toolRes.sanitized_error || `Tool '${toolDef.id}' failed.`,
+              };
+              break;
+            }
           } else {
             steps.push({
               step_id: toolCall.step_id,

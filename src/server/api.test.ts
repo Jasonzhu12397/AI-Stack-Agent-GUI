@@ -255,3 +255,55 @@ test('API /workflows/:id/run resumes a stored run from durable step outputs', as
     server.close();
   }
 });
+
+test('workflow TOOL nodes honor retry policy and still fail closed', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Retry Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          {
+            id: 'tool_retry',
+            name: 'Simulated deploy',
+            type: 'TOOL',
+            config: {
+              tool_id: 'fake_db_query',
+              args: { query_type: 'cluster_health' },
+              retry: { max_attempts: 3, backoff_ms: 10 },
+            },
+            position: { x: 240, y: 80 },
+          },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 440, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'tool_retry' },
+          { id: 'e2', source: 'tool_retry', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(created.status, 200);
+    const wfId = (await created.json()).data.id;
+
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    const body = await run.json();
+    assert.equal(run.status, 502, JSON.stringify(body.data?.steps || body));
+    assert.equal(body.data.state, 'FAILED');
+    const failedStep = body.data.steps.find((step: any) => step.node_id === 'tool_retry');
+    assert.equal(failedStep.output.retry_attempts, 3);
+    assert.equal(failedStep.state, 'FAILED');
+  } finally {
+    server.close();
+  }
+});
