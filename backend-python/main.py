@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 # ============================================================================
@@ -177,7 +177,12 @@ app = FastAPI(
     ),
 )
 
-allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173").split(",") if origin.strip()]
+default_origins = "http://localhost:3000,http://localhost:5173"
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", default_origins).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -193,7 +198,10 @@ async def require_legacy_api_key(request: Request, call_next):
     if request.url.path.startswith("/api/v1") and not request.url.path.endswith("/health"):
         expected = os.getenv("LEGACY_PY_API_KEY", "").strip()
         if not expected:
-            return JSONResponse(status_code=503, content={"detail": "LEGACY_PY_API_KEY is not configured; legacy Python API is disabled"})
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "LEGACY_PY_API_KEY is not configured; legacy Python API is disabled"},
+            )
         if request.headers.get("X-API-Key", "").strip() != expected:
             return JSONResponse(status_code=403, content={"detail": "invalid or missing X-API-Key"})
     return await call_next(request)
