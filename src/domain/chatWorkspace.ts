@@ -24,6 +24,7 @@ import { globalPersonalAgentEngine } from './personalAgent';
 import { PluginRegistry } from './plugins';
 import { PolicyEngine } from './policyEngine';
 import { ToolRuntime } from './toolRuntime';
+import { planToolCallWithModel, ToolPlanError } from './toolAutoPlanner';
 import { globalStore } from '../server/store';
 import { buildLiveGeoContext } from '../server/workbenchRoutes';
 import {
@@ -1846,9 +1847,54 @@ export class ChatWorkspaceEngine {
     }
 
     // Tool calls are executed through the same governed runtime used by
-    // workflows and agents. Without explicit arguments the card stays PENDING:
-    // it is advertised, never reported as executed.
+    // workflows and agents. If the caller enabled tools without arguments,
+    // the model proposes one call constrained to the published schema; the
+    // proposal itself is not execution and still passes policy below.
     const toolResultsForPrompt: string[] = [];
+    const toolArgs: Record<string, Record<string, any>> = { ...(params.toolArgs || {}) };
+    const useDeterministicSandboxForPlanning =
+      routeDecision.selectedProvider === 'FAKE' ||
+      (routeDecision.requestedModelId === 'auto' && !routeDecision.liveConfigured);
+    const autoPlanCandidates = state.run.tool_calls
+      .filter(tc => !tc.requires_confirmation && !toolArgs[tc.tool_id])
+      .map(tc => globalStore.tools.get(tc.tool_id))
+      .filter((tool): tool is NonNullable<typeof tool> => Boolean(tool));
+    if (!useDeterministicSandboxForPlanning && autoPlanCandidates.length > 0 && !params.directAnswer) {
+      try {
+        const plan = await planToolCallWithModel({
+          tools: autoPlanCandidates,
+          goal: params.prompt,
+          complete: async (systemPrompt, userPrompt) => {
+            const planner = await streamUnifiedModelCompletion({
+              decision: routeDecision,
+              prompt: userPrompt,
+              systemPrompt,
+              history: [],
+              tenantId: params.tenantId,
+              signal: state.abortController?.signal,
+              onDelta: () => undefined,
+            });
+            if (planner.ok === false) {
+              throw new ToolPlanError(planner.code, planner.reason);
+            }
+            return planner.content;
+          },
+        });
+        if (plan) {
+          toolArgs[plan.tool_id] = plan.arguments;
+          state.run.logs.push(`[Tool Planner] selected ${plan.tool_id}: ${plan.thought || 'schema-constrained arguments'}`);
+        }
+      } catch (err: any) {
+        const code = err instanceof ToolPlanError ? err.code : 'PLANNER_ERROR';
+        state.run.logs.push(`[Tool Planner] ${code}: ${String(err?.message || err)}`);
+        for (const tc of state.run.tool_calls) {
+          if (!toolArgs[tc.tool_id] && !tc.requires_confirmation) {
+            tc.status = 'PENDING';
+            tc.status_text = `Automatic tool selection failed (${code}); not executed`;
+          }
+        }
+      }
+    }
     for (const tc of state.run.tool_calls) {
       if (state.cancelled) return;
       if (tc.requires_confirmation) {
@@ -1857,7 +1903,7 @@ export class ChatWorkspaceEngine {
         continue;
       }
       const toolDef = globalStore.tools.get(tc.tool_id);
-      const args = params.toolArgs?.[tc.tool_id];
+      const args = toolArgs[tc.tool_id];
       if (!toolDef || !args) {
         tc.status = 'PENDING';
         tc.progress = 0;
