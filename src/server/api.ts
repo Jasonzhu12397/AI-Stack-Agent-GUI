@@ -10,6 +10,7 @@ import { RunStateMachine } from '../domain/stateMachine';
 import { FakeModel, FakeMCPServer } from '../domain/fakeProviders';
 import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
+import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -346,6 +347,7 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/principals/me': { get: { summary: 'Get current authenticated identity' } },
       '/api/v1/agents': { get: { summary: 'List tenant agents' }, post: { summary: 'Create agent draft' } },
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
+      '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/workflows': { get: { summary: 'List workflows' } },
       '/api/v1/workflows/{id}/run': { post: { summary: 'Execute workflow DAG run' } },
       '/api/v1/runs': { get: { summary: 'List execution runs' } },
@@ -3370,6 +3372,262 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     });
   }
 
+  res.json({ success: true, data: run });
+});
+
+apiRouter.post('/agents/:id/team-run', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const lead = globalStore.agents.get(req.params.id);
+  if (!lead) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Lead agent not found' } });
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, lead.tenant_id);
+    IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, lead.project_id);
+  } catch (err: any) {
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+  }
+
+  const rawAssignments = Array.isArray(req.body?.assignments) ? req.body.assignments : [];
+  if (!rawAssignments.length || rawAssignments.length > 16) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ASSIGNMENTS', message: 'assignments must contain 1-16 member tasks.' },
+    });
+  }
+
+  const assignments: AgentTeamAssignment[] = [];
+  for (const [index, item] of rawAssignments.entries()) {
+    const member = globalStore.agents.get(String(item?.agent_id || ''));
+    if (!member) {
+      return res.status(404).json({
+        error: { code: 'MEMBER_NOT_FOUND', message: `Member agent '${item?.agent_id}' not found.` },
+      });
+    }
+    try {
+      IdentityManager.verifyTenantBoundary(principal.tenant_id, member.tenant_id);
+      IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, member.project_id);
+    } catch (err: any) {
+      return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+    }
+    assignments.push({
+      assignment_id: String(item?.assignment_id || `assign_${index + 1}`),
+      agent_id: member.id,
+      role: String(item?.role || member.name),
+      task: String(item?.task || '').trim() || `Execute delegated task for ${lead.name}`,
+      arguments: item?.arguments && typeof item.arguments === 'object' ? item.arguments : undefined,
+    });
+  }
+
+  const runId = `run_team_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const traceId = `tr_team_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const startedAt = new Date().toISOString();
+  const memberSteps: StepRun[] = [];
+
+  let result;
+  try {
+    result = await runAgentTeam({
+      lead_agent_id: lead.id,
+      goal: String(req.body?.input_query || 'Multi-agent delegated task'),
+      assignments,
+      concurrency: Number(req.body?.concurrency) || assignments.length,
+      delegate: async (assignment) => {
+        const member = globalStore.agents.get(assignment.agent_id)!;
+        const version = member.published_versions.find(v => v.version === member.active_version) || member.published_versions[0];
+        if (!version) {
+          return {
+            assignment_id: assignment.assignment_id,
+            agent_id: member.id,
+            role: assignment.role,
+            status: 'FAILED' as const,
+            error: 'MEMBER_HAS_NO_PUBLISHED_VERSION',
+            duration_ms: 0,
+          };
+        }
+        const requestedTool = String(assignment.arguments?.tool_id || '');
+        const toolId = requestedTool || version.tool_whitelist[0] || '';
+        const toolDef = toolId ? globalStore.tools.get(toolId) : undefined;
+
+        if (!toolDef) {
+          // No executable tool: the member answers through the governed model
+          // path. In sandbox mode this is explicitly a simulated answer.
+          const llm = await executeGovernedLlmStep({
+            requestedModelId: version.snapshot.model_id,
+            requestedMode: 'sandbox',
+            prompt: assignment.task,
+            systemPrompt: version.system_prompt,
+            tenantId: principal.tenant_id,
+          });
+          if (llm.ok === false) {
+            return {
+              assignment_id: assignment.assignment_id,
+              agent_id: member.id,
+              role: assignment.role,
+              status: 'FAILED' as const,
+              error: `${llm.code}: ${llm.message}`,
+              duration_ms: llm.duration_ms,
+            };
+          }
+          const step: StepRun = {
+            step_id: `st_team_${assignment.assignment_id}`,
+            step_name: `${assignment.role}: delegated LLM task`,
+            node_id: member.id,
+            node_type: 'LLM',
+            state: 'SUCCEEDED',
+            execution_mode: llm.execution_mode,
+            input: { task: assignment.task },
+            output: llm.output,
+            duration_ms: llm.duration_ms,
+            token_usage: llm.usage,
+          };
+          memberSteps.push(step);
+          return {
+            assignment_id: assignment.assignment_id,
+            agent_id: member.id,
+            role: assignment.role,
+            status: 'SUCCEEDED' as const,
+            output: llm.output,
+            duration_ms: llm.duration_ms,
+          };
+        }
+
+        const toolCall: ToolCall = {
+          tool_id: toolDef.id,
+          version: toolDef.version,
+          args: assignment.arguments?.args && typeof assignment.arguments.args === 'object'
+            ? assignment.arguments.args
+            : {},
+          actor: principal,
+          tenant_id: principal.tenant_id,
+          project_id: principal.active_project_id,
+          run_id: runId,
+          step_id: `st_team_${assignment.assignment_id}`,
+          trace_id: traceId,
+        };
+        const policyDecision = PolicyEngine.evaluateToolCall({
+          principal,
+          agentWhitelist: version.tool_whitelist,
+          tool: toolDef,
+          args: toolCall.args,
+        });
+        if (policyDecision.decision !== 'ALLOW') {
+          memberSteps.push({
+            step_id: toolCall.step_id,
+            step_name: `${assignment.role}: ${toolDef.name}`,
+            node_id: member.id,
+            node_type: 'TOOL',
+            state: policyDecision.decision === 'REQUIRE_APPROVAL' ? 'WAITING_APPROVAL' : 'FAILED',
+            input: toolCall.args,
+            policy_decision: policyDecision,
+            error: policyDecision.decision === 'DENY' ? policyDecision.reason : 'APPROVAL_REQUIRED',
+          });
+          return {
+            assignment_id: assignment.assignment_id,
+            agent_id: member.id,
+            role: assignment.role,
+            status: 'FAILED' as const,
+            error: `POLICY_${policyDecision.decision}: ${policyDecision.reason}`,
+            duration_ms: 0,
+            tool_id: toolDef.id,
+          };
+        }
+        const toolRes = await ToolRuntime.execute(toolCall, toolDef);
+        memberSteps.push({
+          step_id: toolCall.step_id,
+          step_name: `${assignment.role}: ${toolDef.name}`,
+          node_id: member.id,
+          node_type: 'TOOL',
+          state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
+          input: toolCall.args,
+          output: toolRes.validated_output,
+          error: toolRes.sanitized_error,
+          duration_ms: toolRes.elapsed_ms,
+          policy_decision: policyDecision,
+        });
+        return {
+          assignment_id: assignment.assignment_id,
+          agent_id: member.id,
+          role: assignment.role,
+          status: toolRes.status === 'SUCCESS' ? ('SUCCEEDED' as const) : ('FAILED' as const),
+          output: toolRes.validated_output,
+          error: toolRes.sanitized_error,
+          duration_ms: toolRes.elapsed_ms,
+          tool_id: toolDef.id,
+        };
+      },
+      aggregate: async (results, sharedState) => {
+        const summary = `Lead agent '${lead.name}' aggregated ${results.length} member results: ${results
+          .map(r => `${r.role}=${r.status}`)
+          .join(', ')}. Shared outputs=${Object.keys(sharedState.outputs).length}.`;
+        return { summary, ok: results.every(r => r.status === 'SUCCEEDED') };
+      },
+    });
+  } catch (err: any) {
+    return res.status(502).json({
+      error: { code: 'TEAM_RUN_FAILED', message: String(err?.message || err) },
+    });
+  }
+
+  const run: Run = {
+    id: runId,
+    target_type: 'AGENT',
+    target_id: lead.id,
+    target_version: lead.active_version || 'Draft',
+    target_name: `${lead.name} (Agent Team)`,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    state: result.status === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED',
+    execution_mode: 'mock_sandbox',
+    started_at: startedAt,
+    completed_at: new Date().toISOString(),
+    created_at: startedAt,
+    updated_at: new Date().toISOString(),
+    initiator: principal,
+    snapshot: lead.published_versions[0]?.snapshot || {
+      definition_id: lead.id,
+      definition_version: lead.active_version || 'Draft',
+      definition_name: lead.name,
+      model_id: 'fake_fast_model',
+      model_version: '2026.11',
+      tool_versions: {},
+      skill_versions: {},
+      policy_version: PolicyEngine.CURRENT_POLICY_VERSION,
+      created_at: startedAt,
+      snapshot_hash: `snap_team_${Date.now()}`,
+    },
+    steps: memberSteps,
+    input_data: {
+      input_query: req.body?.input_query,
+      assignments: assignments.map(a => ({ assignment_id: a.assignment_id, agent_id: a.agent_id, role: a.role })),
+      shared_state: result.shared_state,
+    },
+    final_output: {
+      status: result.status === 'SUCCEEDED' ? 'COMPLETE' : 'FAILED',
+      summary: result.summary,
+      shared_state: result.shared_state,
+    },
+    error_message: result.error,
+    trace_id: traceId,
+    total_tokens: 0,
+    total_cost_usd: 0,
+  };
+  globalStore.runs.set(run.id, run);
+  globalStore.recordAudit({
+    trace_id: traceId,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'RUN_CREATED',
+    target_resource: `AgentTeam/${lead.id}`,
+    summary: `Agent team run ${run.id}: ${run.state} (${result.results.length} members)`,
+    payload_redacted: { run_id: run.id, assignments: assignments.length, status: result.status },
+    status: run.state === 'SUCCEEDED' ? 'SUCCESS' : 'FAILURE',
+  });
+
+  if (result.status !== 'SUCCEEDED') {
+    return res.status(502).json({ success: false, error: { code: 'TEAM_RUN_FAILED', message: result.error }, data: run });
+  }
   res.json({ success: true, data: run });
 });
 
