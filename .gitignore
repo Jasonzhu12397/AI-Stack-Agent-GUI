@@ -17,4 +17,7 @@ __pycache__/
 deploy/metal3-offline/k8s-bins/registry
 deploy/metal3-offline/k8s-bins/regctl
 deploy/metal3-offline/images/*.tar
+
+# Runtime state and local agent data must never be committed.
+.data/
 backend-go/pkg/api/.data/
