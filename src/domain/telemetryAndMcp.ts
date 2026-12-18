@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { globalMetal3Engine } from './metal3';
@@ -416,6 +417,40 @@ export interface KnowledgeHit {
   project_id: string;
 }
 
+function hashText(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+export function resolveMcpEndpoint(serverId: string): string {
+  const raw = (process.env.MCP_SERVER_ENDPOINTS || '').trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const endpoint = parsed[serverId];
+      if (typeof endpoint === 'string' && endpoint.trim()) return endpoint.trim();
+    } catch {
+      throw new Error('MCP_SERVER_ENDPOINTS must be valid JSON mapping server ids to URLs');
+    }
+  }
+  const envName = `MCP_${serverId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_ENDPOINT`;
+  const endpoint = (process.env[envName] || '').trim();
+  return endpoint;
+}
+
 export function sanitizeUntrustedDescription(raw: string): string {
   const markers = ['ignore previous instructions', 'bypass approval', 'system prompt:', '<script'];
   let cleaned = raw;
@@ -437,6 +472,7 @@ export class MCPRegistry {
   private docs: KnowledgeDocument[] = [];
   private readonly persistFilePath: string | null;
   private walLastSavedAt: string | null = null;
+  private docEmbeddings: Map<string, { fingerprint: string; vector: number[] }> = new Map();
 
   constructor(persistFilePath?: string | null) {
     const isTestProcess =
@@ -758,7 +794,25 @@ export class MCPRegistry {
     return [...srv.tools];
   }
 
-  invokeTool(serverId: string, toolName: string, args: Record<string, any>, actorPerms: string[]) {
+  // Real MCP gateway: tool calls are sent to the configured Streamable HTTP /
+  // JSON-RPC endpoint. No endpoint means the call fails closed; the control
+  // plane must never report a sandbox echo as an executed tool.
+  async invokeTool(
+    serverId: string,
+    toolName: string,
+    args: Record<string, any>,
+    actorPerms: string[],
+  ): Promise<{
+    jsonrpc: '2.0';
+    decision: 'ALLOW' | 'REQUIRE_APPROVAL';
+    server_id: string;
+    tool: string;
+    untrusted_output: boolean;
+    requires_planhash?: boolean;
+    message?: string;
+    executed_at?: string;
+    result?: unknown;
+  }> {
     const srv = this.servers.get(serverId);
     if (!srv) throw new Error(`MCP server '${serverId}' not found`);
     const targetTool = srv.tools.find(t => t.name === toolName);
@@ -781,6 +835,51 @@ export class MCPRegistry {
       };
     }
 
+    const endpoint = resolveMcpEndpoint(serverId);
+    if (!endpoint) {
+      throw new Error(`MCP_SERVER_NOT_CONNECTED: no endpoint configured for '${serverId}'`);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(process.env.MCP_SERVER_BEARER_TOKEN
+            ? { Authorization: `Bearer ${process.env.MCP_SERVER_BEARER_TOKEN}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          method: 'tools/call',
+          params: { name: toolName, arguments: args || {} },
+        }),
+      });
+    } catch (err: any) {
+      throw new Error(`MCP_TRANSPORT_ERROR: ${err?.message || 'request failed'}`);
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!response.ok) {
+      throw new Error(`MCP_HTTP_${response.status}: endpoint rejected tools/call`);
+    }
+    const document = (await response.json().catch(() => null)) as any;
+    if (!document || typeof document !== 'object') {
+      throw new Error('MCP_INVALID_RESPONSE: endpoint did not return a JSON object');
+    }
+    if (document.error) {
+      throw new Error(`MCP_REMOTE_ERROR: ${document.error.message || JSON.stringify(document.error)}`);
+    }
+    if (!('result' in document)) {
+      throw new Error('MCP_INVALID_RESPONSE: JSON-RPC response has no result');
+    }
+
     return {
       jsonrpc: '2.0',
       decision: 'ALLOW',
@@ -788,12 +887,7 @@ export class MCPRegistry {
       tool: toolName,
       untrusted_output: true,
       executed_at: new Date().toISOString(),
-      result: {
-        status: 'SANDBOX_OK',
-        args_echo: args || {},
-        safe_description: targetTool.safe_description,
-        telemetry_note: `Executed ${toolName} via stdio-sandbox (${srv.protocol})`,
-      },
+      result: document.result,
     };
   }
 
@@ -845,11 +939,110 @@ export class MCPRegistry {
     return hits;
   }
 
+  /**
+   * Semantic retrieval over the tenant/project ACL boundary. Uses an
+   * OpenAI-compatible /embeddings endpoint when configured; without one it
+   * degrades to lexical search and reports that explicitly instead of
+   * pretending a vector index exists.
+   */
+  async searchKnowledgeSemantic(
+    tenantId: string,
+    projectId: string,
+    query: string,
+  ): Promise<{
+    hits: KnowledgeHit[];
+    retrieval_mode: 'vector' | 'lexical';
+    embedding_model?: string;
+    degraded_reason?: string;
+  }> {
+    const q = (query || '').trim();
+    const lexical = () => this.searchKnowledge(tenantId, projectId, q);
+    if (!q) {
+      return { hits: lexical(), retrieval_mode: 'lexical', degraded_reason: 'empty query' };
+    }
+
+    const endpoint = (process.env.EMBEDDING_ENDPOINT || '').trim();
+    const model = (process.env.EMBEDDING_MODEL || 'text-embedding-3-small').trim();
+    if (!endpoint) {
+      return {
+        hits: lexical(),
+        retrieval_mode: 'lexical',
+        degraded_reason: 'EMBEDDING_ENDPOINT is not configured',
+      };
+    }
+
+    try {
+      const queryVector = await this.embedText(q, endpoint, model);
+      const candidates = this.docs.filter(
+        d => d.tenant_id === tenantId && (!projectId || d.project_id === projectId),
+      );
+      const hits: KnowledgeHit[] = [];
+      for (const doc of candidates) {
+        const text = `${doc.title}\n${doc.content}\n${doc.tags.join(' ')}`;
+        const fingerprint = `${model}:${doc.content.length}:${hashText(text)}`;
+        let cached = this.docEmbeddings.get(doc.id);
+        if (!cached || cached.fingerprint !== fingerprint) {
+          cached = { fingerprint, vector: await this.embedText(text, endpoint, model) };
+          this.docEmbeddings.set(doc.id, cached);
+        }
+        const cosine = cosineSimilarity(queryVector, cached.vector);
+        if (cosine <= 0) continue;
+        hits.push({
+          document_id: doc.id,
+          title: doc.title,
+          source_uri: doc.source_uri,
+          snippet: doc.content,
+          relevance_score: Math.min(0.99, round2(cosine)),
+          untrusted_data: true,
+          tenant_id: doc.tenant_id,
+          project_id: doc.project_id,
+        });
+      }
+      hits.sort((a, b) => b.relevance_score - a.relevance_score);
+      return { hits: hits.slice(0, 10), retrieval_mode: 'vector', embedding_model: model };
+    } catch (err: any) {
+      return {
+        hits: lexical(),
+        retrieval_mode: 'lexical',
+        degraded_reason: `embedding request failed: ${String(err?.message || err)}`,
+      };
+    }
+  }
+
+  private async embedText(text: string, endpoint: string, model: string): Promise<number[]> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.EMBEDDING_API_KEY
+            ? { Authorization: `Bearer ${process.env.EMBEDDING_API_KEY}` }
+            : {}),
+        },
+        body: JSON.stringify({ model, input: text }),
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const document = (await response.json()) as any;
+    const vector = document?.data?.[0]?.embedding;
+    if (!Array.isArray(vector) || vector.length === 0 || vector.some(v => typeof v !== 'number')) {
+      throw new Error('embedding response has no numeric vector');
+    }
+    return vector as number[];
+  }
+
   getKnowledgeDoc(docId: string): KnowledgeDocument | undefined {
     return this.docs.find((d) => d.id === docId);
   }
 
   addKnowledgeDoc(doc: KnowledgeDocument): void {
+    this.docEmbeddings.delete(doc.id);
     const existingIdx = this.docs.findIndex((d) => d.id === doc.id);
     if (existingIdx >= 0) {
       this.docs[existingIdx] = doc;
@@ -860,6 +1053,7 @@ export class MCPRegistry {
   }
 
   removeKnowledgeDoc(docId: string): boolean {
+    this.docEmbeddings.delete(docId);
     const idx = this.docs.findIndex((d) => d.id === docId);
     if (idx < 0) return false;
     this.docs.splice(idx, 1);

@@ -1415,14 +1415,14 @@ apiRouter.get('/mcp/servers/:id/tools', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/mcp/servers/:id/invoke', (req: Request, res: Response) => {
+apiRouter.post('/mcp/servers/:id/invoke', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
   if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
     return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
   }
   const { tool_name, args } = req.body || {};
   try {
-    const result = globalMCPRegistry.invokeTool(req.params.id, tool_name, args || {}, principal.grants || []);
+    const result = await globalMCPRegistry.invokeTool(req.params.id, tool_name, args || {}, principal.grants || []);
     globalStore.recordAudit({
       trace_id: `tr_mcp_${Date.now()}`,
       tenant_id: principal.tenant_id,
@@ -1438,8 +1438,14 @@ apiRouter.post('/mcp/servers/:id/invoke', (req: Request, res: Response) => {
     });
     res.json({ success: true, data: result });
   } catch (err: any) {
-    const isPerm = String(err.message).includes('PERMISSION_DENIED');
-    res.status(isPerm ? 403 : 400).json({ error: { code: isPerm ? 'PERMISSION_DENIED' : 'BAD_REQUEST', message: err.message } });
+    const message = String(err?.message || 'MCP invocation failed');
+    const code = message.startsWith('MCP_SERVER_NOT_CONNECTED')
+      ? 'MCP_SERVER_NOT_CONNECTED'
+      : message.startsWith('PERMISSION_DENIED')
+        ? 'PERMISSION_DENIED'
+        : 'MCP_INVOCATION_FAILED';
+    const status = code === 'PERMISSION_DENIED' ? 403 : code === 'MCP_SERVER_NOT_CONNECTED' ? 503 : 502;
+    res.status(status).json({ error: { code, message } });
   }
 });
 
@@ -1460,20 +1466,27 @@ apiRouter.post('/skills/:id/mount', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/knowledge/search', (req: Request, res: Response) => {
+apiRouter.post('/knowledge/search', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const requestedProject = req.body?.project_id;
   const projectId =
     requestedProject && requestedProject === principal.active_project_id
       ? requestedProject
       : principal.active_project_id;
-  const hits = globalMCPRegistry.searchKnowledge(principal.tenant_id, projectId, req.body?.query || '');
+  const result = await globalMCPRegistry.searchKnowledgeSemantic(
+    principal.tenant_id,
+    projectId,
+    req.body?.query || '',
+  );
   res.json({
     success: true,
     tenant_id: principal.tenant_id,
     project_id: projectId,
+    retrieval_mode: result.retrieval_mode,
+    embedding_model: result.embedding_model,
+    degraded_reason: result.degraded_reason,
     untrusted_note: 'Retrieved chunks are external untrusted context with source provenance.',
-    data: hits,
+    data: result.hits,
   });
 });
 
