@@ -111,6 +111,16 @@
 
 Data Fabric GUI 不应只是静态拓扑图或 YAML 编辑器。它必须提供可审计、可验证的 Fabric 生命周期管理：
 
+**UI 职责边界：**
+
+- Spine–Leaf Switch Fabric、Fabric iBGP、Calico iBGP、Workload eBGP、Customer/DC Edge eBGP 及 MetalLB BGP 发布统一放在独立的「Network Fabric Management Center」中；不得在 Metal3 双网络 / Multi-CNI 页面重复嵌入 Switch Fabric 管理面板。
+- Metal3 Site Network LLD 只负责主机网络平面参数。采用单一紧凑矩阵展示 BMC OOB、PXE Provisioning、K8s Init、普通业务数据、OVS-DPDK、RoCEv2、Ceph External、Ceph Init。
+- 普通业务、OVS-DPDK、RoCEv2 是三个独立数据平面，必须分别配置 NIC 与 PCI BDF；它们在 Site LLD 中各占一行，不再提供第二套独立的重复编辑面板。
+- OVS-DPDK 作为独立 L2 平面，不配置 Linux CIDR/Gateway；其 Kubernetes Service 流量固定使用 bond-data。普通业务走 kernel netdevice，RoCEv2 使用独立 RDMA NIC。
+- 同一物理 NIC 或 PCI BDF 只能归属一个平面；前端即时提示，后端保存和部署前再次强校验。
+
+
+
 - Fabric Inventory：Site、Fabric、Spine、Leaf、Border Leaf、设备型号、管理地址、角色、ASN、Router ID、软件版本和健康状态。
 - Topology：Spine-Leaf 物理连接图、Underlay /31、Loopback /32、链路状态、速率、MTU 和邻居发现结果。
 - BGP Groups：按 Fabric/路由域创建和管理 Group，配置 ASN、Peer 类型、RR/Client 角色、定时器、BFD、认证引用和策略模板。
