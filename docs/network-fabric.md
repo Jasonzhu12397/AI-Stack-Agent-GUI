@@ -25,6 +25,23 @@ Fixed rules:
 7. Address conflicts fail closed and block deployment; no automatic range
    substitution.
 
+## Physical data-fabric bond contract
+
+The host-level data fabrics use dedicated product-owned bonds:
+
+| Plane | Required interface | Linux/service behavior |
+| --- | --- | --- |
+| External business data / ordinary OVS | `bond-data` | Carries ordinary OVS and service traffic; no DPDK binding is required |
+| OVS-DPDK | `bond-dpdk` | Dedicated VFIO/DPDK data interface; no Linux IP or default route |
+| RoCEv2 | `bond-roce` | Dedicated RDMA interface using the `mlx5_core` kernel driver |
+
+When OVS-DPDK is enabled, its `service_interface` must be exactly
+`bond-data`; it cannot point to `bond-dpdk` or `bond-roce`. The three
+physical data interfaces are independent and cannot be reused. Disabling
+OVS-DPDK leaves ordinary OVS on `bond-data` and does not require a DPDK
+service-interface setting. These names are validated by the shared
+`network_fabric` contract before a plan is accepted.
+
 ## Implementation
 
 ### Validation and planning (Go)
