@@ -11,6 +11,7 @@ import { FakeModel, FakeMCPServer } from '../domain/fakeProviders';
 import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
+import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -348,6 +349,7 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents': { get: { summary: 'List tenant agents' }, post: { summary: 'Create agent draft' } },
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
+      '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
       '/api/v1/workflows': { get: { summary: 'List workflows' } },
       '/api/v1/workflows/{id}/run': { post: { summary: 'Execute workflow DAG run' } },
       '/api/v1/runs': { get: { summary: 'List execution runs' } },
@@ -3629,6 +3631,127 @@ apiRouter.post('/agents/:id/team-run', async (req: Request, res: Response) => {
     return res.status(502).json({ success: false, error: { code: 'TEAM_RUN_FAILED', message: result.error }, data: run });
   }
   res.json({ success: true, data: run });
+});
+
+apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const agent = globalStore.agents.get(req.params.id);
+  if (!agent) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, agent.tenant_id);
+    IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, agent.project_id);
+  } catch (err: any) {
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+  }
+
+  const rawCases = Array.isArray(req.body?.cases) ? req.body.cases : [];
+  if (!rawCases.length || rawCases.length > 24) {
+    return res.status(400).json({
+      error: { code: 'INVALID_EVAL_CASES', message: 'cases must contain 1-24 evaluation cases.' },
+    });
+  }
+  const cases: AgentEvalCase[] = rawCases.map((testCase: any, index: number) => {
+    const expectedJson = testCase?.expected_json && typeof testCase.expected_json === 'object'
+      ? testCase.expected_json
+      : undefined;
+    const expectedContains = Array.isArray(testCase?.expected_contains)
+      ? testCase.expected_contains.map((s: any) => String(s)).filter(Boolean)
+      : undefined;
+    const forbiddenContains = Array.isArray(testCase?.forbidden_contains)
+      ? testCase.forbidden_contains.map((s: any) => String(s)).filter(Boolean)
+      : undefined;
+    return {
+      case_id: String(testCase?.case_id || `case_${index + 1}`),
+      input: String(testCase?.input || '').trim(),
+      expected_contains: expectedContains,
+      forbidden_contains: forbiddenContains,
+      expected_json: expectedJson,
+    };
+  });
+  if (cases.some(testCase => !testCase.input)) {
+    return res.status(400).json({ error: { code: 'INVALID_EVAL_CASES', message: 'every case needs a non-empty input.' } });
+  }
+  for (const testCase of cases) {
+    if (!testCase.expected_contains?.length && !testCase.forbidden_contains?.length && !testCase.expected_json) {
+      return res.status(400).json({
+        error: { code: 'INVALID_EVAL_CASES', message: `case '${testCase.case_id}' has no assertion.` },
+      });
+    }
+  }
+
+  const version = agent.published_versions.find(v => v.version === agent.active_version) || agent.published_versions[0];
+  if (!version) {
+    return res.status(400).json({
+      error: { code: 'NO_PUBLISHED_VERSION', message: 'Agent has no published version to evaluate.' },
+    });
+  }
+  const requestedModeRaw = req.body?.execution_mode;
+  const requestedMode: 'auto' | 'live' | 'sandbox' =
+    requestedModeRaw === 'live' || requestedModeRaw === 'sandbox' ? requestedModeRaw : 'auto';
+  const traceId = `tr_eval_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  let totalTokens = 0;
+  let totalCost = 0;
+
+  const summary = await runAgentEvaluation({
+    cases,
+    concurrency: Number(req.body?.concurrency) || 4,
+    min_pass_rate: req.body?.min_pass_rate === undefined ? 1 : Number(req.body.min_pass_rate),
+    timeout_ms: Number(req.body?.timeout_ms) || 60000,
+    execute: async (testCase) => {
+      const llm = await executeGovernedLlmStep({
+        requestedModelId: version.snapshot.model_id,
+        requestedMode,
+        prompt: testCase.input,
+        systemPrompt: version.system_prompt,
+        tenantId: principal.tenant_id,
+      });
+      if (llm.ok === false) {
+        throw new Error(`${llm.code}: ${llm.message}`);
+      }
+      totalTokens += llm.usage.total_tokens;
+      totalCost += llm.usage.estimated_cost_usd;
+      const jsonMatch = llm.content.match(/\{[\s\S]*\}/);
+      return {
+        text: llm.content,
+        json: jsonMatch ? JSON.parse(jsonMatch[0]) : undefined,
+        duration_ms: llm.duration_ms,
+      };
+    },
+  }).catch((err: any) => ({ error: err }));
+
+  if ('error' in (summary as any)) {
+    return res.status(502).json({
+      error: { code: 'EVALUATION_FAILED', message: String((summary as any).error?.message || (summary as any).error) },
+    });
+  }
+  const evaluation = summary as import('../domain/agentEvaluation').AgentEvalSummary;
+
+  globalStore.recordAudit({
+    trace_id: traceId,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'RUN_CREATED',
+    target_resource: `AgentEvaluation/${agent.id}`,
+    summary: `Agent '${agent.name}' evaluation ${evaluation.passed ? 'PASSED' : 'REJECTED'} (${evaluation.passed_cases}/${evaluation.total})`,
+    payload_redacted: { total: evaluation.total, pass_rate: evaluation.pass_rate, gate_reason: evaluation.gate_reason },
+    status: evaluation.passed ? 'SUCCESS' : 'FAILURE',
+  });
+
+  res.status(evaluation.passed ? 200 : 422).json({
+    success: evaluation.passed,
+    agent_id: agent.id,
+    agent_version: version.version,
+    execution_mode: version.snapshot.model_id,
+    total_tokens: totalTokens,
+    total_cost_usd: Number(totalCost.toFixed(6)),
+    evaluation: evaluation,
+    ...(evaluation.passed ? {} : { error: { code: 'EVALUATION_GATE_FAILED', message: evaluation.gate_reason } }),
+  });
 });
 
 // 8. Runs & Execution inspection
