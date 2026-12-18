@@ -393,6 +393,92 @@ function workflowRetryPolicy(node: any): { max_attempts: number; backoff_ms: num
 }
 
 
+
+/**
+ * Run configured compensations for already-successful nodes, in reverse order.
+ * A compensation is `config.compensate = { tool_id, args }` on the original
+ * node. It goes through policy and the real ToolRuntime; failures are reported
+ * as COMPENSATION_FAILED instead of hiding the original workflow failure.
+ */
+async function executeWorkflowCompensations(args: {
+  wf: WorkflowDefinition;
+  principal: Principal;
+  runId: string;
+  traceId: string;
+  steps: StepRun[];
+}): Promise<{ steps: StepRun[]; failed: boolean; error?: string }> {
+  const { wf, principal, runId, traceId, steps } = args;
+  const compensationSteps: StepRun[] = [];
+  const nodeById = new Map(wf.current_draft.nodes.map(node => [node.id, node]));
+  const candidates = steps
+    .filter(step => step.state === 'SUCCEEDED' && step.node_id && nodeById.get(step.node_id)?.config?.compensate)
+    .reverse();
+  let failed = false;
+  let firstError = '';
+  for (const original of candidates) {
+    const node = nodeById.get(original.node_id!)!;
+    const comp = node.config.compensate || {};
+    const compToolId = String(comp.tool_id || '');
+    const stepId = `st_comp_${original.node_id}_${compensationSteps.length + 1}`;
+    const base: StepRun = {
+      step_id: stepId,
+      step_name: `Compensate: ${node.name}`,
+      node_id: node.id,
+      node_type: 'COMPENSATION',
+      state: 'FAILED',
+      execution_mode: 'mock_sandbox',
+      input: { original_step_id: original.step_id, compensation_tool_id: compToolId, args: comp.args || {} },
+      duration_ms: 0,
+    };
+    const toolDef = globalStore.tools.get(compToolId);
+    if (!toolDef) {
+      base.error = `Compensation tool '${compToolId}' is not registered.`;
+      compensationSteps.push(base);
+      failed = true;
+      firstError ||= base.error;
+      continue;
+    }
+    const compArgs = comp.args && typeof comp.args === 'object' ? comp.args : {};
+    const decision = PolicyEngine.evaluateToolCall({
+      principal,
+      agentWhitelist: [toolDef.id],
+      tool: toolDef,
+      args: compArgs,
+    });
+    if (decision.decision !== 'ALLOW') {
+      base.error = `Compensation blocked by policy: ${decision.decision} (${decision.reason})`;
+      base.policy_decision = decision;
+      compensationSteps.push(base);
+      failed = true;
+      firstError ||= base.error;
+      continue;
+    }
+    const call: ToolCall = {
+      tool_id: toolDef.id,
+      version: toolDef.version,
+      args: compArgs,
+      actor: principal,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      run_id: runId,
+      step_id: stepId,
+      trace_id: traceId,
+    };
+    const result = await ToolRuntime.execute(call, toolDef);
+    base.state = result.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
+    base.output = { status: result.status, validated_output: result.validated_output, original_step_id: original.step_id };
+    base.error = result.sanitized_error;
+    base.duration_ms = result.elapsed_ms;
+    base.policy_decision = decision;
+    compensationSteps.push(base);
+    if (result.status !== 'SUCCESS') {
+      failed = true;
+      firstError ||= `Compensation for ${node.name} failed: ${result.sanitized_error || result.status}`;
+    }
+  }
+  return { steps: compensationSteps, failed, error: failed ? firstError : undefined };
+}
+
 function renderLoopValue(value: any, item: any, index: number): any {
   if (typeof value === 'string') {
     const exact = value.trim().match(/^\{\{\s*(item|index)(?:\.([a-zA-Z0-9_]+))?\s*\}\}$/);
@@ -458,13 +544,13 @@ async function executeWorkflowLoopNode(args: {
     input: { layer: layer + 1, node_id: node.id, body_type: bodyType },
     duration_ms: 0,
   };
-  if (bodyType !== 'TOOL') {
-    base.error = `LOOP body type '${bodyType}' is not implemented; only TOOL loops execute.`;
+  if (bodyType !== 'TOOL' && bodyType !== 'LLM') {
+    base.error = `LOOP body type '${bodyType}' is not implemented; supported bodies are TOOL and LLM.`;
     return { ok: false, code: 'LOOP_BODY_NOT_EXECUTABLE', message: base.error, step: base };
   }
   const toolId = String(body.tool_id || node?.config?.tool_id || '');
-  const toolDef = globalStore.tools.get(toolId);
-  if (!toolDef) {
+  const toolDef = bodyType === 'TOOL' ? globalStore.tools.get(toolId) : undefined;
+  if (bodyType === 'TOOL' && !toolDef) {
     base.error = `Loop tool '${toolId}' is not registered in the Tool Registry.`;
     return { ok: false, code: 'TOOL_NOT_EXECUTABLE', message: base.error, step: base };
   }
@@ -475,12 +561,44 @@ async function executeWorkflowLoopNode(args: {
   }
   const iterations: any[] = [];
   const stopOnError = node?.config?.stop_on_error !== false;
+  const loopUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_cost_usd: 0 };
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
+    if (bodyType === 'LLM') {
+      const promptTemplate = String(body.prompt || node?.config?.prompt || '').trim();
+      const prompt = renderLoopValue(
+        promptTemplate || `Execute loop iteration ${index} with item: ${JSON.stringify(item)}`,
+        item,
+        index,
+      );
+      const llm = await executeGovernedLlmStep({
+        requestedModelId: String(body.model_id || node?.config?.model_id || 'auto'),
+        requestedMode: 'auto',
+        prompt: String(prompt),
+        systemPrompt: `You are executing LOOP node '${node.name}' inside workflow '${wfName}' (iteration ${index + 1}).`,
+        tenantId: principal.tenant_id,
+      });
+      if (llm.ok === false) {
+        iterations.push({ index, item, status: 'FAILED', error: `${llm.code}: ${llm.message}` });
+        if (stopOnError) {
+          base.error = `Iteration ${index} LLM failed: ${llm.code} ${llm.message}`;
+          base.output = { status: 'FAILED', iterations };
+          base.duration_ms = Date.now() - startedAt;
+          return { ok: false, code: llm.code, message: base.error, step: base };
+        }
+        continue;
+      }
+      loopUsage.prompt_tokens += llm.usage.prompt_tokens;
+      loopUsage.completion_tokens += llm.usage.completion_tokens;
+      loopUsage.total_tokens += llm.usage.total_tokens;
+      loopUsage.estimated_cost_usd += llm.usage.estimated_cost_usd;
+      iterations.push({ index, item, status: 'SUCCESS', output: llm.output, elapsed_ms: llm.duration_ms });
+      continue;
+    }
     const callArgs = renderLoopValue(body.args || node?.config?.args || {}, item, index);
     const toolCall: ToolCall = {
-      tool_id: toolDef.id,
-      version: toolDef.version,
+      tool_id: toolDef!.id,
+      version: toolDef!.version,
       args: callArgs,
       actor: principal,
       tenant_id: principal.tenant_id,
@@ -491,8 +609,8 @@ async function executeWorkflowLoopNode(args: {
     };
     const policyDecision = PolicyEngine.evaluateToolCall({
       principal,
-      agentWhitelist: [toolDef.id],
-      tool: toolDef,
+      agentWhitelist: [toolDef!.id],
+      tool: toolDef!,
       args: callArgs,
     });
     if (policyDecision.decision !== 'ALLOW') {
@@ -505,7 +623,7 @@ async function executeWorkflowLoopNode(args: {
       }
       continue;
     }
-    const result = await ToolRuntime.execute(toolCall, toolDef);
+    const result = await ToolRuntime.execute(toolCall, toolDef!);
     iterations.push({
       index,
       item,
@@ -523,10 +641,11 @@ async function executeWorkflowLoopNode(args: {
   }
   const failed = iterations.some(it => it.status !== 'SUCCESS');
   base.state = failed ? 'FAILED' : 'SUCCEEDED';
+  base.token_usage = loopUsage;
   base.output = {
     status: failed ? 'FAILED' : 'COMPLETED',
     workflow: wfName,
-    tool_id: toolDef.id,
+    tool_id: toolDef?.id || String(body.model_id || ''),
     iterations,
     iteration_count: iterations.length,
   };
@@ -752,6 +871,10 @@ async function executeWorkflowContinuation(
           wfName: wf.name,
         });
         run.steps.push(loopRes.step);
+        if (loopRes.step.token_usage) {
+          run.total_tokens += loopRes.step.token_usage.total_tokens;
+          run.total_cost_usd = Number((run.total_cost_usd + loopRes.step.token_usage.estimated_cost_usd).toFixed(6));
+        }
         if (!loopRes.ok) {
           workflowFailed = { code: loopRes.code || 'LOOP_FAILED', message: loopRes.message || loopRes.step.error || 'Loop failed.' };
           break;
@@ -809,6 +932,16 @@ async function executeWorkflowContinuation(
         workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: `Workflow node type '${node.type}' has no implemented executor.` };
         break;
       }
+    }
+  }
+
+  if (workflowFailed) {
+    const compensation = await executeWorkflowCompensations({
+      wf, principal, runId: run.id, traceId: run.trace_id, steps: run.steps,
+    });
+    run.steps.push(...compensation.steps);
+    if (compensation.failed) {
+      workflowFailed = { code: 'COMPENSATION_FAILED', message: compensation.error || 'One or more workflow compensations failed.' };
     }
   }
 
@@ -3891,6 +4024,11 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           wfName: wf.name,
         });
         steps.push(loopRes.step);
+        if (loopRes.step.token_usage) {
+          totalTokens += loopRes.step.token_usage.total_tokens;
+          totalCost += loopRes.step.token_usage.estimated_cost_usd;
+          if (loopRes.step.execution_mode === 'live') runExecutionMode = 'live';
+        }
         if (!loopRes.ok) {
           workflowFailed = { code: loopRes.code || 'LOOP_FAILED', message: loopRes.message || loopRes.step.error || 'Loop failed.' };
           break;
@@ -3958,6 +4096,14 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
         workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: reason };
         break;
       }
+    }
+  }
+
+  if (workflowFailed) {
+    const compensation = await executeWorkflowCompensations({ wf, principal, runId, traceId, steps });
+    steps.push(...compensation.steps);
+    if (compensation.failed) {
+      workflowFailed = { code: 'COMPENSATION_FAILED', message: compensation.error || 'One or more workflow compensations failed.' };
     }
   }
 

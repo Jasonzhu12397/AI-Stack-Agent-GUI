@@ -657,3 +657,53 @@ test('API workflow can pause at a second human gate after the first approval ins
     server.close();
   }
 });
+
+test('API workflow executes configured compensation for successful nodes after a later node fails', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const port = (server.address() as any).port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Compensation Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          {
+            id: 'tool_1', name: 'Provision', type: 'TOOL',
+            config: {
+              tool_id: 'fake_calculator', args: { a: 2, b: 3, operation: 'add' },
+              compensate: { tool_id: 'fake_calculator', args: { a: 10, b: 20, operation: 'add' } },
+            },
+            position: { x: 220, y: 80 },
+          },
+          { id: 'tool_2', name: 'Broken', type: 'TOOL', config: { tool_id: 'tool_does_not_exist' }, position: { x: 400, y: 80 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 580, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'tool_1' },
+          { id: 'e2', source: 'tool_1', target: 'tool_2' },
+          { id: 'e3', source: 'tool_2', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(created.status, 200);
+    const wf = await created.json();
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wf.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(run.status, 502);
+    const payload = await run.json();
+    assert.equal(payload.data.state, 'FAILED');
+    const comp = payload.data.steps.find((step: any) => step.node_type === 'COMPENSATION');
+    assert.ok(comp, 'compensation step must be recorded');
+    assert.equal(comp.state, 'SUCCEEDED');
+    assert.equal(comp.output.validated_output.result, 30);
+    assert.equal(comp.input.original_step_id, 'st_tool_1_2');
+  } finally {
+    server.close();
+  }
+});
