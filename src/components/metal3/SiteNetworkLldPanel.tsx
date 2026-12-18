@@ -6,14 +6,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
-  Cable,
   CheckCircle2,
-  Cpu,
   Download,
   FileSpreadsheet,
-  Layers,
-  Network,
   Play,
   RefreshCw,
   RotateCcw,
@@ -21,7 +16,6 @@ import {
   ShieldCheck,
   Upload,
   X,
-  Zap,
 } from 'lucide-react';
 import type { NetworkPlaneLLD, SiteNetworkLLD, SiteNetworkPlaneKey } from '../../domain/metal3';
 
@@ -67,51 +61,6 @@ const PLANE_ORDER: SiteNetworkPlaneKey[] = [
 ];
 
 const FABRIC_KEYS: SiteNetworkPlaneKey[] = ['external_data', 'ovs_dpdk', 'roce_v2'];
-const SUPPORT_KEYS: SiteNetworkPlaneKey[] = [
-  'bmc_oob',
-  'pxe_provisioning',
-  'k8s_init',
-  'rook_ceph_external',
-  'rook_ceph_init',
-];
-
-const FABRIC_META: Record<
-  string,
-  {
-    driver: string;
-    accent: string;
-    chip: string;
-    icon: React.ReactNode;
-    zh: string;
-    en: string;
-  }
-> = {
-  external_data: {
-    driver: 'kernel netdevice',
-    accent: 'border-sky-200',
-    chip: 'bg-sky-50 text-[#3B5F82] border-sky-200',
-    icon: <Network className="w-4 h-4" />,
-    zh: '普通业务数据平面',
-    en: 'Workload Data Fabric',
-  },
-  ovs_dpdk: {
-    driver: 'vfio-pci / OVS userspace',
-    accent: 'border-indigo-200',
-    chip: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    icon: <Zap className="w-4 h-4" />,
-    zh: 'OVS-DPDK 高速交换',
-    en: 'OVS-DPDK Switching',
-  },
-  roce_v2: {
-    driver: 'mlx5_core / RDMA',
-    accent: 'border-emerald-200',
-    chip: 'bg-emerald-50 text-[#00875A] border-emerald-200',
-    icon: <Cable className="w-4 h-4" />,
-    zh: 'RoCEv2 高速专网',
-    en: 'RoCEv2 RDMA Fabric',
-  },
-};
-
 const emptyDraft = (): PlaneDraft => ({
   vlan_id: '',
   cidr: '',
@@ -476,22 +425,6 @@ export const SiteNetworkLldPanel: React.FC<SiteNetworkLldPanelProps> = ({
     const draft = planeDrafts[key];
     return Boolean(draft && splitList(draft.interfaces).length && splitList(draft.pci_addresses).length);
   }).length;
-
-  const renderDuplicateWarning = (draft: PlaneDraft | undefined) => {
-    if (!draft) return null;
-    const duplicateNic = splitList(draft.interfaces).filter((nic) => duplicateInterfaces.has(nic.toLowerCase()));
-    const duplicateBdf = splitList(draft.pci_addresses).filter((pci) => duplicatePci.has(pci.toLowerCase()));
-    if (!duplicateNic.length && !duplicateBdf.length) return null;
-    return (
-      <div className="flex items-start gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 md:col-span-12">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>
-          {t('网卡 / PCI BDF 被多个平面重复占用：', 'NIC / PCI BDF reused by multiple planes: ')}
-          {[...duplicateNic, ...duplicateBdf].join(', ')}
-        </span>
-      </div>
-    );
-  };
 
   const renderPlaneRow = (key: SiteNetworkPlaneKey) => {
     const plane = active?.planes?.[key];
