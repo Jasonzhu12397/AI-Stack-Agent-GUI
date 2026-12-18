@@ -1,114 +1,131 @@
-# Network Fabric — Fixed Underlay, Switch iBGP and Calico Domain
+# Network Fabric — Fixed Underlay, Switch iBGP and Data Fabric Contract
 
-This document is the product contract for the switch fabric. The two CIDRs below
-are reserved addresses owned by the product. They are **not** user-editable
-configuration, are not exposed as writable fields in the GUI, and are never
-silently renumbered.
+Chinese design: [Data Fabric and Network Architecture](network-fabric.zh-CN.md)
 
-| Purpose | Fixed range | Rule |
-| --- | --- | --- |
-| Switch Underlay | `10.254.0.0/16` | L3 links between Spine, Leaf and Border Leaf; every link is a `/31` |
-| Switch Loopback | `10.255.0.0/16` | Stable switch loopback; every device uses a unique `/32`, also its iBGP peer address |
+- Repository: AI-Stack-Agent-GUI
+- Baseline: 2026-12-18
+- Scope: management/control, dedicated switch fabric, host data planes, Kubernetes routing, MetalLB and Day-2 fabric operations.
+- Status: product design contract; see the implementation boundary below before treating any capability as production-ready.
 
-Fixed rules:
+## 1. Network-plane separation
 
-1. Spine acts as the Route Reflector; Leaf and Border Leaf are RR clients
-   (`NETWORK_FABRIC_SPINE_ROUTE_REFLECTOR_REQUIRED`).
-2. Switch iBGP peers use Loopback `/32` addresses, never physical link addresses.
-3. Calico iBGP is an independent domain; every Kubernetes control-plane and
-   worker node participates.
-4. MetalLB/FRR-K8s Worker to Border Leaf uses a separate workload eBGP domain.
-5. Customer/DC Edge eBGP is configured only on Border Leaf.
-6. Five routing domains are isolated: switch fabric iBGP, Calico iBGP, workload
-   eBGP, customer edge eBGP and tenant/CNI routing. ASNs, peers, policies and
-   address pools must not be mixed.
-7. Address conflicts fail closed and block deployment; no automatic range
-   substitution.
+| Plane | Host/device attachment | Purpose | Reuse policy |
+|---|---|---|---|
+| Management/control | Host bond-control; switch management port/VRF | Management, agent control traffic, control APIs and operations | Must not be merged with workload, DPDK, RoCE or switch fabric underlay |
+| Switch fabric underlay | Dedicated L3 links between Spine, Leaf and Border Leaf | Switch-to-switch reachability | Product-reserved; never reuse an existing network |
+| Switch loopback | Unique loopback per switch | Stable router ID and iBGP peer endpoint | Product-reserved; never assign to nodes, VIPs or services |
+| Ordinary workload data | Host bond-data | Ordinary OVS and external workload traffic | Dedicated from control, DPDK and RoCE |
+| OVS-DPDK | Host bond-dpdk | DPDK/VFIO data plane, HugePages and CPU isolation | Dedicated NICs; no Linux management IP or default route |
+| RoCEv2 | Host bond-roce | RDMA high-speed east-west traffic | Dedicated RDMA NICs |
+| Kubernetes Pod/Service | Calico/CNI and Kubernetes Service CIDR | Cluster overlay and service networking | Separate from physical underlay, loopbacks and MetalLB pool |
+| MetalLB LoadBalancer | MetalLB pool advertised through FRR-K8s/Border Leaf | External Kubernetes service VIPs | Dedicated routable VIP pool; no overlap with any other plane |
 
-## Physical data-fabric bond contract
+These planes are separate security and failure domains. They must not be collapsed into one VLAN or CIDR for convenience.
 
-The host-level data fabrics use dedicated product-owned bonds:
+## 2. Fixed host bond contract
 
-| Plane | Required interface | Linux/service behavior |
-| --- | --- | --- |
-| External business data / ordinary OVS | `bond-data` | Carries ordinary OVS and service traffic; no DPDK binding is required |
-| OVS-DPDK | `bond-dpdk` | Dedicated VFIO/DPDK data interface; no Linux IP or default route |
-| RoCEv2 | `bond-roce` | Dedicated RDMA interface using the `mlx5_core` kernel driver |
+| Function | Required bond | Contract |
+|---|---|---|
+| Management/control | bond-control | Dedicated management/control path |
+| Ordinary workload data / ordinary OVS | bond-data | Ordinary OVS uses this interface; DPDK is not required |
+| OVS-DPDK | bond-dpdk | Dedicated NICs for DPDK/VFIO |
+| RoCEv2 | bond-roce | Dedicated RDMA NICs using the mlx5 driver where applicable |
 
-When OVS-DPDK is enabled, its `service_interface` must be exactly
-`bond-data`; it cannot point to `bond-dpdk` or `bond-roce`. The three
-physical data interfaces are independent and cannot be reused. Disabling
-OVS-DPDK leaves ordinary OVS on `bond-data` and does not require a DPDK
-service-interface setting. These names are validated by the shared
-`network_fabric` contract before a plan is accepted.
+Mandatory bindings:
 
-## Implementation
+- external_data.interface = bond-data
+- ovs_dpdk.interface = bond-dpdk
+- ovs_dpdk.service_interface = bond-data
+- roce_v2.interface = bond-roce
+- All four bonds must map to distinct physical NIC/PCI BDF inventories.
+- bond-dpdk must not carry ordinary Linux IP configuration, a default route or ordinary OVS traffic.
+- bond-roce must not fall back to bond-data.
+- When DPDK is disabled, its service-interface setting is not required; ordinary OVS remains on bond-data.
 
-### Validation and planning (Go)
+## 3. Fixed Spine-Leaf address plan
 
-- `backend-go/pkg/fabricrouting` — `ValidateTopology`, `ValidateCalico`.
-  Enforces `/31` underlay links, unique `/32` loopbacks, unique device IDs,
-  non-overlapping link ranges, complete Calico node inventory and
-  control-plane-only Calico route reflectors.
-- `backend-go/pkg/fabric` — `Plan` renders FRR switch configuration and Calico
-  `BGPConfiguration` / `BGPPeer` manifests. Fabric ASN, per-device underlay ASN
-  and Calico ASN are mutually exclusive.
-- `backend-go/pkg/fabric/domains.go` — renders the workload eBGP domain
-  (MetalLB/FRR-K8s workers peering only with Border Leaf loopbacks) and the
-  customer/DC edge domain (Border Leaf only, prefix-list bounded). ASNs are
-  claimed across all five domains; reusing one fails with
-  `FABRIC_ASN_MIXED_ACROSS_DOMAINS`.
-- `backend-go/pkg/fabric/deployment.go` — expands a plan into per-device
-  `switch_apply` / `switch_verify`, per-worker `workload_apply` /
-  `workload_verify` and one `calico_apply` / `calico_verify` pair, and
-  enforces the task state machine.
+| Purpose | Reserved CIDR | Allocation |
+|---|---|---|
+| Switch Underlay | 10.254.0.0/16 | One /31 per routed point-to-point switch link |
+| Switch Loopback | 10.255.0.0/16 | One unique /32 per switch |
 
-### API (all require `CLUSTER_MANAGE`)
+These are product-owned ranges, not user-editable site settings. They are reserved exclusively for the switch fabric and must never be assigned to management, bond-control, Kubernetes Node/Pod/Service, Calico, MetalLB, workload, DPDK, RoCE, storage or tenant networks. Any overlap blocks planning and deployment; no silent renumbering or fallback range is allowed.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/v1/metal3/fabric/constants` | Read-only reserved ranges, `/31`, `/32`, five domains, `editable:false` |
-| POST | `/api/v1/metal3/fabric/routing/validate` | Validate topology and Calico domain without persisting |
-| POST | `/api/v1/metal3/fabric/plan` | Render switch configs and Calico manifests without persisting |
-| GET/POST | `/api/v1/metal3/fabric/topologies` | List / create validated topology records |
-| GET/DELETE | `/api/v1/metal3/fabric/topologies/{id}` | Read / delete a topology |
-| POST | `/api/v1/metal3/fabric/topologies/{id}/replan` | Recompute plan and plan hash from the stored request |
-| POST | `/api/v1/metal3/fabric/topologies/{id}/deployments` | Create a deployment with per-device tasks |
-| GET | `/api/v1/metal3/fabric/topologies/{id}/deployments` | List deployments for a topology |
-| GET | `/api/v1/metal3/fabric/deployments/{id}` | Read a deployment and its task states |
-| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/approve` | Approve one task |
-| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/result` | Report `RUNNING` / `SUCCEEDED` / `FAILED` / rollback states |
-| POST | `/api/v1/metal3/fabric/deployments/{id}/rollback` | Move failed or succeeded tasks into `ROLLING_BACK` |
-| POST | `/api/v1/metal3/fabric/deployments/{id}/tasks/{task}/execute` | Execute an approved Calico task through kubectl; switch/workload tasks return `FABRIC_TASK_EXECUTOR_UNAVAILABLE` |
+Allocation rules:
 
-Task lifecycle:
+- Every routed physical link gets a unique /31 and a unique endpoint mapping.
+- Fabric IPAM owns the allocation and records both devices, interfaces and the link identity.
+- Every switch gets a unique /32 loopback. The loopback is the stable router ID and iBGP peer endpoint.
+- iBGP peers use remote loopback addresses, not physical underlay interface addresses.
+- Topology changes must not silently reassign addresses. Release requires explicit audited action.
+- Validate CIDR overlap, duplicate addresses, duplicate link endpoints, device roles and ASN relationships before planning.
 
-```
-PENDING_APPROVAL -> APPROVED -> RUNNING -> SUCCEEDED
-                                        -> FAILED -> ROLLING_BACK -> ROLLED_BACK
-PENDING_APPROVAL / APPROVED -> CANCELLED
-```
+Spine is the iBGP Route Reflector; Leaf and Border Leaf are Route Reflector Clients. Multi-Spine designs must explicitly model RR redundancy and the complete client adjacency matrix.
 
-Any other transition returns `FABRIC_TASK_TRANSITION_INVALID` (409). A
-deployment never reports `SUCCEEDED` while any task is pending, running or
-failed; the aggregate is `PENDING_APPROVAL`, `RUNNING`, `PARTIAL`, `FAILED`,
-`ROLLING_BACK`, `CANCELLED` or `SUCCEEDED`.
+## 4. Isolated routing domains
 
-### GUI
+Manage ASN, router ID, peers, prefix policy and address pools independently for:
 
-`src/components/metal3/SwitchFabricPanel.tsx` reads the reserved ranges from
-`/fabric/constants`, shows them as locked values, creates validated topologies,
-and lists deployments and task states. It never offers an editable CIDR field.
+1. Switch fabric iBGP — Spine/Leaf/Border Leaf over the dedicated underlay and loopbacks.
+2. Calico iBGP — Kubernetes node routing.
+3. Workload eBGP — MetalLB/FRR-K8s workers to Border Leaf.
+4. Customer/DC edge eBGP — external DC/customer edge peers on Border Leaf only.
+5. Tenant/CNI routing — Pod and tenant network domains.
 
-## Not yet implemented
+No implicit route import or redistribution is allowed. Cross-domain routing requires an explicit boundary and prefix policy. ASN collisions, invalid peer roles, unauthorized redistribution and prefixes outside allow-lists fail closed.
 
-- Live switch SSH/NETCONF apply and read-back: configuration is rendered and
-  task payloads are produced, but execution still belongs to the Target Agent
-  action `target.network.fabric.switch.apply` / `.status`.
-- Live Calico reconciliation is implemented in `backend-go/pkg/fabric/exec`
-  (`kubectl apply -f -` per manifest, then read-back of BGPConfiguration ASN and
-  BGPPeer names). It is exercised against a fake runner only; no live cluster
-  has been reconciled yet.
-- Live workload eBGP apply on workers
-  (`target.network.fabric.workload.apply` / `.status` is declared, not executed).
-- Real hardware verification: no switch or BMC has been exercised end to end.
+## 5. Kubernetes, Calico and MetalLB
+
+Kubernetes Node, Pod and Service CIDRs must be modeled separately and must not overlap with switch Underlay/Loopback or the MetalLB VIP pool. Calico iBGP remains independent from switch fabric iBGP.
+
+MetalLB is the LoadBalancer VIP allocator/advertiser, not the switch underlay or Calico Pod pool. Its IPAddressPool must be a site-reserved, independently routable workload VIP range. In BGP mode, FRR-K8s/MetalLB advertises only approved VIP prefixes to designated Border Leaf peers. Explicitly model ASN, peer, source address, allowed prefixes, communities, local preference and maximum-prefix limits. Never leak Pod, Node, Service CIDRs or a default route to the external fabric. L2 and BGP advertisement modes must be explicit.
+
+The VIP pool CIDR, gateway and VLAN are site LLD inputs; do not invent a fixed value before an approved site address plan exists.
+
+## 6. GUI requirements — EFA/XCO-style fabric operations
+
+The Data Fabric GUI must be a real lifecycle console, not a static diagram or YAML editor. It must cover:
+
+- Inventory: Site, Fabric, Spine, Leaf, Border Leaf, model, management address, role, ASN, router ID, software version and health.
+- Topology: physical links, /31 underlay, /32 loopbacks, link state, speed, MTU and discovered neighbors.
+- BGP Groups: routing-domain scoped groups, ASN, peer role, RR/client role, timers, BFD, credential references and policy templates.
+- BGP Peers: peer address, remote ASN, state, advertised/received prefixes, last error and BFD status.
+- Policy: prefix lists, route maps, communities, import/export policy, maximum-prefix and diff preview.
+- Address management: fixed pools, /31 and /32 allocation, occupancy, conflict detection and audit.
+- Configuration preview: per-device config, diff, impact, validation and plan hash.
+- Deployment: approval, staged rollout, concurrency control, timeout, idempotency, retry, read-back and stop-on-failure.
+- Day-2: drift detection, peer flap, link/prefix anomalies, health, audit and rollback.
+- Load Balancer: MetalLB pools, advertisements, FRR-K8s peers, Border Leaf advertisement state and VIP-to-Service mapping.
+
+All write operations require RBAC, audit and plan-hash confirmation. A rendered config is not a successful deployment; device execution and read-back evidence are required.
+
+## 7. API and execution lifecycle
+
+The API surface must include Fabric/Device/Link/Topology CRUD and validation; address allocation; BGP Group/Peer and routing policy; config render/diff/plan hash/approve/deploy/verify/rollback; and MetalLB pool/advertisement/FRR-K8s peer management. Device credentials are server-side Vault references only.
+
+Persist each stage: inventory/topology validation, address validation, BGP/policy validation, render and hash, approval, device apply (SSH/NETCONF/API adapter), device read-back, postflight (neighbors/routes/prefixes/VIP reachability), then success or rollback. Per-device task state is durable; partial success must never be reported as global success. An unavailable executor must return an explicit NOT_IMPLEMENTED/EXECUTOR_UNAVAILABLE result.
+
+## 8. Site LLD inputs not yet fixed by the product
+
+Do not infer or fabricate these values:
+
+- bond-control management/control CIDR, gateway, VLAN and MTU.
+- bond-data workload CIDR, gateway, VLAN and MTU.
+- Kubernetes Node, Pod and Service CIDRs; Calico ASN and peer plan.
+- MetalLB VIP pool and Border Leaf peer parameters.
+- RoCEv2 VLAN, PFC/ECN, MTU, GID and QoS.
+- DPDK PCI BDF, NUMA, HugePages, CPU cores and application addressing where required.
+
+All site inputs must be checked against the product-reserved switch fabric ranges.
+
+## 9. Current implementation boundary
+
+The repository contains network planning/validation, Go fabric routing/deployment code, Python Agent network contracts and a Switch Fabric GUI component. The following are not yet proven as production-complete:
+
+- Switch configuration rendering/task generation exists, but live SSH/NETCONF apply and running-config read-back are not a complete production loop.
+- Calico execution has an adapter, but tests use a fake runner; this is not evidence of live cluster reconciliation.
+- Live workload eBGP/MetalLB application and read-back from Worker to Border Leaf remain to be completed.
+- BGP Group/Peer, policy, config diff, device state and topology GUI must be verified against real APIs; a page existing is not a completed feature.
+- No real switch or physical network hardware end-to-end acceptance evidence is currently recorded.
+
+Treat this document as the target contract. Report implementation status only from code, tests and device-side evidence.
