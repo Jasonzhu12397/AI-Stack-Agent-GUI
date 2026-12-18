@@ -29,7 +29,10 @@ def test_three_fabrics_use_dedicated_fixed_bonds_and_dpdk_service_uses_data_bond
 @pytest.mark.parametrize(
     ("planes", "error_code"),
     [
-        (_planes(external="bond-control"), "NETWORK_FABRIC_PLANE_EXTERNAL_DATA_INTERFACE_MUST_BE_BOND_DATA"),
+        (
+            _planes(external="bond-control"),
+            "NETWORK_FABRIC_PLANE_EXTERNAL_DATA_INTERFACE_MUST_BE_BOND_DATA",
+        ),
         (_planes(dpdk="bond-data"), "NETWORK_FABRIC_PLANE_OVS_DPDK_INTERFACE_MUST_BE_BOND_DPDK"),
         (_planes(roce="bond-data"), "NETWORK_FABRIC_PLANE_ROCE_V2_INTERFACE_MUST_BE_BOND_ROCE"),
         (_planes(service="bond-dpdk"), "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_MUST_USE_BOND_DATA"),
