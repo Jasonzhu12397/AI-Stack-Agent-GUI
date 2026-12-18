@@ -174,6 +174,11 @@ from .post_pivot_lifecycle import (
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
+from .switch_fabric import (
+    SwitchFabricError,
+    apply_switch_bgp,
+    apply_switch_bgp_fleet,
+)
 from .worker_attestation import WorkerAttestationError, verify_worker_readiness
 from .worker_provisioning import WorkerProvisioningError, execute_worker_provisioning
 from .write_permissions import WritePermissionError, verify_write_permissions
@@ -213,6 +218,8 @@ CAPABILITIES = [
     "target.eph.cleanup",
     "target.worker.provision",
     "target.network.apply",
+    "target.network.fabric.switch.apply",
+    "target.network.fabric.switch.status",
     "target.network.host.reconcile",
     "target.os_image.build",
     "target.os.user_data.render",
@@ -1827,6 +1834,63 @@ def execute(
             or sriov_evidence.get("side_effects", False)
             or kubeovn_evidence.get("side_effects", False)
             or kubevirt_evidence.get("side_effects", False),
+        }
+    if action in {
+        "target.network.fabric.switch.apply",
+        "target.network.fabric.switch.status",
+    }:
+        payload = command.get("payload", {})
+        if not isinstance(payload, dict):
+            payload = {}
+        deployment_id = str(payload.get("deployment_id") or "").strip()
+        if not deployment_id:
+            return {
+                "status": "blocked",
+                "error_code": "NETWORK_FABRIC_DEPLOYMENT_ID_REQUIRED",
+                "output": {},
+                "side_effects": False,
+            }
+        apply_mode = action.endswith(".apply")
+        try:
+            if apply_mode:
+                verify_write_permissions(
+                    "target.network.fabric.switch.apply",
+                    runner=_kubectl,
+                    namespace=command.get("namespace")
+                    if isinstance(command, dict)
+                    else None,
+                    lease_lost_event=lease_lost_event,
+                )
+            fabric_value = payload.get("network_fabric")
+            fabric_spec = (
+                fabric_value.get("spec", {}) if isinstance(fabric_value, dict) else {}
+            )
+            switch_spec = (
+                fabric_spec.get("switch_bgp", {}) if isinstance(fabric_spec, dict) else {}
+            )
+            executor = (
+                apply_switch_bgp_fleet
+                if isinstance(switch_spec, dict) and "devices" in switch_spec
+                else apply_switch_bgp
+            )
+            evidence = executor(
+                fabric_value,
+                mode="apply" if apply_mode else "status",
+                deployment_id=deployment_id,
+                change_approval_id=str(payload.get("change_approval_id") or ""),
+            )
+        except SwitchFabricError as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "NETWORK_FABRIC_SWITCH_OPERATION_FAILED",
+                "output": getattr(exc, "evidence", {}),
+                "side_effects": getattr(exc, "side_effects", False),
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
         }
     if action in MEMORY_ACTIONS:
         payload = command.get("payload", {})
