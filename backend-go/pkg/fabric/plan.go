@@ -16,19 +16,23 @@ import (
 
 // Request is the fabric deployment request validated and rendered here.
 type Request struct {
-	Topology   *fabricrouting.Topology  `json:"fabric_topology"`
-	FabricASN  int                      `json:"fabric_asn"`
-	DeviceASNs map[string]int           `json:"device_asns"`
-	Vendors    map[string]string        `json:"vendors"`
-	Calico     *fabricrouting.CalicoBGP `json:"calico_bgp"`
+	Topology      *fabricrouting.Topology  `json:"fabric_topology"`
+	FabricASN     int                      `json:"fabric_asn"`
+	DeviceASNs    map[string]int           `json:"device_asns"`
+	Vendors       map[string]string        `json:"vendors"`
+	Calico        *fabricrouting.CalicoBGP `json:"calico_bgp"`
+	Workload      *WorkloadBGP             `json:"workload_bgp"`
+	CustomerEdges []CustomerEdge           `json:"customer_edges"`
 }
 
 // Result carries the normalized plan and the rendered artifacts.
 type Result struct {
-	Topology        *fabricrouting.RouteReflectorTopology `json:"fabric_topology"`
-	Calico          *fabricrouting.CalicoResult           `json:"calico_bgp"`
-	SwitchConfigs   map[string]string                     `json:"switch_configs"`
-	CalicoManifests []map[string]interface{}              `json:"calico_manifests"`
+	Topology            *fabricrouting.RouteReflectorTopology `json:"fabric_topology"`
+	Calico              *fabricrouting.CalicoResult           `json:"calico_bgp"`
+	SwitchConfigs       map[string]string                     `json:"switch_configs"`
+	CalicoManifests     []map[string]interface{}              `json:"calico_manifests"`
+	WorkloadConfigs     map[string]string                     `json:"workload_configs"`
+	CustomerEdgeConfigs map[string]string                     `json:"customer_edge_configs"`
 }
 
 type errorCode string
@@ -84,19 +88,46 @@ func Plan(request Request) (*Result, error) {
 		}
 		vendors[device.ID] = vendor
 	}
+	claimed := newDomainASNs()
+	if err := claimed.claim(request.FabricASN, "switch_fabric"); err != nil {
+		return nil, err
+	}
+	for _, asn := range asns {
+		if err := claimed.claim(asn, "switch_underlay"); err != nil {
+			return nil, err
+		}
+	}
+	if calico != nil {
+		if err := claimed.claim(calico.LocalASN, "calico"); err != nil {
+			return nil, err
+		}
+	}
+	workloadConfigs, err := planWorkloadDomain(request.Workload, topology.Devices, asns, claimed)
+	if err != nil {
+		return nil, err
+	}
+	customerEdgeConfigs, err := planCustomerEdgeDomains(request.CustomerEdges, topology.Devices, asns, claimed)
+	if err != nil {
+		return nil, err
+	}
 	configs := map[string]string{}
 	for _, device := range topology.Devices {
 		configs[device.ID] = renderSwitchConfig(device, topology, asns, request.FabricASN)
+		if extra, ok := customerEdgeConfigs[device.ID]; ok {
+			configs[device.ID] += extra
+		}
 	}
 	manifests, err := renderCalicoManifests(calico)
 	if err != nil {
 		return nil, err
 	}
 	return &Result{
-		Topology:        topology,
-		Calico:          calico,
-		SwitchConfigs:   configs,
-		CalicoManifests: manifests,
+		Topology:            topology,
+		Calico:              calico,
+		SwitchConfigs:       configs,
+		CalicoManifests:     manifests,
+		WorkloadConfigs:     workloadConfigs,
+		CustomerEdgeConfigs: customerEdgeConfigs,
 	}, nil
 }
 

@@ -14,6 +14,7 @@ from typing import Any
 
 from packages.agent_contracts.infra_networks import (
     plan_infra_networks,
+    render_host_network_data,
     render_role_network_data,
 )
 
@@ -67,7 +68,9 @@ META_DATA_OBJECT_NAMES = [
 ]
 
 
-def profile_data_template(profile: Any, host_role: str = "control_plane") -> dict[str, Any]:
+def profile_data_template(
+    profile: Any, host_role: str = "control_plane", host: str | None = None
+) -> dict[str, Any]:
     """Render the data template from the declared network profile.
 
     The profile still carries bonds, VLANs and pools, so this path describes the
@@ -76,7 +79,12 @@ def profile_data_template(profile: Any, host_role: str = "control_plane") -> dic
     """
 
     plan = plan_infra_networks(profile)
+    network_data = (
+        render_host_network_data(plan, host_role, host)
+        if host
+        else render_role_network_data(plan, host_role)
+    )
     return {
         "meta_data": {"objectNames": [dict(item) for item in META_DATA_OBJECT_NAMES]},
-        "network_data": render_role_network_data(plan, host_role),
+        "network_data": network_data,
     }

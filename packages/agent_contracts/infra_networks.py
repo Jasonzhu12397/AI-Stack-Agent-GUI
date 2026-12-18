@@ -85,6 +85,21 @@ def _interface(value: Any, code: str) -> str:
     return value
 
 
+def canonical_bond_name(name: str) -> str:
+    """Map operator spellings such as ``bond_control`` to ``bond-control``.
+
+    Vendor parameter sheets use underscores for bond identifiers while Linux
+    accepts both; the contract and every renderer name one canonical link id,
+    so aliases are normalized at parse time instead of rejected.
+    """
+
+    if name.startswith("bond_"):
+        suffix = name[len("bond_") :]
+        if suffix:
+            return "bond-" + suffix.replace("_", "-")
+    return name
+
+
 def _cidr(value: Any, code: str) -> ipaddress.IPv4Network:
     if not isinstance(value, str) or not value:
         raise InfraNetworkError(code)
@@ -135,6 +150,60 @@ def _ip_pools(value: Any, network: ipaddress.IPv4Network, code: str) -> list[dic
             ):
                 raise InfraNetworkError(f"{code}_OVERLAP")
     return pools
+
+
+_HOST_NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?")
+
+
+def _allocations(
+    value: Any,
+    network: ipaddress.IPv4Network | None,
+    pools: list[dict[str, Any]],
+) -> dict[str, str]:
+    """Record the per-machine addresses a CNIS/CAF profile pins.
+
+    A pinned address is kept so the operator can prove the plan matches the
+    source document. It is rejected when it falls outside the segment or the
+    declared pools, because such an allocation could never be honoured.
+    """
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 2500:
+        raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+    allocations: dict[str, str] = {}
+    for host, entry in value.items():
+        if (
+            not isinstance(host, str)
+            or len(host) > 63
+            or not _HOST_NAME.fullmatch(host)
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        if isinstance(entry, dict):
+            entry_value = entry.get("ipv4")
+        elif isinstance(entry, str):
+            # A sheet may carry the plain address; the contract stores the same
+            # host -> IPv4 map either way.
+            entry_value = entry
+        else:
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        try:
+            address = ipaddress.ip_address(entry_value)
+        except (TypeError, ValueError) as exc:
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID") from exc
+        if not isinstance(address, ipaddress.IPv4Address):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        if network is not None and address not in network:
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATION_OUTSIDE_CIDR")
+        if pools and not any(
+            ipaddress.ip_address(pool["start"])
+            <= address
+            <= ipaddress.ip_address(pool["end"])
+            for pool in pools
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATION_OUTSIDE_POOL")
+        allocations[host] = str(address)
+    return allocations
 
 
 #: Roles that belong to the data fabric and stack on the data bond by default.
@@ -331,13 +400,16 @@ def _network(value: Any, index: int) -> dict[str, Any]:
     if cidr is None and not dhcp and role not in {"sriov", "ovs-dpdk"}:
         raise InfraNetworkError("INFRA_NETWORK_CIDR_REQUIRED")
     pools = _ip_pools(value.get("ip_pools"), cidr, "INFRA_NETWORK_IP_POOL_INVALID") if cidr else []
+    allocations = _allocations(value.get("allocations"), cidr, pools)
     if cidr is not None and not dhcp and not pools and role not in {"sriov", "ovs-dpdk"}:
         raise InfraNetworkError("INFRA_NETWORK_IP_POOL_REQUIRED")
     bond = value.get("bond")
     if bond is not None:
         if not isinstance(bond, dict):
             raise InfraNetworkError("INFRA_NETWORK_BOND_INVALID")
-        bond_name = _interface(bond.get("name"), "INFRA_NETWORK_BOND_NAME_INVALID")
+        bond_name = canonical_bond_name(
+            _interface(bond.get("name"), "INFRA_NETWORK_BOND_NAME_INVALID")
+        )
         interfaces = bond.get("interfaces")
         if interfaces in (None, []) and _declared_pci(value.get("pci_addresses")):
             # A data bond may be described by the PCI addresses the profile
@@ -379,10 +451,12 @@ def _network(value: Any, index: int) -> dict[str, Any]:
                 declared_interface = declared_interface[: -len(suffix)]
         # A VLAN may inherit its base link at render time (its own data bond or
         # the primary link), so only an untagged network must name one.
-        if declared_interface is not None or vlan is None:
-            direct_interface = _interface(
-                declared_interface, "INFRA_NETWORK_INTERFACE_INVALID"
+        if declared_interface is not None:
+            direct_interface = canonical_bond_name(
+                _interface(declared_interface, "INFRA_NETWORK_INTERFACE_INVALID")
             )
+        elif vlan is None:
+            direct_interface = declared_interface
     pci_addresses = value.get("pci_addresses", [])
     if not isinstance(pci_addresses, list) or len(pci_addresses) > 16:
         raise InfraNetworkError("INFRA_NETWORK_PCI_ADDRESSES_INVALID")
@@ -517,6 +591,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "cidr": str(cidr) if cidr is not None else None,
         "gateway_ipv4": gateway,
         "ip_pools": pools,
+        "allocations": allocations,
         "bond": bond,
         "interface": direct_interface,
         "pci_addresses": normalized_pci,
@@ -821,6 +896,30 @@ def render_role_network_data(plan: dict[str, Any], host_role: str) -> dict[str, 
     }
     if plan["dns_servers"]:
         data["services"] = {"dns": list(plan["dns_servers"])}
+    return data
+
+
+def render_host_network_data(
+    plan: dict[str, Any], host_role: str, host: str
+) -> dict[str, Any]:
+    """Render one host's Metal3 networkData, honouring static allocations.
+
+    Role templates address every host from the IPPool. When the operator pinned
+    an address for a named host, that host must get ``ipAddress`` instead of a
+    pool claim, otherwise the declared allocation is silently ignored.
+    """
+
+    data = render_role_network_data(plan, host_role)
+    for network in plan["networks"]:
+        address = network.get("allocations", {}).get(host)
+        if not address:
+            continue
+        segment = dns_name(network["name"])
+        for item in data["networks"].get("ipv4", []):
+            if item.get("id") != segment:
+                continue
+            item.pop("ipAddressFromIPPool", None)
+            item["ipAddress"] = address
     return data
 
 

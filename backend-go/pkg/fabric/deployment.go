@@ -10,10 +10,12 @@ import (
 // each Spine / Leaf / Border Leaf is applied and verified independently; the
 // Calico task rolls the BGP manifests out to the Kubernetes API exactly once.
 const (
-	TaskSwitchApply  = "switch_apply"
-	TaskSwitchVerify = "switch_verify"
-	TaskCalicoApply  = "calico_apply"
-	TaskCalicoVerify = "calico_verify"
+	TaskSwitchApply    = "switch_apply"
+	TaskSwitchVerify   = "switch_verify"
+	TaskCalicoApply    = "calico_apply"
+	TaskCalicoVerify   = "calico_verify"
+	TaskWorkloadApply  = "workload_apply"
+	TaskWorkloadVerify = "workload_verify"
 )
 
 // Task lifecycle. A task may only move along these edges; anything else is a
@@ -104,6 +106,24 @@ func BuildDeploymentTasks(request *Request, result *Result) []DeploymentTask {
 			},
 		})
 	}
+	workloadNodes := make([]string, 0, len(result.WorkloadConfigs))
+	for name := range result.WorkloadConfigs {
+		workloadNodes = append(workloadNodes, name)
+	}
+	sort.Strings(workloadNodes)
+	for _, name := range workloadNodes {
+		tasks = append(tasks, DeploymentTask{
+			ID:     fmt.Sprintf("task-%02d", len(tasks)+1),
+			Kind:   TaskWorkloadApply,
+			Target: name,
+			Action: "target.network.fabric.workload.apply",
+			Status: "PENDING_APPROVAL",
+			Payload: map[string]interface{}{
+				"node":   name,
+				"config": result.WorkloadConfigs[name],
+			},
+		})
+	}
 	if result.Calico != nil {
 		tasks = append(tasks, DeploymentTask{
 			ID:     fmt.Sprintf("task-%02d", len(tasks)+1),
@@ -128,6 +148,19 @@ func BuildDeploymentTasks(request *Request, result *Result) []DeploymentTask {
 					"calico BGPConfiguration asNumber",
 					"calico BGPPeer sessions Established",
 				},
+			},
+		})
+	}
+	for _, name := range workloadNodes {
+		tasks = append(tasks, DeploymentTask{
+			ID:     fmt.Sprintf("task-%02d", len(tasks)+1),
+			Kind:   TaskWorkloadVerify,
+			Target: name,
+			Action: "target.network.fabric.workload.status",
+			Status: "PENDING_APPROVAL",
+			Payload: map[string]interface{}{
+				"node":   name,
+				"checks": []string{"bgp summary", "metallb speaker session Established"},
 			},
 		})
 	}
@@ -193,7 +226,10 @@ func AggregateStatus(tasks []DeploymentTask) string {
 // NextTask returns the first task that is ready to run, preferring apply before
 // verify so verification never runs against an unapplied device.
 func NextTask(tasks []DeploymentTask) (DeploymentTask, bool) {
-	order := map[string]int{TaskSwitchApply: 0, TaskCalicoApply: 1, TaskSwitchVerify: 2, TaskCalicoVerify: 3}
+	order := map[string]int{
+		TaskSwitchApply: 0, TaskCalicoApply: 1, TaskWorkloadApply: 2,
+		TaskSwitchVerify: 3, TaskCalicoVerify: 4, TaskWorkloadVerify: 5,
+	}
 	var best *DeploymentTask
 	for i := range tasks {
 		task := &tasks[i]

@@ -36,9 +36,15 @@ Fixed rules:
 - `backend-go/pkg/fabric` — `Plan` renders FRR switch configuration and Calico
   `BGPConfiguration` / `BGPPeer` manifests. Fabric ASN, per-device underlay ASN
   and Calico ASN are mutually exclusive.
+- `backend-go/pkg/fabric/domains.go` — renders the workload eBGP domain
+  (MetalLB/FRR-K8s workers peering only with Border Leaf loopbacks) and the
+  customer/DC edge domain (Border Leaf only, prefix-list bounded). ASNs are
+  claimed across all five domains; reusing one fails with
+  `FABRIC_ASN_MIXED_ACROSS_DOMAINS`.
 - `backend-go/pkg/fabric/deployment.go` — expands a plan into per-device
-  `switch_apply` / `switch_verify` tasks plus one `calico_apply` /
-  `calico_verify` pair, and enforces the task state machine.
+  `switch_apply` / `switch_verify`, per-worker `workload_apply` /
+  `workload_verify` and one `calico_apply` / `calico_verify` pair, and
+  enforces the task state machine.
 
 ### API (all require `CLUSTER_MANAGE`)
 
@@ -83,5 +89,6 @@ and lists deployments and task states. It never offers an editable CIDR field.
   action `target.network.fabric.switch.apply` / `.status`.
 - Live Calico reconciliation through the Kubernetes API
   (`target.network.fabric.calico.apply` / `.status` is declared, not executed).
-- MetalLB/FRR-K8s workload eBGP and customer edge eBGP renderers.
+- Live workload eBGP apply on workers
+  (`target.network.fabric.workload.apply` / `.status` is declared, not executed).
 - Real hardware verification: no switch or BMC has been exercised end to end.
