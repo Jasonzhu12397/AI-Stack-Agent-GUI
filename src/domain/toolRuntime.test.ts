@@ -10,11 +10,11 @@ const calculator: ToolDefinition = {
   category: 'SYSTEM', input_schema: { required: ['a', 'b'] }, output_schema: {}, permissions: [],
   risk: 'LOW', idempotency_mode: 'KEYED', timeout_ms: 1000,
   retry_policy: { max_retries: 0, backoff_ms: 0 },
-} as ToolDefinition;
+} as unknown as ToolDefinition;
 
 const cloudDeploy: ToolDefinition = {
   ...calculator, id: 'fake_cloud_deploy', name: 'Cloud Deploy', risk: 'HIGH', input_schema: { required: [] },
-} as ToolDefinition;
+} as unknown as ToolDefinition;
 
 function call(toolId: string, args: Record<string, any>): ToolCall {
   return {
