@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Layers, Lock, Network, RefreshCw, ShieldCheck, Waypoints } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Layers, Lock, Network, RefreshCw, ShieldCheck, Waypoints, Zap } from 'lucide-react';
 import { getActiveActorHeader, getAuthSessionToken } from '../utils/apiClient';
 import { useLanguage } from '../context/LanguageContext';
 import { SwitchFabricPanel } from './metal3/SwitchFabricPanel';
@@ -15,10 +15,10 @@ interface FabricConstants {
 }
 
 const DOMAIN_META: Record<string, { zh: string; en: string; ownerZh: string; ownerEn: string; peerZh: string; peerEn: string }> = {
-  switch_underlay: {
-    zh: '交换机 Underlay', en: 'Switch Underlay',
-    ownerZh: 'Spine / Leaf / Border Leaf 三层互联，链路 /31', ownerEn: 'Spine / Leaf / Border Leaf L3 links, /31 per link',
-    peerZh: '设备物理链路地址，不承载业务', peerEn: 'Device link addresses, no tenant traffic',
+  switch_fabric_ibgp: {
+    zh: '交换机 Fabric iBGP', en: 'Switch Fabric iBGP',
+    ownerZh: '设备接入后自动组成 iBGP 局域网；Spine 作 RR，Leaf / Border Leaf 作 Client', ownerEn: 'Devices auto-form an iBGP fabric on onboarding; spine RR, leaf/border clients',
+    peerZh: '邻居固定使用 Loopback /32，独立 Fabric ASN', peerEn: 'Loopback /32 neighbors, dedicated fabric ASN',
   },
   fabric_ibgp: {
     zh: 'Fabric iBGP', en: 'Fabric iBGP',
@@ -40,6 +40,11 @@ const DOMAIN_META: Record<string, { zh: string; en: string; ownerZh: string; own
     ownerZh: '只配置在 Border Leaf', ownerEn: 'Border Leaf only',
     peerZh: 'prefix-list 限制，禁止与其它域复用 ASN', peerEn: 'Prefix-list bounded, no shared ASN',
   },
+  tenant_cni: {
+    zh: '租户 CNI', en: 'Tenant CNI',
+    ownerZh: '租户集群内部数据面，不属于交换机 Fabric', ownerEn: 'Tenant cluster data plane, outside the switch fabric',
+    peerZh: '由集群 CNI 自行管理，禁止与 Fabric 域复用 ASN', peerEn: 'Managed by the cluster CNI, ASN never shared with fabric domains',
+  },
 };
 
 export const NetworkFabricCenterView: React.FC = () => {
@@ -48,6 +53,15 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [constants, setConstants] = useState<FabricConstants | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [deviceDraft, setDeviceDraft] = useState(JSON.stringify([
+    { id: 'spine-1', role: 'spine' },
+    { id: 'leaf-1', role: 'leaf' },
+    { id: 'border-leaf-1', role: 'border_leaf' },
+  ], null, 2));
+  const [fabricASN, setFabricASN] = useState('65001');
+  const [onboardResult, setOnboardResult] = useState<any>(null);
+  const [onboardError, setOnboardError] = useState('');
+  const [onboarding, setOnboarding] = useState(false);
 
   const safeJsonFetch = async (url: string, options?: RequestInit) => {
     try {
@@ -93,6 +107,26 @@ export const NetworkFabricCenterView: React.FC = () => {
 
   const domains = constants?.routing_domains || Object.keys(DOMAIN_META);
 
+  const onboardDevices = async () => {
+    setOnboarding(true);
+    setOnboardError('');
+    setOnboardResult(null);
+    try {
+      const devices = JSON.parse(deviceDraft);
+      const res = await safeJsonFetch('/api/v1/metal3/fabric/ibgp/onboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fabric_asn: Number(fabricASN), devices }),
+      });
+      if (!res.ok) throw new Error(res?.error?.message || res?.error || `HTTP ${res.status}`);
+      setOnboardResult(res.data);
+    } catch (e: any) {
+      setOnboardError(e?.message || String(e));
+    } finally {
+      setOnboarding(false);
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto bg-slate-50 p-6">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -107,8 +141,8 @@ export const NetworkFabricCenterView: React.FC = () => {
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-3xl">
               {zh
-                ? '统一管理交换机 Underlay、Fabric iBGP、Calico iBGP、Workload eBGP 与 Customer Edge 五个独立路由域。产品保留地址不可在界面修改，冲突时直接阻断部署。'
-                : 'Manage five isolated routing domains: switch underlay, fabric iBGP, Calico iBGP, workload eBGP and customer edge. Reserved addresses are read-only; conflicts block deployment.'}
+                ? '设备接入后自动分配 Loopback、绑定独立 ASN 并推送 iBGP，组成交换机 iBGP 局域网；同时隔离 Calico、Workload、Customer Edge 与租户 CNI。产品保留地址不可修改。'
+                : 'Onboarding auto-allocates loopbacks, binds a dedicated ASN and pushes iBGP to form the switch fabric LAN, while isolating Calico, workload, customer edge and tenant CNI. Reserved addresses are read-only.'}
             </p>
           </div>
           <button
@@ -201,6 +235,69 @@ export const NetworkFabricCenterView: React.FC = () => {
               ? 'ASN、Peer、路由策略与地址池按域独立登记；跨域复用会触发 FABRIC_ASN_MIXED_ACROSS_DOMAINS 并阻断下发。'
               : 'ASN, peers, policies and pools are registered per domain; cross-domain reuse raises FABRIC_ASN_MIXED_ACROSS_DOMAINS and blocks rollout.'}
           </p>
+        </section>
+
+        <section className="rounded-xl border border-[#BFDBFE] bg-blue-50/60 p-5">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[#2563EB]" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              {zh ? '设备接入即自动推送 iBGP' : 'Onboarding automatically pushes iBGP'}
+            </h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            {zh
+              ? '不需要手工维护邻居：交换机完成接入后，系统按固定 10.255.0.0/16 分配 Loopback、绑定本 Fabric 独立 ASN，生成 RR/Client 配置并下发，再由读回结果确认 iBGP 局域网已建立。'
+              : 'No manual peer setup: after a switch onboards, the system allocates a loopback from 10.255.0.0/16, binds this fabric’s ASN, renders RR/client config, pushes it, and verifies the iBGP fabric from read-back.'}
+          </p>
+          <div className="mt-3 grid gap-2 text-[11px] text-slate-600 md:grid-cols-4">
+            {(zh ? ['① 设备接入上报 ID / 角色', '② 自动分配 /32 Loopback 与独立 ASN', '③ 生成并推送 Spine RR / Client 配置', '④ 读回邻居与路由，失败即回滚'] : ['1. Device reports ID / role', '2. Auto /32 loopback + ASN', '3. Render & push RR/client config', '4. Read back peers; rollback on failure']).map((step) => (
+              <div key={step} className="rounded-md border border-blue-100 bg-white px-2.5 py-2">{step}</div>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <div>
+              <label className="text-[11px] font-medium text-slate-700">{zh ? '接入设备清单（JSON）' : 'Onboarded devices (JSON)'}</label>
+              <textarea
+                value={deviceDraft}
+                onChange={(e) => setDeviceDraft(e.target.value)}
+                spellCheck={false}
+                className="mt-1 h-36 w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-[11px] text-slate-800 outline-none focus:border-[#2563EB]"
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-medium text-slate-700">{zh ? 'Fabric 独立 ASN' : 'Fabric ASN'}</label>
+                <input
+                  value={fabricASN}
+                  onChange={(e) => setFabricASN(e.target.value.replace(/[^0-9]/g, ''))}
+                  className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-800 outline-none focus:border-[#2563EB]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void onboardDevices()}
+                  disabled={onboarding}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+                >
+                  {onboarding ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                  {zh ? '生成并推送 iBGP' : 'Render & push iBGP'}
+                </button>
+              </div>
+              {onboardError && <div className="mt-2 text-[11px] text-red-600">{onboardError}</div>}
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-slate-700">{zh ? '下发配置预览' : 'Generated configuration'}</label>
+                {onboardResult && (
+                  <span className="text-[10px] text-slate-500">
+                    ASN {onboardResult.fabric_asn} · {onboardResult.ibgp_mode} · {onboardResult.devices?.length || 0} {zh ? '台设备' : 'devices'}
+                  </span>
+                )}
+              </div>
+              <pre className="mt-1 h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-2 font-mono text-[10px] leading-4 text-slate-100">
+{onboardResult
+  ? Object.entries(onboardResult.configs || {}).map(([id, cfg]) => `# ${id}\n${cfg}`).join('\n')
+  : (zh ? '设备接入后在此显示自动生成的 Loopback、ASN 与 RR/Client 邻居。' : 'Loopbacks, ASN and RR/client peers appear here after onboarding.')}
+              </pre>
+            </div>
+          </div>
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-1 shadow-sm">

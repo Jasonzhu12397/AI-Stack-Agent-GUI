@@ -70,6 +70,39 @@ func (s *Server) registerInfraRoutes() {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
 	})
 
+	// A switch pushes its ID and role the moment onboarding finishes. This
+	// endpoint allocates the loopback from 10.255.0.0/16, keeps one independent
+	// fabric ASN, and returns the iBGP config that the target agent applies.
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/ibgp/onboard", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Onboard", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		var request struct {
+			FabricASN int                    `json:"fabric_asn"`
+			Devices   []fabric.OnboardDevice `json:"devices"`
+		}
+		if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		result, onboardErr := fabric.AutoProvisionIBGP(request.FabricASN, request.Devices)
+		if onboardErr != nil {
+			writeError(w, http.StatusBadRequest, onboardErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
 	// ---------------------------------------------------------------
 	// Fabric topology persistence and lifecycle
 	// ---------------------------------------------------------------
