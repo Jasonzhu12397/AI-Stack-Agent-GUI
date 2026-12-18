@@ -622,8 +622,9 @@ def _validate_fixed_bond_bindings(planes: dict[str, dict[str, Any]]) -> None:
     for plane_name, expected in expected_interfaces.items():
         plane = planes[plane_name]
         if plane.get("enabled") and plane.get("interface") != expected:
+            expected_label = expected.upper().replace("-", "_")
             raise NetworkFabricError(
-                f"NETWORK_FABRIC_PLANE_{plane_name.upper()}_INTERFACE_MUST_BE_{expected.upper().replace('-', '_')}"
+                f"NETWORK_FABRIC_PLANE_{plane_name.upper()}_INTERFACE_MUST_BE_{expected_label}"
             )
 
     dpdk = planes["ovs_dpdk"]
