@@ -12,6 +12,7 @@ import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
+import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -421,6 +422,8 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
+      '/api/v1/computer-use/sessions': { post: { summary: 'Create an isolated terminal/file workspace session' } },
+      '/api/v1/computer-use/sessions/{id}/execute': { post: { summary: 'Run a shell command inside a network-isolated namespace' } },
       '/api/v1/workflows': { get: { summary: 'List workflows' } },
       '/api/v1/workflows/{id}/run': { post: { summary: 'Execute workflow DAG run' } },
       '/api/v1/runs': { get: { summary: 'List execution runs' } },
@@ -3877,6 +3880,76 @@ apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response
     evaluation: evaluation,
     ...(evaluation.passed ? {} : { error: { code: 'EVALUATION_GATE_FAILED', message: evaluation.gate_reason } }),
   });
+});
+
+apiRouter.post('/computer-use/sessions', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
+  }
+  try {
+    const session = globalComputerUseRuntime.createSession({
+      tenant_id: principal.tenant_id,
+      project_id: String(req.body?.project_id || principal.active_project_id),
+    });
+    res.status(201).json({ success: true, data: session });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'SESSION_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.post('/computer-use/sessions/:id/execute', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    const result = await globalComputerUseRuntime.runCommand(
+      req.params.id,
+      principal.tenant_id,
+      String(req.body?.command || ''),
+      Number(req.body?.timeout_ms) || 10000,
+    );
+    res.json({ success: result.exit_code === 0, data: result });
+  } catch (err: any) {
+    const status = err.code === 'SESSION_NOT_FOUND' ? 404 : err.code === 'COMMAND_TIMEOUT' ? 504 : 400;
+    res.status(status).json({ error: { code: err.code || 'COMMAND_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.put('/computer-use/sessions/:id/files', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    const result = globalComputerUseRuntime.writeFile(
+      req.params.id,
+      principal.tenant_id,
+      String(req.body?.path || ''),
+      String(req.body?.content ?? ''),
+    );
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'FILE_WRITE_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.get('/computer-use/sessions/:id/files', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    const relativePath = String(req.query.path || '');
+    if (!relativePath) {
+      return res.json({ success: true, data: { files: globalComputerUseRuntime.listFiles(req.params.id, principal.tenant_id) } });
+    }
+    res.json({ success: true, data: globalComputerUseRuntime.readFile(req.params.id, principal.tenant_id, relativePath) });
+  } catch (err: any) {
+    const status = err.code === 'SESSION_NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ error: { code: err.code || 'FILE_READ_FAILED', message: err.message } });
+  }
+});
+
+apiRouter.post('/computer-use/sessions/:id/close', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  try {
+    res.json({ success: true, data: globalComputerUseRuntime.closeSession(req.params.id, principal.tenant_id) });
+  } catch (err: any) {
+    res.status(404).json({ error: { code: err.code || 'SESSION_NOT_FOUND', message: err.message } });
+  }
 });
 
 // 8. Runs & Execution inspection
