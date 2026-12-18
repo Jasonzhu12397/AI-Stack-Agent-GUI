@@ -77,6 +77,7 @@ import {
   WorkflowDefinition,
   ProjectInfo,
   UserMember,
+  Principal,
 } from '../contracts/types';
 
 export const apiRouter = Router();
@@ -406,6 +407,241 @@ async function runNodeWithRetry<T>(
     }
   }
   return { value, attempts: policy.max_attempts };
+}
+
+/**
+ * Continue a workflow run that paused at a HUMAN_APPROVAL gate.
+ *
+ * Only nodes that have not already succeeded/skipped are executed. The
+ * continuation uses the same governed LLM/tool paths as the initial run; any
+ * unsupported node or failed tool fails the run closed.
+ */
+async function executeWorkflowContinuation(
+  run: Run,
+  approval: ApprovalRecord,
+  principal: Principal,
+) {
+  const wf = globalStore.workflows.get(run.target_id);
+  if (!wf) {
+    run.state = 'FAILED';
+    run.error_message = 'WORKFLOW_NOT_FOUND_AFTER_APPROVAL';
+    run.completed_at = new Date().toISOString();
+    return;
+  }
+  const validation = DAGValidator.validate(wf.current_draft.nodes, wf.current_draft.edges);
+  if (!validation.is_valid) {
+    run.state = 'FAILED';
+    run.error_message = 'WORKFLOW_DAG_INVALID_AFTER_APPROVAL';
+    run.completed_at = new Date().toISOString();
+    return;
+  }
+  const layers = validation.execution_layers || [wf.current_draft.nodes.map(n => n.id)];
+  const gateStep = run.steps.find(step => step.step_id === approval.step_id);
+  const gateNodeId = gateStep?.node_id;
+  let workflowFailed: { code: string; message: string } | null = null;
+  let runExecutionMode = run.execution_mode || 'mock_sandbox';
+
+  const alreadyDone = new Set(
+    run.steps
+      .filter(step => step.state === 'SUCCEEDED' || step.state === 'SKIPPED')
+      .map(step => step.node_id)
+      .filter(Boolean),
+  );
+
+  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed; layerIdx++) {
+    for (const nodeId of layers[layerIdx]) {
+      if (workflowFailed) break;
+      if (alreadyDone.has(nodeId) || nodeId === gateNodeId) continue;
+      const node = wf.current_draft.nodes.find(n => n.id === nodeId);
+      if (!node) continue;
+
+      let skipReason = '';
+      try {
+        const condition = evaluateNodeCondition(node.config?.run_if, run.input_data || {}, run.steps);
+        if (!condition.run) skipReason = `run_if false: ${condition.reason}`;
+      } catch (err: any) {
+        workflowFailed = { code: 'CONDITION_INVALID', message: String(err?.message || err) };
+        break;
+      }
+      if (skipReason) {
+        run.steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'SKIPPED',
+          input: { layer: layerIdx + 1, node_id: node.id, resumed_after_approval: approval.id },
+          output: { status: 'SKIPPED', skipped: true, reason: skipReason },
+          duration_ms: 0,
+        });
+        continue;
+      }
+
+      if (node.type === 'LLM') {
+        const nodeModelId = String(node.config?.model_id || 'auto');
+        const promptText =
+          String(node.config?.prompt || '').trim() ||
+          `Execute DAG step '${node.name}' with input params: ${JSON.stringify(run.input_data || {})}`;
+        const llmAttempt = await runNodeWithRetry(
+          node,
+          () => executeGovernedLlmStep({
+            requestedModelId: nodeModelId,
+            requestedMode: 'auto',
+            prompt: promptText,
+            systemPrompt: `You are executing DAG node '${node.name}' inside workflow '${wf.name}'.`,
+            tenantId: principal.tenant_id,
+          }),
+          result => result.ok === false,
+        );
+        const llmRes = llmAttempt.value;
+        if (llmRes.ok === false) {
+          workflowFailed = { code: llmRes.code, message: llmRes.message };
+          run.steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
+            node_type: node.type,
+            state: 'FAILED',
+            execution_mode: 'live',
+            input: { layer: layerIdx + 1, node_id: node.id, model_id: nodeModelId, resumed_after_approval: approval.id },
+            error: `${llmRes.code}: ${llmRes.message}`,
+            duration_ms: llmRes.duration_ms,
+          });
+          break;
+        }
+        if (llmRes.execution_mode === 'live') runExecutionMode = 'live';
+        run.total_tokens += llmRes.usage.total_tokens;
+        run.total_cost_usd = Number((run.total_cost_usd + llmRes.usage.estimated_cost_usd).toFixed(6));
+        run.steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'SUCCEEDED',
+          execution_mode: llmRes.execution_mode,
+          input: { layer: layerIdx + 1, node_id: node.id, model_id: nodeModelId, resumed_after_approval: approval.id },
+          output: { ...llmRes.output, verified_dag_layer: layerIdx + 1, retry_attempts: llmAttempt.attempts },
+          duration_ms: llmRes.duration_ms,
+          token_usage: llmRes.usage,
+        });
+      } else if (node.type === 'TOOL') {
+        const toolId = String(node.config?.tool_id || '');
+        const toolDef = globalStore.tools.get(toolId);
+        if (!toolDef) {
+          workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: `Tool '${toolId}' is not registered.` };
+          run.steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
+            node_type: node.type,
+            state: 'FAILED',
+            input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolId },
+            error: workflowFailed.message,
+            duration_ms: 0,
+          });
+          break;
+        }
+        const toolCall: ToolCall = {
+          tool_id: toolDef.id,
+          version: toolDef.version,
+          args: node.config?.args || {},
+          actor: principal,
+          tenant_id: principal.tenant_id,
+          project_id: principal.active_project_id,
+          run_id: run.id,
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          trace_id: run.trace_id,
+        };
+        const policyDecision = PolicyEngine.evaluateToolCall({
+          principal,
+          agentWhitelist: [toolDef.id],
+          tool: toolDef,
+          args: toolCall.args,
+        });
+        if (policyDecision.decision !== 'ALLOW') {
+          workflowFailed = { code: policyDecision.decision, message: policyDecision.reason };
+          run.steps.push({
+            step_id: toolCall.step_id,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
+            node_type: node.type,
+            state: 'FAILED',
+            input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolId },
+            error: `${policyDecision.decision}: ${policyDecision.reason}`,
+            duration_ms: 0,
+            policy_decision: policyDecision,
+          });
+          break;
+        }
+        const toolAttempt = await runNodeWithRetry(node, () => ToolRuntime.execute(toolCall, toolDef), result => result.status !== 'SUCCESS');
+        const toolRes = toolAttempt.value;
+        run.steps.push({
+          step_id: toolCall.step_id,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
+          execution_mode: 'mock_sandbox',
+          input: { layer: layerIdx + 1, node_id: node.id, tool_id: toolDef.id, args: toolCall.args, resumed_after_approval: approval.id },
+          output: { status: toolRes.status, validated_output: toolRes.validated_output, retry_attempts: toolAttempt.attempts },
+          error: toolRes.sanitized_error,
+          duration_ms: toolRes.elapsed_ms,
+          policy_decision: policyDecision,
+        });
+        if (toolRes.status !== 'SUCCESS') {
+          workflowFailed = { code: 'TOOL_EXECUTION_FAILED', message: toolRes.sanitized_error || `Tool '${toolDef.id}' failed.` };
+          break;
+        }
+      } else if (node.type === 'START' || node.type === 'END') {
+        run.steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'SUCCEEDED',
+          input: { layer: layerIdx + 1, node_id: node.id },
+          output: { status: 'COMPLETED', node_type: node.type },
+          duration_ms: 0,
+        });
+      } else if (node.type === 'HUMAN_APPROVAL') {
+        workflowFailed = { code: 'HUMAN_APPROVAL_ALREADY_PENDING', message: 'Workflow cannot continue through a second unapproved human gate.' };
+        break;
+      } else {
+        workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: `Workflow node type '${node.type}' has no implemented executor.` };
+        break;
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  run.execution_mode = runExecutionMode;
+  run.state = workflowFailed ? 'FAILED' : 'SUCCEEDED';
+  run.error_message = workflowFailed?.message;
+  run.final_output = workflowFailed
+    ? undefined
+    : {
+        status: 'COMPLETE',
+        resumed_after_approval: approval.id,
+        summary: `Workflow '${wf.name}' resumed after human approval and completed ${run.steps.length} total nodes.`,
+      };
+  run.completed_at = now;
+  run.updated_at = now;
+  globalStore.recordAudit({
+    trace_id: run.trace_id,
+    tenant_id: run.tenant_id,
+    project_id: run.project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'RUN_CREATED',
+    target_resource: `Workflow/${wf.id}`,
+    summary: workflowFailed
+      ? `Workflow '${wf.name}' failed after approval (${workflowFailed.code})`
+      : `Workflow '${wf.name}' resumed after approval ${approval.id}`,
+    payload_redacted: { run_id: run.id, approval_id: approval.id },
+    status: workflowFailed ? 'FAILURE' : 'SUCCESS',
+  });
+  return { failed: workflowFailed };
 }
 
 // 2. OpenAPI 3.1 Spec endpoint
@@ -3243,8 +3479,9 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
   let totalCost = 0;
   let runExecutionMode: 'live' | 'mock_sandbox' = 'mock_sandbox';
   let workflowFailed: { code: string; message: string } | null = null;
+  let workflowWaiting: ApprovalRecord | null = null;
 
-  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed; layerIdx++) {
+  for (let layerIdx = 0; layerIdx < layers.length && !workflowFailed && !workflowWaiting; layerIdx++) {
     for (const nodeId of layers[layerIdx]) {
       if (workflowFailed) break;
       const node = wf.current_draft.nodes.find(n => n.id === nodeId);
@@ -3434,6 +3671,43 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: reason };
           break;
         }
+      } else if (node.type === 'HUMAN_APPROVAL') {
+        const gateNow = new Date().toISOString();
+        const planHash = PolicyEngine.computePlanHash('__human_gate__', {
+          run_id: runId,
+          workflow_id: wf.id,
+          node_id: node.id,
+          execution_mode: requestedMode,
+        });
+        const approval: ApprovalRecord = {
+          id: `appr_${crypto.randomBytes(6).toString('hex')}`,
+          run_id: runId,
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          target_name: String(node.config?.title || node.name || 'Workflow human approval'),
+          tool_id: '__human_gate__',
+          tenant_id: principal.tenant_id,
+          project_id: principal.active_project_id,
+          risk_level: 'HIGH',
+          plan_hash: planHash,
+          args_summary: { workflow_id: wf.id, node_id: node.id, message: String(node.config?.message || '') },
+          status: 'PENDING',
+          requested_at: gateNow,
+          requested_by: principal.actor_name,
+          expires_at: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+        };
+        steps.push({
+          step_id: approval.step_id,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'WAITING_APPROVAL',
+          input: { layer: layerIdx + 1, node_id: node.id, approval_id: approval.id, plan_hash: planHash },
+          output: { status: 'WAITING_APPROVAL', approval_id: approval.id, plan_hash: planHash },
+          duration_ms: 0,
+        });
+        globalStore.approvals.set(approval.id, approval);
+        workflowWaiting = approval;
+        break;
       } else if (node.type === 'START' || node.type === 'END') {
         steps.push({
           step_id: `st_${node.id}_${layerIdx + 1}`,
@@ -3471,10 +3745,10 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     target_name: wf.name,
     tenant_id: wf.tenant_id,
     project_id: wf.project_id,
-    state: workflowFailed ? 'FAILED' : 'SUCCEEDED',
+    state: workflowWaiting ? 'WAITING_APPROVAL' : workflowFailed ? 'FAILED' : 'SUCCEEDED',
     execution_mode: runExecutionMode,
     started_at: nowIso,
-    completed_at: new Date().toISOString(),
+    completed_at: workflowWaiting ? undefined : new Date().toISOString(),
     created_at: nowIso,
     updated_at: new Date().toISOString(),
     initiator: principal,
@@ -3493,7 +3767,9 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     steps,
     input_data: req.body?.input_params || {},
     resumed_from_run_id: resumeFromRunId || undefined,
-    final_output: workflowFailed
+    final_output: workflowWaiting
+      ? { status: 'WAITING_APPROVAL', approval_id: workflowWaiting.id, plan_hash: workflowWaiting.plan_hash }
+      : workflowFailed
       ? undefined
       : {
           status: 'COMPLETE',
@@ -3524,6 +3800,15 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     payload_redacted: { run_id: runId, execution_mode: runExecutionMode, layers: layers.length, nodes: steps.length },
     status: workflowFailed ? 'FAILURE' : 'SUCCESS',
   });
+
+  if (workflowWaiting) {
+    return res.status(202).json({
+      success: true,
+      data: run,
+      approval: workflowWaiting,
+ essential: undefined,
+    } as any);
+  }
 
   if (workflowFailed) {
     return res.status(502).json({
@@ -4140,6 +4425,21 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
     // run successful merely because a human clicked Approve.
     const run = globalStore.runs.get(approval.run_id);
     if (run && run.state === 'WAITING_APPROVAL') {
+      if (approval.tool_id === '__human_gate__') {
+        const gateStep = run.steps.find(candidate => candidate.step_id === approval.step_id);
+        if (gateStep) {
+          gateStep.state = 'SUCCEEDED';
+          gateStep.output = {
+            status: 'APPROVED',
+            approval_id: approval.id,
+            approved_by: principal.actor_name,
+            approved_at: approval.reviewed_at,
+          };
+        }
+        run.state = 'RUNNING';
+        run.updated_at = new Date().toISOString();
+        await executeWorkflowContinuation(run, approval, run.initiator);
+      } else {
       const toolDef = globalStore.tools.get(approval.tool_id);
       const step = run.steps.find(candidate => candidate.step_id === approval.step_id);
       if (!toolDef) {
@@ -4186,6 +4486,7 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
             };
         run.completed_at = new Date().toISOString();
       }
+      }
       run.updated_at = new Date().toISOString();
     }
   } else {
@@ -4196,6 +4497,11 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
 
     const run = globalStore.runs.get(approval.run_id);
     if (run && run.state === 'WAITING_APPROVAL') {
+      const gateStep = run.steps.find(candidate => candidate.step_id === approval.step_id);
+      if (gateStep) {
+        gateStep.state = 'FAILED';
+        gateStep.error = `Execution blocked by SecOps: ${approval.rejection_reason}`;
+      }
       run.state = 'FAILED';
       run.error_message = `Execution blocked by SecOps: ${approval.rejection_reason}`;
       run.completed_at = new Date().toISOString();

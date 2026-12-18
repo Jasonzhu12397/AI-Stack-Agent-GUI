@@ -485,3 +485,60 @@ test('API /workflows/:id/run refuses to fake-execute unsupported node types', as
     server.close();
   }
 });
+
+test('workflow HUMAN_APPROVAL pauses with a persisted approval and resumes after plan-hash approval', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Approval Gate DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 0, y: 0 } },
+          { id: 'gate_1', name: 'Operator Approval', type: 'HUMAN_APPROVAL', config: { message: 'Approve production change' }, position: { x: 200, y: 0 } },
+          { id: 'tool_1', name: 'Compute', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 5, b: 7, operation: 'add' } }, position: { x: 400, y: 0 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 600, y: 0 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'gate_1' },
+          { id: 'e2', source: 'gate_1', target: 'tool_1' },
+          { id: 'e3', source: 'tool_1', target: 'end_1' },
+        ],
+      }),
+    });
+    const createdWf = await created.json();
+    const runResp = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${createdWf.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(runResp.status, 202);
+    const runBody = await runResp.json();
+    assert.equal(runBody.data.state, 'WAITING_APPROVAL');
+    assert.equal(runBody.approval.tool_id, '__human_gate__');
+    assert.equal(runBody.data.steps.find((s: any) => s.node_id === 'tool_1'), undefined);
+
+    const decide = await fetch(`http://127.0.0.1:${port}/api/v1/approvals/${runBody.approval.id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ decision: 'APPROVE', plan_hash: runBody.approval.plan_hash }),
+    });
+    assert.equal(decide.status, 200);
+
+    const runAfter = await fetch(`http://127.0.0.1:${port}/api/v1/runs/${runBody.data.id}`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(runAfter.status, 200);
+    const afterBody = await runAfter.json();
+    assert.equal(afterBody.data.state, 'SUCCEEDED');
+    const toolStep = afterBody.data.steps.find((s: any) => s.node_id === 'tool_1');
+    assert.equal(toolStep.state, 'SUCCEEDED');
+    assert.equal(toolStep.output.validated_output.result, 12);
+  } finally {
+    server.close();
+  }
+});
