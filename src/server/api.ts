@@ -9,6 +9,7 @@ import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
 import { FakeModel, FakeMCPServer } from '../domain/fakeProviders';
 import { ToolRuntime } from '../domain/toolRuntime';
+import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { DAGValidator } from '../domain/dagValidator';
 import { DataSanitizer } from '../domain/sanitizer';
 import { IdentityManager } from '../domain/identity';
@@ -2497,34 +2498,131 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
   newRun.total_tokens += llmRes.usage.total_tokens;
   newRun.total_cost_usd += llmRes.usage.estimated_cost_usd;
 
-  // Execute Step 2: Tool Calling
-  const toolToUse = version.tool_whitelist[0] || 'fake_calculator';
-  const toolDef = globalStore.tools.get(toolToUse);
+  // Execute Step 2+: autonomous plan/tool/observe/reflect loop. The loop is
+  // shared infrastructure; tool calls still flow through PolicyEngine and
+  // ToolRuntime, so a sandbox model cannot make a tool "succeed" by itself.
+  const allowedTools = version.tool_whitelist.filter(toolId => globalStore.tools.has(toolId));
+  const loopSteps = Math.max(1, Number(agent.current_draft.max_steps) || 6);
+  let loopExecutionMode: 'live' | 'mock_sandbox' = llmRes.execution_mode;
+  let plannerCalls = 0;
 
-  if (toolDef) {
+  const describeTools = () =>
+    allowedTools.map(toolId => {
+      const tool = globalStore.tools.get(toolId)!;
+      return { tool_id: tool.id, name: tool.name, description: tool.description, risk: tool.risk };
+    });
+
+  const decide = async (state: AgentLoopState): Promise<AgentLoopDecision> => {
+    if (loopExecutionMode === 'mock_sandbox') {
+      // The deterministic sandbox model has no reasoning; it proposes one
+      // whitelisted tool, which is then executed for real.
+      if (state.observations.length > 0 || allowedTools.length === 0) {
+        return { action: 'finish', summary: 'Deterministic sandbox plan completed.' };
+      }
+      const toolId = allowedTools[0];
+      const toolDefaultArgs = req.body?.tool_args && typeof req.body.tool_args === 'object'
+        ? req.body.tool_args
+        : { a: 42, b: 8, operation: 'add' };
+      return {
+        action: 'tool',
+        thought: 'Sandbox planner selected the first whitelisted tool.',
+        tool_id: toolId,
+        arguments: toolDefaultArgs,
+      };
+    }
+
+    plannerCalls++;
+    const transcript = state.observations.map(observation => ({
+      step: observation.step,
+      tool_id: observation.tool_id,
+      status: observation.status,
+      error: observation.error,
+      output_summary:
+        typeof observation.output === 'string'
+          ? observation.output.slice(0, 500)
+          : JSON.stringify(observation.output ?? null).slice(0, 500),
+    }));
+    const plannerPrompt = [
+      'You are the planning and reflection controller of an autonomous agent.',
+      'Return exactly one JSON object and nothing else.',
+      'To call a tool: {"action":"tool","thought":"...","tool_id":"...","arguments":{...}}',
+      'To finish: {"action":"finish","summary":"..."}',
+      'Only use tools from the allowlist. If the previous action failed, analyze why and choose a different action or finish with an honest failure summary.',
+      `Goal: ${inputQuery}`,
+      `Allowlisted tools: ${JSON.stringify(describeTools())}`,
+      `Observations so far: ${JSON.stringify(transcript)}`,
+      `Steps used: ${state.steps_used}/${state.max_steps}`,
+    ].join('\n');
+
+    const decisionRes = await executeGovernedLlmStep({
+      requestedModelId: version.snapshot.model_id,
+      requestedMode: 'live',
+      prompt: plannerPrompt,
+      systemPrompt: `${version.system_prompt}\nYou must output valid JSON for tool planning.`,
+      tenantId: principal.tenant_id,
+    });
+    if (decisionRes.ok === false) {
+      throw new Error(`${decisionRes.code}: ${decisionRes.message}`);
+    }
+    loopExecutionMode = 'live';
+    newRun.total_tokens += decisionRes.usage.total_tokens;
+    newRun.total_cost_usd += decisionRes.usage.estimated_cost_usd;
+
+    const jsonMatch = decisionRes.content.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error('PLANNER_INVALID_JSON: model did not return a JSON object');
+    }
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonMatch[0]);
+    } catch (err: any) {
+      throw new Error(`PLANNER_INVALID_JSON: ${err.message}`);
+    }
+    if (parsed.action === 'finish') {
+      return { action: 'finish', summary: String(parsed.summary || '').trim() || 'Agent finished.' };
+    }
+    if (parsed.action !== 'tool') {
+      throw new Error(`PLANNER_INVALID_ACTION: ${String(parsed.action)}`);
+    }
+    const toolId = String(parsed.tool_id || '');
+    if (!allowedTools.includes(toolId)) {
+      throw new Error(`PLANNER_TOOL_NOT_ALLOWED: ${toolId}`);
+    }
+    return {
+      action: 'tool',
+      thought: parsed.thought ? String(parsed.thought) : undefined,
+      tool_id: toolId,
+      arguments: parsed.arguments && typeof parsed.arguments === 'object' ? parsed.arguments : {},
+    };
+  };
+
+  const executeLoopTool = async (toolId: string, args: Record<string, any>, step: number) => {
+    const toolDef = globalStore.tools.get(toolId);
+    const startedAt = Date.now();
+    if (!toolDef) {
+      return { status: 'ERROR' as const, error: `TOOL_NOT_FOUND: ${toolId}`, duration_ms: Date.now() - startedAt };
+    }
     const toolCall: ToolCall = {
       tool_id: toolDef.id,
       version: toolDef.version,
-      args: { a: 42, b: 8, operation: 'add' },
+      args,
       actor: principal,
       tenant_id: principal.tenant_id,
       project_id: principal.active_project_id,
       run_id: runId,
-      step_id: `st_${Date.now()}_2`,
+      step_id: `st_loop_${step}`,
       trace_id: traceId,
     };
-
     const policyDecision = PolicyEngine.evaluateToolCall({
       principal,
       agentWhitelist: version.tool_whitelist,
       tool: toolDef,
-      args: toolCall.args,
+      args,
     });
 
     if (policyDecision.decision === 'REQUIRE_APPROVAL') {
-      newRun.state = 'WAITING_APPROVAL';
       const appr: ApprovalRecord = {
-        id: `appr_${Date.now()}`,
+        id: `appr_${Date.now()}_${step}`,
         run_id: runId,
         step_id: toolCall.step_id,
         target_name: `${agent.name} -> ${toolDef.name}`,
@@ -2533,63 +2631,91 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
         project_id: principal.active_project_id,
         risk_level: toolDef.risk,
         plan_hash: policyDecision.required_plan_hash || 'hash_default',
-        args_summary: toolCall.args,
+        args_summary: args,
         status: 'PENDING',
         requested_at: new Date().toISOString(),
         requested_by: principal.actor_name,
         expires_at: new Date(Date.now() + 86400000).toISOString(),
       };
       globalStore.approvals.set(appr.id, appr);
-      newRun.steps.push({
-        step_id: toolCall.step_id,
-        step_name: `Tool Execution: ${toolDef.name}`,
-        node_type: 'TOOL',
-        state: 'WAITING_APPROVAL',
-        input: toolCall.args,
-        policy_decision: policyDecision,
+      return {
+        status: 'WAITING_APPROVAL' as const,
         approval_id: appr.id,
-      });
-    } else if (policyDecision.decision === 'DENY') {
-      newRun.state = 'FAILED';
-      newRun.error_message = `Policy Denied Tool '${toolDef.name}': ${policyDecision.reason}`;
-      newRun.steps.push({
-        step_id: toolCall.step_id,
-        step_name: `Tool Execution: ${toolDef.name}`,
-        node_type: 'TOOL',
-        state: 'FAILED',
-        input: toolCall.args,
+        duration_ms: Date.now() - startedAt,
         policy_decision: policyDecision,
-        error: policyDecision.reason,
-      });
-    } else {
-      // Allowed
-      const toolRes = await ToolRuntime.execute(toolCall, toolDef);
-      newRun.steps.push({
-        step_id: toolCall.step_id,
-        step_name: `Tool Execution: ${toolDef.name}`,
-        node_type: 'TOOL',
-        state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
-        input: toolCall.args,
-        output: toolRes.validated_output,
-        error: toolRes.sanitized_error,
-        duration_ms: toolRes.elapsed_ms,
-        policy_decision: policyDecision,
-      });
-      newRun.state = toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
-      newRun.final_output = toolRes.status === 'SUCCESS'
-        ? {
-            status: 'COMPLETE',
-            summary: `Agent execution finalized. Tool output: ${JSON.stringify(toolRes.validated_output)}`,
-          }
-        : { status: 'FAILED', summary: toolRes.sanitized_error || 'Tool execution failed.' };
-      newRun.error_message = toolRes.status === 'SUCCESS' ? undefined : toolRes.sanitized_error;
-      newRun.completed_at = new Date().toISOString();
+      };
     }
-  } else {
+    if (policyDecision.decision === 'DENY') {
+      return {
+        status: 'ERROR' as const,
+        error: `POLICY_DENIED: ${policyDecision.reason}`,
+        duration_ms: Date.now() - startedAt,
+        policy_decision: policyDecision,
+      };
+    }
+
+    const toolRes = await ToolRuntime.execute(toolCall, toolDef);
+    return {
+      status: toolRes.status === 'SUCCESS' ? ('SUCCESS' as const) : ('ERROR' as const),
+      output: toolRes.validated_output,
+      error: toolRes.sanitized_error,
+      duration_ms: toolRes.elapsed_ms,
+      policy_decision: policyDecision,
+    };
+  };
+
+  const loopResult = await runAutonomousAgentLoop({
+    goal: inputQuery,
+    maxSteps: loopSteps,
+    decide,
+    executeTool: executeLoopTool,
+    verifyCompletion: async (state) => {
+      if (!state.observations.length) return true;
+      return state.observations.every(observation => observation.status === 'SUCCESS');
+    },
+  });
+
+  for (const observation of loopResult.observations) {
+    newRun.steps.push({
+      step_id: `st_loop_${observation.step}`,
+      step_name: `Agent Loop Step ${observation.step}: ${observation.tool_id}`,
+      node_type: 'TOOL',
+      node_id: observation.tool_id,
+      state:
+        observation.status === 'SUCCESS'
+          ? 'SUCCEEDED'
+          : observation.status === 'WAITING_APPROVAL'
+            ? 'WAITING_APPROVAL'
+            : 'FAILED',
+      execution_mode: loopExecutionMode,
+      input: { arguments: observation.arguments },
+      output: observation.status === 'SUCCESS' ? observation.output : undefined,
+      error: observation.error,
+      duration_ms: observation.duration_ms,
+      policy_decision: observation.policy_decision,
+      approval_id: observation.approval_id,
+    });
+  }
+
+  if (loopResult.status === 'WAITING_APPROVAL') {
+    newRun.state = 'WAITING_APPROVAL';
+    newRun.final_output = { status: 'WAITING_APPROVAL', summary: loopResult.final_summary };
+  } else if (loopResult.status === 'SUCCEEDED') {
     newRun.state = 'SUCCEEDED';
-    newRun.final_output = { status: 'COMPLETE', summary: 'Agent execution finished without external tools.' };
+    newRun.final_output = {
+      status: 'COMPLETE',
+      summary: loopResult.final_summary || 'Agent loop completed.',
+      steps: loopResult.observations.length,
+      execution_mode: loopExecutionMode,
+    };
+    newRun.completed_at = new Date().toISOString();
+  } else {
+    newRun.state = 'FAILED';
+    newRun.error_message = loopResult.error || 'Agent loop failed.';
+    newRun.final_output = { status: 'FAILED', summary: newRun.error_message };
     newRun.completed_at = new Date().toISOString();
   }
+  newRun.execution_mode = loopExecutionMode;
 
   newRun.updated_at = new Date().toISOString();
 
