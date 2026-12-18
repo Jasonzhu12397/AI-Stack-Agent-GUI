@@ -151,3 +151,35 @@ def test_calico_route_reflector_must_be_control_plane():
     with pytest.raises(FabricRoutingContractError) as error:
         validate_calico_bgp(payload)
     assert error.value.args[0] == "NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_REQUIRED"
+
+def test_leaf_and_border_leaf_must_have_spine_underlay_adjacency():
+    payload = topology_payload()
+    payload["links"] = payload["links"][:1]
+    with pytest.raises(FabricRoutingContractError) as error:
+        validate_fabric_topology(payload)
+    assert error.value.args[0] == "NETWORK_FABRIC_TOPOLOGY_DEVICE_ISOLATED"
+
+
+def test_underlay_link_requires_both_addresses_of_its_slash31():
+    payload = topology_payload()
+    payload["links"][0]["endpoints"][1]["ip"] = "10.254.0.0"
+    with pytest.raises(FabricRoutingContractError) as error:
+        validate_fabric_topology(payload)
+    assert error.value.args[0] == "NETWORK_FABRIC_UNDERLAY_ENDPOINT_DUPLICATE"
+
+
+def test_underlay_interface_cannot_be_reused_by_two_links_on_same_device():
+    payload = topology_payload()
+    payload["links"][1]["endpoints"][0]["interface"] = "Ethernet1/1"
+    with pytest.raises(FabricRoutingContractError) as error:
+        validate_fabric_topology(payload)
+    assert error.value.args[0] == "NETWORK_FABRIC_UNDERLAY_INTERFACE_DUPLICATE"
+
+
+def test_underlay_link_must_connect_spine_to_leaf_or_border_leaf():
+    payload = topology_payload()
+    payload["devices"][2]["role"] = "spine"
+    with pytest.raises(FabricRoutingContractError) as error:
+        validate_fabric_topology(payload)
+    assert error.value.args[0] == "NETWORK_FABRIC_UNDERLAY_LINK_MUST_CONNECT_SPINE_TO_LEAF"
+
