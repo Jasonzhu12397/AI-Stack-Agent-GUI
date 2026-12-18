@@ -81,3 +81,15 @@ func TestSanitizeRunningConfigRejectsEmptyBody(t *testing.T) {
 		t.Fatal("empty running-config must not become a replayable rollback payload")
 	}
 }
+
+func TestCompareRunningConfigDetectsDrift(t *testing.T) {
+	desired := "hostname leaf-1\nrouter bgp 65001\n neighbor 10.255.0.1 remote-as 65001\n"
+	inSync, missing := CompareRunningConfig("hostname leaf-1\nrouter bgp 65001\n neighbor 10.255.0.1 remote-as 65001\n", desired)
+	if !inSync || len(missing) != 0 {
+		t.Fatalf("expected in-sync, got missing=%v", missing)
+	}
+	drifted, missing := CompareRunningConfig("hostname leaf-1\nrouter bgp 65001\n", desired)
+	if drifted || len(missing) == 0 {
+		t.Fatalf("expected drift, got missing=%v", missing)
+	}
+}

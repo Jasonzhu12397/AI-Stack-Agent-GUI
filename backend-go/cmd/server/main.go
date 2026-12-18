@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -100,6 +101,15 @@ func main() {
 	srv := api.NewServer(memStore, m3Engine, connRegistry)
 	if srv.Telemetry != nil {
 		srv.Telemetry.Start(ctrlCtx, 2*time.Second)
+	}
+	fabricReconcileInterval := 0 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("FABRIC_RECONCILE_INTERVAL_SECONDS")); raw != "" && raw != "0" {
+		if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
+			fabricReconcileInterval = time.Duration(seconds) * time.Second
+		}
+	}
+	if fabricReconcileInterval > 0 {
+		api.StartFabricReconciler(ctrlCtx, srv, fabricReconcileInterval)
 	}
 
 	httpServer := &http.Server{

@@ -179,6 +179,20 @@ func ReadRunningConfig(ctx context.Context, target SwitchTarget) (string, error)
 	return runSwitchScript(ctx, target, cmd+"\nexit\n", 25*time.Second)
 }
 
+// CompareRunningConfig reports drift by checking every critical line from the
+// desired config against the switch's running configuration.
+func CompareRunningConfig(runningConfig, desiredConfig string) (bool, []string) {
+	markers := requiredConfigMarkers(desiredConfig)
+	normalized := strings.Join(strings.Fields(runningConfig), " ")
+	var missing []string
+	for _, marker := range markers {
+		if !strings.Contains(normalized, strings.Join(strings.Fields(marker), " ")) {
+			missing = append(missing, marker)
+		}
+	}
+	return len(missing) == 0 && len(markers) > 0, missing
+}
+
 // VerifyConfig reads the running configuration back and requires every critical
 // rendered line to be present. It never reports success from a mere HTTP 200.
 func VerifyConfig(ctx context.Context, target SwitchTarget, config string) SwitchApplyResult {
@@ -196,13 +210,11 @@ func VerifyConfig(ctx context.Context, target SwitchTarget, config string) Switc
 		result.Error = err.Error()
 		return result
 	}
-	normalized := strings.Join(strings.Fields(output), " ")
-	for _, marker := range markers {
-		if !strings.Contains(normalized, strings.Join(strings.Fields(marker), " ")) {
-			result.Status = "VERIFY_FAILED"
-			result.Error = fmt.Sprintf("running configuration is missing marker: %s", marker)
-			return result
-		}
+	matched, missing := CompareRunningConfig(output, config)
+	if !matched {
+		result.Status = "VERIFY_FAILED"
+		result.Error = fmt.Sprintf("running configuration is missing marker: %s", strings.Join(missing, ", "))
+		return result
 	}
 	result.Status = "VERIFIED"
 	return result

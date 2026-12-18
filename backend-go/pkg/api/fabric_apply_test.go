@@ -40,3 +40,20 @@ func TestFabricApplyFailsClosedWhenCredentialsAreAbsent(t *testing.T) {
 		t.Fatalf("failure result missing: %s", rr.Body.String())
 	}
 }
+
+func TestFabricDesiredConfigsArePersistedAsSourceOfTruth(t *testing.T) {
+	srv := newTestServer()
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/desired-configs", "usr_elena_admin", map[string]interface{}{
+		"device_id": "leaf-1",
+		"host":      "10.0.0.11",
+		"vendor":    "arista",
+		"config":    "hostname leaf-1\nrouter bgp 65001\n",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save desired config failed: %d %s", rr.Code, rr.Body.String())
+	}
+	list := doJSONReq(srv, "GET", "/api/v1/metal3/fabric/desired-configs", "usr_elena_admin", nil)
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "leaf-1") {
+		t.Fatalf("desired config was not listed: %d %s", list.Code, list.Body.String())
+	}
+}

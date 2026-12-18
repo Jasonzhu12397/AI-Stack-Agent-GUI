@@ -12,6 +12,7 @@ import (
 
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric"
 	fabricexec "github.com/enterprise/ai-agent-studio-backend-go/pkg/fabric/exec"
+	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabriccfg"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/fabricrouting"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/infra"
 	"github.com/enterprise/ai-agent-studio-backend-go/pkg/models"
@@ -247,6 +248,23 @@ func (s *Server) registerInfraRoutes() {
 			writeError(w, http.StatusBadRequest, onboardErr.Error())
 			return
 		}
+		if s.FabricConfigs != nil {
+			byID := map[string]fabricSwitchRequest{}
+			for _, device := range request.ApplyDevices {
+				byID[device.ID] = device
+			}
+			for id, cfg := range result.Configs {
+				device := byID[id]
+				if _, err := s.FabricConfigs.Save(fabriccfg.DesiredConfig{
+					DeviceID: id, Host: device.Host, Port: device.Port, Vendor: device.Vendor,
+					Username: device.Username, HostKeyFile: device.HostKey, Insecure: device.Insecure,
+					Config: cfg,
+				}); err != nil {
+					writeError(w, http.StatusInternalServerError, "FABRIC_DESIRED_CONFIG_SAVE_FAILED: "+err.Error())
+					return
+				}
+			}
+		}
 		if request.AutoApply {
 			applyResults := applyFabricConfigs(r.Context(), result.Configs, request.ApplyDevices, fabricApplyOptions{
 				DryRun: request.DryRun, Verify: request.Verify, RollbackOnFailure: request.RollbackOnFailure,
@@ -321,6 +339,88 @@ func (s *Server) registerInfraRoutes() {
 			"failed":  failed,
 			"data":    results,
 		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/desired-configs", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricConfig/Save", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if s.FabricConfigs == nil {
+			writeError(w, http.StatusServiceUnavailable, "FABRIC_CONFIG_STORE_UNAVAILABLE")
+			return
+		}
+		body, ok := readObject(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		encoded, _ := json.Marshal(body)
+		var record fabriccfg.DesiredConfig
+		if json.Unmarshal(encoded, &record) != nil {
+			writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+			return
+		}
+		saved, err := s.FabricConfigs.Save(record)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": saved})
+	})
+
+	s.Mux.HandleFunc("GET /api/v1/metal3/fabric/desired-configs", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricConfig/List", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if s.FabricConfigs == nil {
+			writeError(w, http.StatusServiceUnavailable, "FABRIC_CONFIG_STORE_UNAVAILABLE")
+			return
+		}
+		records, err := s.FabricConfigs.List()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "count": len(records), "data": records})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricConfig/Reconcile", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		if s.FabricConfigs == nil {
+			writeError(w, http.StatusServiceUnavailable, "FABRIC_CONFIG_STORE_UNAVAILABLE")
+			return
+		}
+		var request struct {
+			DeviceIDs []string `json:"device_ids"`
+			DryRun    bool     `json:"dry_run"`
+		}
+		if r.ContentLength != 0 {
+			body, ok := readObject(r)
+			if !ok {
+				writeError(w, http.StatusBadRequest, "FABRIC_REQUEST_INVALID")
+				return
+			}
+			encoded, _ := json.Marshal(body)
+			_ = json.Unmarshal(encoded, &request)
+		}
+		results, err := reconcileFabricConfigs(r.Context(), s.FabricConfigs, request.DeviceIDs, request.DryRun)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		failed := 0
+		for _, item := range results {
+			if item.Status == "DRIFT_SYNC_FAILED" || item.Status == "READ_FAILED" {
+				failed++
+			}
+		}
+		status := http.StatusOK
+		if failed > 0 {
+			status = http.StatusBadGateway
+		}
+		writeJSON(w, status, map[string]interface{}{"success": failed == 0, "count": len(results), "failed": failed, "data": results})
 	})
 
 	// ---------------------------------------------------------------
