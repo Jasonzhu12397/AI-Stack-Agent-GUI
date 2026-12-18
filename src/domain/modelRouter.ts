@@ -313,6 +313,19 @@ function envCredentialAllowed(tenantId?: string): boolean {
   return tenantId === undefined || isBootstrapTenant(tenantId);
 }
 
+export function computeCompletionCost(
+  modelId: string,
+  promptTokens: number,
+  completionTokens: number,
+  models: ModelConfig[] = SEEDED_MODELS,
+): number {
+  const model = models.find(item => item.id === modelId);
+  if (!model) return 0;
+  const input = (Math.max(0, promptTokens) / 1000) * (model.cost_per_1k_input || 0);
+  const output = (Math.max(0, completionTokens) / 1000) * (model.cost_per_1k_output || 0);
+  return Math.round((input + output) * 1_000_000) / 1_000_000;
+}
+
 export function enrichModelsWithEnv(
   models: ModelConfig[],
   env: Record<string, string | undefined> = process.env,

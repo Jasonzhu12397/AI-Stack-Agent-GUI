@@ -38,6 +38,7 @@ import {
   resolveModelRoute,
   SEEDED_MODELS,
   streamUnifiedModelCompletion,
+  computeCompletionCost,
   UnifiedChatMessage,
 } from './modelRouter';
 
@@ -1293,6 +1294,18 @@ export class ChatWorkspaceEngine {
       return { error: { status: 400, code: 'EMPTY_MESSAGE', message: 'Message content cannot be empty.', retryable: false } };
     }
 
+    const tenantQuota = globalStore.tenants.get(principal.tenant_id);
+    if (tenantQuota && tenantQuota.quota.used_budget_usd >= tenantQuota.quota.monthly_budget_usd) {
+      return {
+        error: {
+          status: 429,
+          code: 'MONTHLY_BUDGET_EXCEEDED',
+          message: `Tenant monthly budget exhausted ($${tenantQuota.quota.used_budget_usd.toFixed(2)} / $${tenantQuota.quota.monthly_budget_usd.toFixed(2)}).`,
+          retryable: false,
+        },
+      };
+    }
+
     const requestId = payload.request_id || createRequestId();
     const targetId = payload.execution_target || conv.execution_target || 'cloud-sandbox';
     const targetInfo = this.getExecutionTargets(principal).find((t) => t.id === targetId);
@@ -2157,7 +2170,18 @@ export class ChatWorkspaceEngine {
       return;
     }
 
-    // Success path
+    // Success path: meter the actual provider usage before finalizing.
+    const chargedCost = computeCompletionCost(
+      activeDecision.selectedModelId,
+      llmResult.promptTokens,
+      llmResult.completionTokens,
+    );
+    const tenant = globalStore.tenants.get(params.principal.tenant_id);
+    if (tenant) {
+      tenant.quota.used_budget_usd = Math.round((tenant.quota.used_budget_usd + chargedCost) * 1_000_000) / 1_000_000;
+      state.run.logs.push(`[Budget] charged $${chargedCost.toFixed(6)} to ${tenant.id}; used $${tenant.quota.used_budget_usd.toFixed(4)} / $${tenant.quota.monthly_budget_usd.toFixed(2)}`);
+      this.saveToDisk();
+    }
     this.finalizeRunSuccess(state, assistantMsg, conv, startMs, llmResult.completionTokens, llmResult.promptTokens);
   }
 
