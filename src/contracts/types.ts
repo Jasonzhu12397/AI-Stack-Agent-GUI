@@ -191,6 +191,7 @@ export interface StepRun {
 
 export interface Run {
   id: string;
+  resumed_from_run_id?: string;
   target_type: 'AGENT' | 'WORKFLOW';
   target_id: string;
   target_version: string;

@@ -504,6 +504,7 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/publish', auth: 'APP_DEVELOPER', description: 'Publish immutable workflow DAG release' },
     { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/rollback', auth: 'APP_DEVELOPER', description: 'Activate or restore an immutable published workflow release' },
     { category: 'WORKFLOW', method: 'POST', path: '/api/v1/workflows/:id/run', auth: 'BEARER', description: 'Execute topological DAG workflow run' },
+    { category: 'WORKFLOW', method: 'POST', path: '/api/v1/runs/:id/resume', auth: 'BEARER', description: 'Resume a failed workflow run from its durable successful step outputs' },
     { category: 'WORKFLOW', method: 'DELETE', path: '/api/v1/workflows/:id', auth: 'APP_DEVELOPER', description: 'Delete custom unpublished workflow draft' },
     { category: 'KNOWLEDGE', method: 'POST', path: '/api/v1/knowledge/collections', auth: 'BEARER', description: 'Create ACL-isolated knowledge collection' },
     { category: 'KNOWLEDGE', method: 'DELETE', path: '/api/v1/knowledge/collections/:id', auth: 'BEARER', description: 'Delete custom knowledge collection & unindex docs' },
@@ -2985,6 +2986,30 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
   const traceId = `tr_wf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const layers = validation.execution_layers || [wf.current_draft.nodes.map(n => n.id)];
 
+  const resumeFromRunId = typeof req.body?.resume_from_run_id === 'string' ? req.body.resume_from_run_id.trim() : '';
+  const resumedOutputs = new Map<string, any>();
+  if (resumeFromRunId) {
+    const previous = globalStore.runs.get(resumeFromRunId);
+    if (!previous || previous.target_id !== wf.id || previous.tenant_id !== principal.tenant_id) {
+      return res.status(400).json({
+        error: { code: 'RESUME_RUN_INVALID', message: 'resume_from_run_id must reference a run of this workflow in the same tenant.' },
+      });
+    }
+    for (const step of previous.steps) {
+      let nodeId = step.node_id;
+      if (!nodeId) {
+        const match = wf.current_draft.nodes
+          .map(n => n.id)
+          .filter(id => step.step_id.startsWith(`st_${id}_`))
+          .sort((a, b) => b.length - a.length)[0];
+        nodeId = match;
+      }
+      if (nodeId && step.state === 'SUCCEEDED') {
+        resumedOutputs.set(nodeId, step.output ?? { status: 'COMPLETED', resumed_from_run_id: resumeFromRunId });
+      }
+    }
+  }
+
   const steps: StepRun[] = [];
   let totalTokens = 0;
   let totalCost = 0;
@@ -2996,6 +3021,21 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
       if (workflowFailed) break;
       const node = wf.current_draft.nodes.find(n => n.id === nodeId);
       if (!node) continue;
+
+      if (resumedOutputs.has(node.id)) {
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`,
+          step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
+          node_type: node.type,
+          state: 'SUCCEEDED',
+          execution_mode: 'mock_sandbox',
+          input: { layer: layerIdx + 1, node_id: node.id, resumed_from_run_id: resumeFromRunId },
+          output: { ...resumedOutputs.get(node.id), resumed: true, resumed_from_run_id: resumeFromRunId },
+          duration_ms: 0,
+        });
+        continue;
+      }
 
       if (node.type === 'LLM') {
         const nodeModelId = String(node.config?.model_id || 'auto');
@@ -3016,6 +3056,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           steps.push({
             step_id: `st_${node.id}_${layerIdx + 1}`,
             step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
             node_type: node.type,
             state: 'FAILED',
             execution_mode: 'live',
@@ -3034,6 +3075,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
         steps.push({
           step_id: `st_${node.id}_${layerIdx + 1}`,
           step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
           node_type: node.type,
           state: 'SUCCEEDED',
           execution_mode: llmRes.execution_mode,
@@ -3068,6 +3110,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             steps.push({
               step_id: toolCall.step_id,
               step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+              node_id: node.id,
               node_type: node.type,
               state: toolRes.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
               execution_mode: 'mock_sandbox',
@@ -3081,6 +3124,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
             steps.push({
               step_id: toolCall.step_id,
               step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+              node_id: node.id,
               node_type: node.type,
               state: 'FAILED',
               execution_mode: 'mock_sandbox',
@@ -3107,6 +3151,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
         steps.push({
           step_id: `st_${node.id}_${layerIdx + 1}`,
           step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id,
           node_type: node.type,
           state: 'SUCCEEDED',
           input: { layer: layerIdx + 1, node_id: node.id, params: req.body?.input_params || {} },
@@ -3146,6 +3191,7 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
     },
     steps,
     input_data: req.body?.input_params || {},
+    resumed_from_run_id: resumeFromRunId || undefined,
     final_output: workflowFailed
       ? undefined
       : {

@@ -202,3 +202,56 @@ test('API /workflows/:id/run executes topological LLM/TOOL layers with explicit 
     server.close();
   }
 });
+
+test('API /workflows/:id/run resumes a stored run from durable step outputs', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+
+  try {
+    const wfCreate = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Resume Contract DAG',
+        nodes: [
+          { id: 'start_1', name: 'Start', type: 'START', config: {}, position: { x: 40, y: 80 } },
+          { id: 'tool_1', name: 'Compute Reserve', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 21, b: 21, operation: 'add' } }, position: { x: 240, y: 80 } },
+          { id: 'end_1', name: 'Done', type: 'END', config: {}, position: { x: 440, y: 80 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'start_1', target: 'tool_1' },
+          { id: 'e2', source: 'tool_1', target: 'end_1' },
+        ],
+      }),
+    });
+    assert.equal(wfCreate.status, 200);
+    const wfId = (await wfCreate.json()).data.id;
+
+    const firstRun = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(firstRun.status, 200);
+    const first = await firstRun.json();
+    assert.equal(first.data.state, 'SUCCEEDED');
+
+    const resumedRun = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wfId}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox', resume_from_run_id: first.data.id }),
+    });
+    assert.equal(resumedRun.status, 200);
+    const resumed = await resumedRun.json();
+    assert.equal(resumed.data.resumed_from_run_id, first.data.id);
+    assert.equal(resumed.data.state, 'SUCCEEDED');
+    const reusedTool = resumed.data.steps.find((s: any) => s.node_type === 'TOOL');
+    assert.equal(reusedTool.output.resumed, true);
+    assert.equal(reusedTool.duration_ms, 0);
+    assert.equal(reusedTool.output.validated_output.result, 42);
+  } finally {
+    server.close();
+  }
+});
