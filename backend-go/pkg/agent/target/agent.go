@@ -2,9 +2,15 @@ package target
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -230,7 +236,11 @@ func (a *TargetClusterAgent) DispatchCommand(cmd string) (string, error) {
 		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] Multi-CNI convergence verified from live node state.", timestamp, a.cfg.PodName), nil
 
 	case "AUDIT_GPU_RDMA":
-		return "", errors.New("GPU_RDMA_AUDIT_NOT_IMPLEMENTED: no live PCI, RDMA, link-state, or throughput evidence is collected by the legacy Go agent")
+		evidence, err := collectGPUAndRDMAEvidence()
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("[%s][TargetClusterAgent Pod %s] live GPU/RDMA audit:\n%s", timestamp, a.cfg.PodName, evidence), nil
 	default:
 		return "", fmt.Errorf("UNSUPPORTED_LEGACY_AGENT_COMMAND: %s", cmd)
 	}
@@ -257,4 +267,108 @@ func (a *TargetClusterAgent) GetTelemetry() map[string]interface{} {
 		"active_tasks":      a.tasks,
 		"metrics":           a.metrics,
 	}
+}
+
+// collectGPUAndRDMAEvidence gathers live host evidence instead of reporting a
+// hard-coded success. It never fabricates devices: when no GPU or RDMA HCA is
+// visible on the node, the audit fails closed with an explicit reason.
+func collectGPUAndRDMAEvidence() (string, error) {
+	report := map[string]any{
+		"collected_at": time.Now().UTC().Format(time.RFC3339),
+		"node":         os.Getenv("NODE_NAME"),
+	}
+
+	pciOut, pciErr := runHostCommand("lspci", "-D")
+	gpuLines := []string{}
+	if pciErr == nil {
+		for _, line := range strings.Split(pciOut, "\n") {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "nvidia") || strings.Contains(lower, "processing accelerator") || strings.Contains(lower, "3d controller") {
+				gpuLines = append(gpuLines, strings.TrimSpace(line))
+			}
+		}
+	}
+	report["gpu_pci_devices"] = gpuLines
+
+	smiOut, smiErr := runHostCommand("nvidia-smi", "--query-gpu=index,name,pci.bus_id,driver_version,memory.total,temperature.gpu,utilization.gpu", "--format=csv,noheader")
+	smiLines := []string{}
+	if smiErr == nil {
+		for _, line := range strings.Split(smiOut, "\n") {
+			if strings.TrimSpace(line) != "" {
+				smiLines = append(smiLines, strings.TrimSpace(line))
+			}
+		}
+	}
+	report["nvidia_smi"] = smiLines
+	report["nvidia_smi_error"] = errString(smiErr)
+
+	rdmaDevices := []string{}
+	entries, readErr := os.ReadDir("/sys/class/infiniband")
+	if readErr == nil {
+		for _, entry := range entries {
+			rdmaDevices = append(rdmaDevices, entry.Name())
+		}
+	}
+	sort.Strings(rdmaDevices)
+	report["rdma_devices"] = rdmaDevices
+	ports := map[string]any{}
+	for _, dev := range rdmaDevices {
+		portMap := map[string]string{}
+		portDirs, _ := filepath.Glob(filepath.Join("/sys/class/infiniband", dev, "ports", "*"))
+		for _, portDir := range portDirs {
+			port := filepath.Base(portDir)
+			for _, attr := range []string{"state", "rate", "phys_state", "link_layer"} {
+				if data, err := os.ReadFile(filepath.Join(portDir, attr)); err == nil {
+					portMap[port+"."+attr] = strings.TrimSpace(string(data))
+				}
+			}
+		}
+		ports[dev] = portMap
+	}
+	report["rdma_ports"] = ports
+
+	ibvOut, ibvErr := runHostCommand("ibv_devinfo", "-v")
+	report["ibv_devinfo_error"] = errString(ibvErr)
+	if ibvErr == nil {
+		active := 0
+		for _, line := range strings.Split(ibvOut, "\n") {
+			if strings.Contains(strings.ToLower(strings.TrimSpace(line)), "state:") && strings.Contains(strings.ToLower(line), "port_active") {
+				active++
+			}
+		}
+		report["ibv_active_ports"] = active
+	}
+
+	if len(gpuLines) == 0 && len(rdmaDevices) == 0 {
+		return "", fmt.Errorf("GPU_RDMA_EVIDENCE_MISSING: no NVIDIA/accelerator PCI device and no /sys/class/infiniband HCA found on node %s", report["node"])
+	}
+	if len(gpuLines) > 0 && len(smiLines) == 0 {
+		return "", fmt.Errorf("GPU_DRIVER_UNAVAILABLE: PCI GPU present but nvidia-smi produced no device rows: %s", errString(smiErr))
+	}
+	return mustJSON(report), nil
+}
+
+func runHostCommand(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func mustJSON(v any) string {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("{\"error\":%q}", err.Error())
+	}
+	return string(data)
 }
