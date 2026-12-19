@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { MCPRegistry } from './telemetryAndMcp';
 
 test('MCP tool invocation fails closed when no endpoint is configured', async () => {
   delete process.env.MCP_SERVER_ENDPOINTS;
   delete process.env.MCP_MCP_K8S_CLUSTER_API_ENDPOINT;
+  delete process.env.MCP_STDIO_SERVERS;
   const registry = new MCPRegistry(null);
   await assert.rejects(
     registry.invokeTool('mcp_k8s_cluster_api', 'capi_list_machine_conditions', { cluster_id: 'prod' }, ['CLUSTER_MANAGE']),
@@ -113,5 +117,54 @@ test('knowledge retrieval ranks documents with real embedding cosine similarity'
     delete process.env.EMBEDDING_ENDPOINT;
     delete process.env.EMBEDDING_MODEL;
     await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('MCP tool invocation uses a configured stdio server and validates the response', async () => {
+  delete process.env.MCP_SERVER_ENDPOINTS;
+  delete process.env.MCP_MCP_K8S_CLUSTER_API_ENDPOINT;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-'));
+  const script = path.join(dir, 'server.sh');
+  fs.writeFileSync(
+    script,
+    '#!/bin/sh\nread line\nprintf \'%s\\n\' \'{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"stdio ok"}]}}\'\n',
+    { mode: 0o755 },
+  );
+  process.env.MCP_STDIO_SERVERS = JSON.stringify({
+    mcp_k8s_cluster_api: { command: [script] },
+  });
+  try {
+    const registry = new MCPRegistry(null);
+    const result = await registry.invokeTool(
+      'mcp_k8s_cluster_api',
+      'capi_list_machine_conditions',
+      { cluster_id: 'prod' },
+      ['CLUSTER_MANAGE'],
+    );
+    assert.equal(result.decision, 'ALLOW');
+    assert.equal((result.result as any).content[0].text, 'stdio ok');
+  } finally {
+    delete process.env.MCP_STDIO_SERVERS;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP stdio transport fails closed on malformed output', async () => {
+  delete process.env.MCP_SERVER_ENDPOINTS;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-bad-'));
+  const script = path.join(dir, 'server.sh');
+  fs.writeFileSync(script, '#!/bin/sh\nread line\nprintf \'not-json\\n\'\n', { mode: 0o755 });
+  process.env.MCP_STDIO_SERVERS = JSON.stringify({
+    mcp_k8s_cluster_api: { command: [script] },
+  });
+  try {
+    const registry = new MCPRegistry(null);
+    await assert.rejects(
+      registry.invokeTool('mcp_k8s_cluster_api', 'capi_list_machine_conditions', {}, ['CLUSTER_MANAGE']),
+      /MCP_RESPONSE_INVALID/,
+    );
+  } finally {
+    delete process.env.MCP_STDIO_SERVERS;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

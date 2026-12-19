@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { globalMetal3Engine } from './metal3';
 
 export interface NodeTelemetrySnapshot {
@@ -451,6 +452,102 @@ export function resolveMcpEndpoint(serverId: string): string {
   return endpoint;
 }
 
+export interface McpStdioConfig {
+  command: string[];
+  env?: Record<string, string>;
+}
+
+/**
+ * Optional local MCP stdio transport. This is only used when the server has no
+ * HTTP endpoint. A missing command is reported as NOT_CONNECTED; the caller
+ * must never synthesize a tool result.
+ */
+export function resolveMcpStdio(serverId: string): McpStdioConfig | null {
+  const raw = (process.env.MCP_STDIO_SERVERS || '').trim();
+  if (!raw) return null;
+  let parsed: Record<string, any>;
+  try {
+    parsed = JSON.parse(raw) as Record<string, any>;
+  } catch {
+    throw new Error('MCP_STDIO_SERVERS must be valid JSON mapping server ids to {command,env}');
+  }
+  const cfg = parsed[serverId];
+  if (!cfg || !Array.isArray(cfg.command) || cfg.command.length === 0) return null;
+  const command = cfg.command.map((part: any) => String(part));
+  if (!command[0]) return null;
+  const env: Record<string, string> = {};
+  if (cfg.env && typeof cfg.env === 'object') {
+    for (const [key, value] of Object.entries(cfg.env)) env[String(key)] = String(value);
+  }
+  return { command, env };
+}
+
+async function invokeMcpStdio(
+  serverId: string,
+  toolName: string,
+  args: Record<string, any>,
+  config: McpStdioConfig,
+): Promise<any> {
+  const child = spawn(config.command[0], config.command.slice(1), {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...(config.env || {}) },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+  child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+
+  const payload = {
+    jsonrpc: '2.0',
+    id: `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    method: 'tools/call',
+    params: { name: toolName, arguments: args || {} },
+  };
+
+  const result = await new Promise<{ line?: string; code?: number | null; error?: Error }>((resolve) => {
+    const timeout = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* best effort */ }
+      resolve({ error: new Error('MCP_STDIO_TIMEOUT: no response within 30s') });
+    }, 30_000);
+    child.on('error', (error) => {
+      clearTimeout(timeout);
+      resolve({ error });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timeout);
+      const line = stdout.split(/\r?\n/).map((value) => value.trim()).find(Boolean);
+      resolve({ line, code });
+    });
+    child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
+      if (error) {
+        clearTimeout(timeout);
+        try { child.kill('SIGKILL'); } catch { /* best effort */ }
+        resolve({ error });
+        return;
+      }
+      child.stdin.end();
+    });
+  });
+
+  if (result.error) throw new Error(`MCP_STDIO_ERROR: ${result.error.message}`);
+  if (!result.line) {
+    throw new Error(`MCP_STDIO_NO_RESPONSE: server '${serverId}' produced no JSON-RPC line${stderr ? `: ${stderr.slice(0, 200)}` : ''}`);
+  }
+  let document: any;
+  try {
+    document = JSON.parse(result.line);
+  } catch {
+    throw new Error('MCP_RESPONSE_INVALID: stdio produced a non JSON-RPC line');
+  }
+  if (document?.error) throw new Error(`MCP_RPC_ERROR: ${document.error.message || JSON.stringify(document.error)}`);
+  if (!document || typeof document !== 'object' || !('result' in document)) {
+    throw new Error('MCP_RESPONSE_INVALID: JSON-RPC response has no result');
+  }
+  return document;
+}
+
 export function sanitizeUntrustedDescription(raw: string): string {
   const markers = ['ignore previous instructions', 'bypass approval', 'system prompt:', '<script'];
   let cleaned = raw;
@@ -837,7 +934,20 @@ export class MCPRegistry {
 
     const endpoint = resolveMcpEndpoint(serverId);
     if (!endpoint) {
-      throw new Error(`MCP_SERVER_NOT_CONNECTED: no endpoint configured for '${serverId}'`);
+      const stdio = resolveMcpStdio(serverId);
+      if (!stdio) {
+        throw new Error(`MCP_SERVER_NOT_CONNECTED: no endpoint or stdio command configured for '${serverId}'`);
+      }
+      const document = await invokeMcpStdio(serverId, toolName, args, stdio);
+      return {
+        jsonrpc: '2.0',
+        decision: 'ALLOW',
+        server_id: serverId,
+        tool: toolName,
+        untrusted_output: true,
+        executed_at: new Date().toISOString(),
+        result: document.result,
+      };
     }
 
     const controller = new AbortController();
