@@ -13,6 +13,7 @@ import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../do
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { globalCoordination } from '../domain/distributedCoordination';
+import { globalObservability, parseTraceparent, buildTraceparent } from '../domain/observability';
 import { globalAgentMemory, AGENT_MEMORY_KINDS, AgentMemoryKind } from '../domain/agentMemory';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
@@ -84,6 +85,30 @@ import {
 } from '../contracts/types';
 
 export const apiRouter = Router();
+
+apiRouter.use((req: Request, res: Response, next) => {
+  const startedAt = process.hrtime.bigint();
+  const incomingTraceId = parseTraceparent(req.header('traceparent'));
+  const traceId = incomingTraceId || crypto.randomBytes(16).toString('hex');
+  const span = globalObservability.startSpan(
+    'http.request',
+    {
+      'span.kind': 'server',
+      'http.method': req.method,
+      'http.target': req.originalUrl || req.path,
+    },
+    traceId,
+  );
+  (req as any).traceId = traceId;
+  (req as any).traceSpanId = span.span_id;
+  res.setHeader('traceparent', buildTraceparent(traceId, span.span_id));
+  res.on('finish', () => {
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+    globalObservability.recordRequest(req.method, req.originalUrl || req.path, res.statusCode, durationMs);
+    globalObservability.endRequest(span.span_id, res.statusCode, Number(durationMs.toFixed(3)));
+  });
+  next();
+});
 
 const GO_ACTOR_ALIAS: Record<string, string> = {
   usr_elena_admin: 'usr_platform_admin',
@@ -165,6 +190,10 @@ apiRouter.use(personalWechatRouter);
 apiRouter.use(workbenchRouter);
 apiRouter.use(travelRouter);
 
+apiRouter.get('/runtime/metrics', (_req: Request, res: Response) => {
+  res.type('text/plain; version=0.0.4').send(globalObservability.renderPrometheus());
+});
+
 // 1. Health check
 apiRouter.get('/health', async (req: Request, res: Response) => {
   const enrichedModels = enrichModelsWithEnv(Array.from(globalStore.models.values()));
@@ -185,6 +214,7 @@ apiRouter.get('/health', async (req: Request, res: Response) => {
     uptime_seconds: process.uptime(),
     components: {
       coordination: await globalCoordination.status(),
+      observability: globalObservability.snapshot(),
       storage: {
         ...globalStore.getStorageStatus(),
         workspace_wal: globalChatWorkspace.getStorageStatus(),
