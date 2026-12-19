@@ -1998,6 +1998,85 @@ apiRouter.post('/auth/login', (req: Request, res: Response) => {
   });
 });
 
+apiRouter.post('/auth/wechat/login', async (req: Request, res: Response) => {
+  const appId = String(process.env.WECHAT_MINI_APP_ID || '').trim();
+  const appSecret = String(process.env.WECHAT_MINI_APP_SECRET || '').trim();
+  if (!appId || !appSecret) {
+    return res.status(503).json({
+      error: {
+        code: 'WECHAT_MINI_NOT_CONFIGURED',
+        message: 'WECHAT_MINI_APP_ID and WECHAT_MINI_APP_SECRET are required for WeChat mini program login.',
+      },
+    });
+  }
+  const code = String(req.body?.code || '').trim();
+  if (!code || code.length > 256) {
+    return res.status(400).json({ error: { code: 'INVALID_WECHAT_CODE', message: 'A valid wx.login code is required.' } });
+  }
+
+  const endpoint = new URL('https://api.weixin.qq.com/sns/jscode2session');
+  endpoint.searchParams.set('appid', appId);
+  endpoint.searchParams.set('secret', appSecret);
+  endpoint.searchParams.set('js_code', code);
+  endpoint.searchParams.set('grant_type', 'authorization_code');
+
+  let payload: any;
+  try {
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(10_000) });
+    payload = await response.json();
+  } catch (err: any) {
+    return res.status(502).json({
+      error: { code: 'WECHAT_CODE_EXCHANGE_FAILED', message: String(err?.message || 'Failed to reach WeChat code exchange endpoint.') },
+    });
+  }
+
+  if (!payload || payload.errcode) {
+    return res.status(401).json({
+      error: {
+        code: 'WECHAT_CODE_REJECTED',
+        message: String(payload?.errmsg || 'WeChat rejected the login code.'),
+      },
+    });
+  }
+  const openid = String(payload.openid || '').trim();
+  if (!openid) {
+    return res.status(502).json({ error: { code: 'WECHAT_OPENID_MISSING', message: 'WeChat response did not contain openid.' } });
+  }
+
+  const nickname = String(req.body?.nickname || '').slice(0, 64);
+  const result = globalUserAuthService.loginOrRegisterWithOAuth({
+    provider: 'WECHAT_MINI',
+    subject: openid,
+    name: nickname || `wechat_${openid.slice(-6)}`,
+  });
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+  }
+  syncRegisteredPrincipalToStore(result.account.id);
+  globalStore.recordAudit({
+    trace_id: `tr_auth_wechat_${Date.now()}`,
+    tenant_id: result.principal.tenant_id,
+    project_id: result.principal.active_project_id,
+    actor_id: result.principal.actor_id,
+    actor_name: result.principal.actor_name,
+    actor_role: result.principal.role,
+    event_type: 'POLICY_EVALUATION',
+    target_resource: `UserAccount/${result.user.id}`,
+    summary: `User '${result.user.name}' logged in with WeChat mini program`,
+    payload_redacted: { is_new_user: result.is_new_user, provider: 'WECHAT_MINI' },
+    status: 'SUCCESS',
+  });
+  res.json({
+    success: true,
+    data: {
+      token: result.token,
+      expires_at: result.expires_at,
+      user: result.user,
+      principal: result.principal,
+    },
+  });
+});
+
 apiRouter.post('/auth/otp/login', (req: Request, res: Response) => {
   const { identifier, code, name } = req.body || {};
   const result = globalUserAuthService.loginOrRegisterWithOtp({ identifier, code, name });

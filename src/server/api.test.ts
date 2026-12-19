@@ -828,3 +828,28 @@ test('API signed workflow webhook trigger rejects bad signatures and runs the wo
     server.close();
   }
 });
+
+test('WeChat mini login fails closed when app credentials are not configured', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  const previousId = process.env.WECHAT_MINI_APP_ID;
+  const previousSecret = process.env.WECHAT_MINI_APP_SECRET;
+  delete process.env.WECHAT_MINI_APP_ID;
+  delete process.env.WECHAT_MINI_APP_SECRET;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/wechat/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'wx-code-test' }),
+    });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.error.code, 'WECHAT_MINI_NOT_CONFIGURED');
+  } finally {
+    if (previousId !== undefined) process.env.WECHAT_MINI_APP_ID = previousId;
+    if (previousSecret !== undefined) process.env.WECHAT_MINI_APP_SECRET = previousSecret;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

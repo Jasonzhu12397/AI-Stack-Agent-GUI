@@ -1,6 +1,6 @@
 App({
   globalData: {
-    baseUrl: 'http://127.0.0.1:3001/api/v1',
+    baseUrl: 'https://www.metal3.top/api/v1',
     token: '',
     principal: null,
     expiresAt: ''
