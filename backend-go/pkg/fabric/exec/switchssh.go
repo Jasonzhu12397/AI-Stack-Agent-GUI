@@ -152,7 +152,15 @@ func requiredConfigMarkers(config string) []string {
 			strings.HasPrefix(line, "vxlan ") ||
 			strings.HasPrefix(line, "vlan ") ||
 			strings.HasPrefix(line, "port ") ||
-			strings.HasPrefix(line, "switchport ") {
+			strings.HasPrefix(line, "switchport ") ||
+			strings.HasPrefix(line, "bridge-domain ") ||
+			strings.HasPrefix(line, "vni ") ||
+			strings.HasPrefix(line, "source ") ||
+			strings.HasPrefix(line, "destination ") ||
+			strings.HasPrefix(line, "l2 binding ") ||
+			strings.HasPrefix(line, "l2vpn ") ||
+			strings.HasPrefix(line, "vsi ") ||
+			strings.HasPrefix(line, "tunnel ") {
 			markers = append(markers, line)
 		}
 	}
@@ -303,6 +311,8 @@ func SanitizeRunningConfig(raw string) (string, error) {
 			if strings.HasPrefix(trimmed, "hostname ") || strings.HasPrefix(trimmed, "version ") ||
 				strings.HasPrefix(trimmed, "interface ") || strings.HasPrefix(trimmed, "router ") ||
 				strings.HasPrefix(trimmed, "bgp ") || strings.HasPrefix(trimmed, "vxlan ") ||
+				strings.HasPrefix(trimmed, "bridge-domain ") || strings.HasPrefix(trimmed, "vsi ") ||
+				strings.HasPrefix(trimmed, "l2vpn ") || strings.HasPrefix(trimmed, "tunnel ") ||
 				strings.HasPrefix(trimmed, "vlan ") || strings.HasPrefix(trimmed, "ip route") ||
 				trimmed == "!" {
 				started = true

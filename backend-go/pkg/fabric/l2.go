@@ -247,23 +247,87 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			}
 		}
 		if len(vniByVLAN) > 0 {
-			lines = append(lines,
-				"interface Loopback0",
-				"   ip address "+strings.TrimSpace(device.LoopbackIP)+"/32",
-				comment,
-				"interface Vxlan1",
-				"   vxlan source-interface Loopback0",
-				"   vxlan udp-port 4789",
-			)
-			for _, vlan := range vlanIDs {
-				if vni := vniByVLAN[vlan]; vni > 0 {
-					lines = append(lines, fmt.Sprintf("   vxlan vlan %d vni %d", vlan, vni))
+			switch vendor {
+			case "huawei":
+				lines = append(lines,
+					"interface Loopback0",
+					"   ip address "+ownLoopback+" 255.255.255.255",
+					comment,
+				)
+				for _, vlan := range vlanIDs {
+					lines = append(lines,
+						fmt.Sprintf("bridge-domain %d", vlan),
+						fmt.Sprintf("   vxlan vni %d", vniByVLAN[vlan]),
+						fmt.Sprintf("   l2 binding vlan %d", vlan),
+						comment,
+					)
 				}
-				if floods := remoteFloods[vlan]; len(floods) > 0 {
-					lines = append(lines, fmt.Sprintf("   vxlan vlan %d flood vtep %s", vlan, strings.Join(floods, " ")))
+				lines = append(lines, "interface nve1", "   source "+ownLoopback)
+				for _, vlan := range vlanIDs {
+					if floods := remoteFloods[vlan]; len(floods) > 0 {
+						lines = append(lines, fmt.Sprintf("   vni %d head-end peer-list %s", vniByVLAN[vlan], strings.Join(floods, " ")))
+					}
 				}
+				lines = append(lines, comment)
+			case "h3c":
+				lines = append(lines,
+					"l2vpn enable",
+					"interface Loopback0",
+					"   ip address "+ownLoopback+" 32",
+					comment,
+				)
+				remotes := map[string]bool{}
+				for _, vlan := range vlanIDs {
+					for _, flood := range remoteFloods[vlan] {
+						remotes[flood] = true
+					}
+				}
+				remoteList := make([]string, 0, len(remotes))
+				for remote := range remotes {
+					remoteList = append(remoteList, remote)
+				}
+				sort.Strings(remoteList)
+				tunnelByRemote := map[string]int{}
+				for index, remote := range remoteList {
+					tunnelByRemote[remote] = index + 1
+					lines = append(lines,
+						fmt.Sprintf("interface tunnel %d mode vxlan", index+1),
+						"   source "+ownLoopback,
+						"   destination "+remote,
+						comment,
+					)
+				}
+				for _, vlan := range vlanIDs {
+					lines = append(lines,
+						fmt.Sprintf("vsi nova-%d", vlan),
+						fmt.Sprintf("   vxlan %d", vniByVLAN[vlan]),
+					)
+					for _, flood := range remoteFloods[vlan] {
+						if tunnel := tunnelByRemote[flood]; tunnel > 0 {
+							lines = append(lines, fmt.Sprintf("   tunnel %d", tunnel))
+						}
+					}
+					lines = append(lines, comment)
+				}
+			default:
+				lines = append(lines,
+					"interface Loopback0",
+					"   ip address "+ownLoopback+"/32",
+					comment,
+					"interface Vxlan1",
+					"   vxlan source-interface Loopback0",
+					"   vxlan udp-port 4789",
+				)
+				for _, vlan := range vlanIDs {
+					if vni := vniByVLAN[vlan]; vni > 0 {
+						lines = append(lines, fmt.Sprintf("   vxlan vlan %d vni %d", vlan, vni))
+					}
+					if floods := remoteFloods[vlan]; len(floods) > 0 {
+						lines = append(lines, fmt.Sprintf("   vxlan vlan %d flood vtep %s", vlan, strings.Join(floods, " ")))
+					}
+				}
+				lines = append(lines, comment)
 			}
-			lines = append(lines, comment)
 		}
 		for _, port := range device.Ports {
 			name := strings.TrimSpace(port.Name)
@@ -301,7 +365,11 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 				} else {
 					vlans, _ := normalizeVLANs(port.VLANs)
 					lines = append(lines, "   switchport mode trunk")
-					lines = append(lines, "   switchport trunk allowed vlan "+formatVLANList(vlans))
+					if vendor == "zte" {
+						lines = append(lines, "   switchport trunk vlan "+formatVLANList(vlans))
+					} else {
+						lines = append(lines, "   switchport trunk allowed vlan "+formatVLANList(vlans))
+					}
 				}
 				lines = append(lines, "   no shutdown")
 			}

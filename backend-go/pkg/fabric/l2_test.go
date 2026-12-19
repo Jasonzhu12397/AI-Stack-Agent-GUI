@@ -211,3 +211,51 @@ func TestRenderL2DomesticVendors(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderL2VXLANHuaweiAndH3C(t *testing.T) {
+	result, err := RenderL2Fabric(L2FabricRequest{
+		VLANS: []L2VLAN{{ID: 100, VNI: 10100, FloodVTEPs: []string{"10.255.0.2", "10.255.0.3"}}},
+		Devices: []L2Device{
+			{ID: "hw-leaf", Vendor: "huawei", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}},
+			{ID: "h3c-leaf", Vendor: "h3c", LoopbackIP: "10.255.0.3", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := result.Configs["hw-leaf"]
+	for _, want := range []string{"bridge-domain 100", "vxlan vni 10100", "l2 binding vlan 100", "interface nve1", "source 10.255.0.2", "vni 10100 head-end peer-list 10.255.0.3"} {
+		if !strings.Contains(hw, want) {
+			t.Fatalf("huawei vxlan missing %q:\n%s", want, hw)
+		}
+	}
+	if strings.Contains(hw, "interface Vxlan1") {
+		t.Fatalf("huawei must use bridge-domain/NVE, not Vxlan1:\n%s", hw)
+	}
+	h3c := result.Configs["h3c-leaf"]
+	for _, want := range []string{"l2vpn enable", "interface tunnel 1 mode vxlan", "source 10.255.0.3", "destination 10.255.0.2", "vsi nova-100", "vxlan 10100", "tunnel 1"} {
+		if !strings.Contains(h3c, want) {
+			t.Fatalf("h3c vxlan missing %q:\n%s", want, h3c)
+		}
+	}
+}
+
+func TestRenderL2ZteUsesZteTrunkSyntax(t *testing.T) {
+	result, err := RenderL2Fabric(L2FabricRequest{
+		VLANS: []L2VLAN{{ID: 100}, {ID: 200}},
+		Devices: []L2Device{{
+			ID: "zte-leaf", Vendor: "zte",
+			Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := result.Configs["zte-leaf"]
+	if !strings.Contains(cfg, "switchport trunk vlan 100,200") {
+		t.Fatalf("zte trunk syntax invalid:\n%s", cfg)
+	}
+	if strings.Contains(cfg, "allowed vlan") {
+		t.Fatalf("zte must not use Arista trunk syntax:\n%s", cfg)
+	}
+}
