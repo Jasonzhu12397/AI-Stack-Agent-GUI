@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import crypto from 'node:crypto';
 import { apiRouter } from './api';
+import { globalStore } from './store';
 
 function createTestApp() {
   const app = express();
@@ -850,6 +851,72 @@ test('WeChat mini login fails closed when app credentials are not configured', a
   } finally {
     if (previousId !== undefined) process.env.WECHAT_MINI_APP_ID = previousId;
     if (previousSecret !== undefined) process.env.WECHAT_MINI_APP_SECRET = previousSecret;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+
+test('approval decisions reject expired and already-consumed approvals', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  const baseApproval = {
+    run_id: 'run_approval_test',
+    step_id: 'st_approval_test',
+    target_name: 'Test high risk action',
+    tool_id: 'tool_test',
+    tenant_id: 'tenant_acme_corp',
+    project_id: 'proj_infra_ops',
+    risk_level: 'HIGH',
+    plan_hash: 'hash_test_1',
+    args_summary: {},
+    requested_at: new Date().toISOString(),
+    requested_by: 'test',
+  } as any;
+  try {
+    const login = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'demo', password: 'demo1234' }),
+    });
+    assert.equal(login.status, 200);
+    const token = (await login.json()).data.token as string;
+    const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+
+    globalStore.approvals.set('ap_expired_test', {
+      ...baseApproval,
+      id: 'ap_expired_test',
+      status: 'PENDING',
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const expired = await fetch(`http://127.0.0.1:${port}/api/v1/approvals/ap_expired_test/decide`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ decision: 'APPROVE', plan_hash: 'hash_test_1' }),
+    });
+    assert.equal(expired.status, 410);
+    assert.equal((await expired.json()).error.code, 'APPROVAL_EXPIRED');
+
+    globalStore.approvals.set('ap_consumed_test', {
+      ...baseApproval,
+      id: 'ap_consumed_test',
+      status: 'APPROVED',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: 'test',
+      consumed_at: new Date().toISOString(),
+    });
+    const consumed = await fetch(`http://127.0.0.1:${port}/api/v1/approvals/ap_consumed_test/decide`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ decision: 'APPROVE', plan_hash: 'hash_test_1' }),
+    });
+    assert.equal(consumed.status, 409);
+    assert.equal((await consumed.json()).error.code, 'APPROVAL_ALREADY_CONSUMED');
+  } finally {
+    globalStore.approvals.delete('ap_expired_test');
+    globalStore.approvals.delete('ap_consumed_test');
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });

@@ -237,6 +237,7 @@ export interface ApprovalRecord {
   reviewed_by?: string;
   rejection_reason?: string;
   expires_at: string;
+  consumed_at?: string;
 }
 
 export interface AuditEvent {

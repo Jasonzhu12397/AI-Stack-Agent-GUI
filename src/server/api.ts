@@ -2493,11 +2493,19 @@ apiRouter.post('/mcp/servers/:id/invoke', async (req: Request, res: Response) =>
     if (approval.status !== 'APPROVED') {
       return res.status(409).json({ error: { code: 'APPROVAL_NOT_APPROVED', message: `Approval status is ${approval.status}.` } });
     }
+    if (approval.expires_at && Date.parse(approval.expires_at) <= Date.now()) {
+      approval.status = 'EXPIRED';
+      return res.status(410).json({ error: { code: 'APPROVAL_EXPIRED', message: 'Approval request has expired.' } });
+    }
+    if (approval.consumed_at) {
+      return res.status(409).json({ error: { code: 'APPROVAL_ALREADY_CONSUMED', message: 'Approval has already been used.' } });
+    }
     const expectedToolId = `mcp_${req.params.id}_${tool_name}`;
     if (approval.tool_id !== expectedToolId && approval.tool_id !== tool_name) {
       return res.status(409).json({ error: { code: 'APPROVAL_TOOL_MISMATCH', message: 'Approval does not cover this MCP tool.' } });
     }
     approvalGranted = true;
+    approval.consumed_at = new Date().toISOString();
   }
   try {
     const result = await globalMCPRegistry.invokeTool(
@@ -5562,6 +5570,17 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
   }
 
   const { decision, reason, plan_hash } = req.body; // 'APPROVE' | 'REJECT'
+
+  // Approvals are single-use capabilities. An expired or already consumed
+  // approval can never authorize another execution.
+  if (approval.expires_at && Date.parse(approval.expires_at) <= Date.now()) {
+    approval.status = 'EXPIRED';
+    return res.status(410).json({ error: { code: 'APPROVAL_EXPIRED', message: 'Approval request has expired.' } });
+  }
+  if (approval.consumed_at) {
+    return res.status(409).json({ error: { code: 'APPROVAL_ALREADY_CONSUMED', message: 'Approval has already been used.' } });
+  }
+
   if (decision === 'APPROVE') {
     if (!plan_hash || String(plan_hash) !== approval.plan_hash) {
       return res.status(409).json({
@@ -5574,6 +5593,9 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
     approval.status = 'APPROVED';
     approval.reviewed_at = new Date().toISOString();
     approval.reviewed_by = principal.actor_name;
+    // Consume before any await so concurrent approve requests cannot execute
+    // the same high-risk action twice.
+    approval.consumed_at = approval.reviewed_at;
 
     // Approval must actually execute the frozen tool call; it cannot mark the
     // run successful merely because a human clicked Approve.
