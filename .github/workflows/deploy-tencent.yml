@@ -41,13 +41,16 @@ jobs:
         run: |
           SSH_OPTS="-i $HOME/.ssh/deploy_rsa -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=10 -o ServerAliveCountMax=6 -o StrictHostKeyChecking=accept-new"
           upload() {
-            scp $SSH_OPTS /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
-            scp $SSH_OPTS .github/scripts/deploy-restart.sh root@${{ secrets.TENCENT_HOST }}:/tmp/deploy-restart.sh
+            # Use the SSH transport directly instead of scp/sftp; some hardened
+            # hosts have a broken or disabled sftp subsystem that silently hangs.
+            timeout 300 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'cat > /tmp/aiagent-v2-deploy.tgz' < /tmp/aiagent-v2-deploy.tgz
+            timeout 120 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'cat > /tmp/deploy-restart.sh' < .github/scripts/deploy-restart.sh
           }
+          timeout 30 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'df -h /tmp /opt; free -m; uptime' || true
           ok=0
           for attempt in 1 2 3; do
             echo "Deploy upload attempt ${attempt}/3"
-            if timeout 240 bash -c "$(declare -f upload); SSH_OPTS='$SSH_OPTS'; upload"; then ok=1; break; fi
+            if timeout 420 bash -c "$(declare -f upload); SSH_OPTS='$SSH_OPTS'; upload"; then ok=1; break; fi
             echo "Upload attempt ${attempt} failed; retrying after backoff"
             sleep $((attempt * 20))
           done
