@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './src/server/api';
 import { globalPluginOAuthManager } from './src/domain/pluginOAuth';
+import { globalUserAuthService } from './src/domain/userAuth';
 import http from 'http';
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -77,6 +78,38 @@ async function startServer() {
   app.get('/healthz', proxyControlProbe);
 
   app.use('/api/v1', (req, res) => {
+    // The Go backend is the primary gateway for /api/v1. It does not own user
+    // sessions, so infrastructure RBAC must be enforced here before proxying.
+    const requestPath = String(req.originalUrl || req.url || '').split('?')[0];
+    const isInfrastructureApi = requestPath.includes('/metal3') || requestPath.includes('/ai-gateway');
+    const isAgentCallback =
+      requestPath.includes('/metal3/bootstrap') ||
+      requestPath.includes('/metal3/agent/') ||
+      requestPath.includes('/metal3/dual-agent/status');
+    if (
+      isInfrastructureApi &&
+      !isAgentCallback &&
+      process.env.NODE_ENV !== 'test' &&
+      process.env.INFRA_AUTH_TEST_BYPASS !== '1'
+    ) {
+      const authHeader = String(req.headers.authorization || '');
+      const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+      const verified = token ? globalUserAuthService.verifyBearerToken(token) : null;
+      if (!verified) {
+        res.status(401).json({
+          error: { code: 'LOGIN_REQUIRED', message: 'Infrastructure APIs require an authenticated account.' },
+        });
+        return;
+      }
+      const role = String(verified.principal.role || '').toUpperCase();
+      if (!['PLATFORM_ADMIN', 'ORG_ADMIN', 'OPERATOR', 'APPROVER'].includes(role)) {
+        res.status(403).json({
+          error: { code: 'INFRASTRUCTURE_ACCESS_DENIED', message: 'Operations or administrator role required.' },
+        });
+        return;
+      }
+    }
+
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let aborted = false;
