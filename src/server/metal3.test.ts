@@ -13,6 +13,8 @@ import { apiRouter } from './api';
 import { globalMetal3Engine } from '../domain/metal3';
 import { globalDay2LifecycleEngine } from '../domain/day2LifecycleEngine';
 
+process.env.ALLOW_ANONYMOUS_INFRA_API = '1';
+
 function createTestApp() {
   const app = express();
   app.use(express.json());

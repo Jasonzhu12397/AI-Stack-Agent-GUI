@@ -123,7 +123,7 @@ apiRouter.use((req: Request, res: Response, next) => {
 
   // Infrastructure control-plane APIs are not merely hidden in the UI: in
   // production they reject anonymous visitors and non-operations roles.
-  if (process.env.NODE_ENV === 'production') {
+  if (process.env.ALLOW_ANONYMOUS_INFRA_API !== '1') {
     const requestPath = String(req.originalUrl || req.path || '').split('?')[0];
     const isInfrastructureApi = requestPath.includes('/metal3') || requestPath.includes('/ai-gateway');
     const isAgentCallback = requestPath.includes('/metal3/bootstrap') || requestPath.includes('/metal3/agent/');
