@@ -12,9 +12,11 @@ import express from 'express';
 import { apiRouter } from './api';
 import { globalMetal3Engine } from '../domain/metal3';
 import { globalDay2LifecycleEngine } from '../domain/day2LifecycleEngine';
+import { globalStore } from './store';
 
 process.env.NODE_ENV = 'test';
 process.env.INFRA_AUTH_TEST_BYPASS = '1';
+globalStore.currentPrincipalId = 'usr_platform_admin';
 
 function createTestApp() {
   const app = express();

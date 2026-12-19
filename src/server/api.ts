@@ -138,13 +138,13 @@ apiRouter.use((req: Request, res: Response, next) => {
 });
 
 apiRouter.use(['/metal3', '/ai-gateway'], (req: Request, res: Response, next) => {
-  if (process.env.NODE_ENV === 'test' && process.env.INFRA_AUTH_TEST_BYPASS === '1') return next();
+  const testAuthBypass = process.env.NODE_ENV === 'test' && process.env.INFRA_AUTH_TEST_BYPASS === '1';
   const requestPath = String(req.originalUrl || req.path || '').split('?')[0];
   const isAgentCallback = requestPath.includes('/metal3/bootstrap') || requestPath.includes('/metal3/agent/');
   if (isAgentCallback) return next();
 
   const principal = (req as any).principal as Principal | undefined;
-  if (!(req as any).authAccount) {
+  if (!(req as any).authAccount && !testAuthBypass) {
     return res.status(401).json({
       error: { code: 'LOGIN_REQUIRED', message: 'Infrastructure APIs require an authenticated account.' },
     });

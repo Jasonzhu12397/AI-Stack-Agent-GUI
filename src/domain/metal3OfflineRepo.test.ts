@@ -1,3 +1,9 @@
+process.env.NODE_ENV = 'test';
+import { globalStore } from '../server/store';
+
+process.env.INFRA_AUTH_TEST_BYPASS = '1';
+globalStore.currentPrincipalId = 'usr_platform_admin';
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';

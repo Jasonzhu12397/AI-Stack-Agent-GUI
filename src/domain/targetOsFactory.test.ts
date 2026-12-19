@@ -1,3 +1,9 @@
+process.env.NODE_ENV = 'test';
+import { globalStore } from '../server/store';
+
+process.env.INFRA_AUTH_TEST_BYPASS = '1';
+globalStore.currentPrincipalId = 'usr_platform_admin';
+
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
