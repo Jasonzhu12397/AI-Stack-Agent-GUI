@@ -19,6 +19,7 @@ interface MessageTimelineProps {
   pinnedMemories?: PersonalMemoryItem[];
   onOpenPersonalHub?: () => void;
   onQuickPrompt: (prompt: string, targetOverride?: string) => void;
+  showInfrastructureStarters?: boolean;
   onOpenTaskDetails: (run: ChatRunDetails) => void;
   onRegenerate: (message: ChatMessage) => void;
   onEditResend: (message: ChatMessage) => void;
@@ -37,6 +38,7 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
   pinnedMemories = [],
   onOpenPersonalHub,
   onQuickPrompt,
+  showInfrastructureStarters = true,
   onOpenTaskDetails,
   onRegenerate,
   onEditResend,
@@ -283,7 +285,8 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
             )}
           </div>
 
-          {/* Delegation Starters */}
+          {/* Delegation Starters: infrastructure examples are ops/admin only. */}
+          {showInfrastructureStarters && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {starters.map((item) => {
               const Icon = item.icon;
@@ -303,6 +306,7 @@ export const MessageTimeline: React.FC<MessageTimelineProps> = ({
               );
             })}
           </div>
+          )}
         </div>
       </div>
     );

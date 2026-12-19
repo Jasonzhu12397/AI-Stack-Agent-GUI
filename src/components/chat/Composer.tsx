@@ -68,6 +68,7 @@ interface ComposerProps {
   onStopRun: (runId: string) => void;
   onOpenCapabilitiesManager: () => void;
   onKnowledgeDocCreated?: () => void;
+  showInfrastructureControls?: boolean;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -104,6 +105,7 @@ export const Composer: React.FC<ComposerProps> = ({
   onStopRun,
   onOpenCapabilitiesManager,
   onKnowledgeDocCreated,
+  showInfrastructureControls = true,
 }) => {
   const { language } = useLanguage();
   const isZh = language === 'zh';
@@ -426,14 +428,16 @@ export const Composer: React.FC<ComposerProps> = ({
                 }}
               />
 
-              <ContextSelector
-                executionTargets={executionTargets}
-                activeTargetId={activeTargetId}
-                onSelectTarget={onSelectTarget}
-                projects={projects}
-                activeProjectId={activeProjectId}
-                onSelectProject={onSelectProject}
-              />
+              {showInfrastructureControls && (
+                <ContextSelector
+                  executionTargets={executionTargets}
+                  activeTargetId={activeTargetId}
+                  onSelectTarget={onSelectTarget}
+                  projects={projects}
+                  activeProjectId={activeProjectId}
+                  onSelectProject={onSelectProject}
+                />
+              )}
 
               <SkillPicker
                 skills={skills}

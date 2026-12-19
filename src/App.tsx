@@ -852,7 +852,12 @@ function AppContent() {
     setGlobalError(null);
 
     try {
-      const resolvedTargetId = opts.targetOverride || activeTargetId;
+      const requestedTargetId = opts.targetOverride || activeTargetId;
+      const infrastructureTarget = ['target-control-plane', 'eph-bootstrap', 'local-runner'].includes(
+        requestedTargetId,
+      );
+      const resolvedTargetId =
+        infrastructureTarget && !canAccessControlPlane ? 'cloud-sandbox' : requestedTargetId;
       const resolvedPersonalAgentId =
         activeConversation?.personal_agent_id || personalState?.active_agent_id;
       let targetConvId = activeConversationId;
@@ -1375,6 +1380,7 @@ function AppContent() {
                 disconnectedRunId={disconnectedRunId}
                 activePersonalAgent={activePersonalAgent}
                 pinnedMemories={personalState?.memories || []}
+                showInfrastructureStarters={canAccessControlPlane}
                 onOpenPersonalHub={() => {
                   setActiveSection('personal');
                   navigateBrowser('personal');
@@ -1401,6 +1407,7 @@ function AppContent() {
                 attachments={attachments}
                 onChangeAttachments={setAttachments}
                 knowledgeRefs={knowledgeRefs}
+                showInfrastructureControls={canAccessControlPlane}
                 onToggleKnowledgeRef={(kref) =>
                   setKnowledgeRefs((prev) =>
                     prev.some((x) => x.document_id === kref.document_id)
