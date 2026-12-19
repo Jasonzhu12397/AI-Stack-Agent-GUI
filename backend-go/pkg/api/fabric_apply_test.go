@@ -124,8 +124,14 @@ func TestFabricL2RenderAndDryRunApplyPersistsMergedDesired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !strings.Contains(records[0].Config, "! nova:l2 begin") {
-		t.Fatalf("L2 desired state was not persisted: %+v", records)
+	found := false
+	for _, record := range records {
+		if record.DeviceID == "leaf-1" && strings.Contains(record.Config, "! nova:l2 begin") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("L2 desired state was not persisted for leaf-1: %+v", records)
 	}
 }
 

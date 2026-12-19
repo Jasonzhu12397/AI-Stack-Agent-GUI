@@ -89,6 +89,9 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		if !validVLAN(v.ID) {
 			return nil, fmt.Errorf("L2_VLAN_ID_INVALID: %d must be 1-4094", v.ID)
 		}
+		if _, ok := declared[v.ID]; ok {
+			return nil, fmt.Errorf("L2_VLAN_DUPLICATE: %d", v.ID)
+		}
 		declared[v.ID] = strings.TrimSpace(v.Name)
 		if v.VNI != 0 {
 			if v.VNI < 1 || v.VNI > 16777215 {

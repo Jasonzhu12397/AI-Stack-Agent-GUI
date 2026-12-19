@@ -122,3 +122,13 @@ func TestRenderL2VXLANRejectsInvalidVNIAndMissingLoopback(t *testing.T) {
 		t.Fatal("used VLAN without VNI must be rejected")
 	}
 }
+
+func TestRenderL2RejectsDuplicateVLAN(t *testing.T) {
+	_, err := RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100}, {ID: 100, VNI: 10200}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err == nil {
+		t.Fatal("duplicate VLAN must be rejected")
+	}
+}
