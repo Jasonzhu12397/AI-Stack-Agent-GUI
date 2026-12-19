@@ -38,11 +38,12 @@ test('duplicate remember updates instead of duplicating, and consolidation merge
   store.remember({ ...scope, kind: 'SEMANTIC', content: 'Bond data interface uses LACP', key: 'bond-data', importance: 0.8 });
   assert.equal(store.list({ ...scope }).length, 1);
 
-  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply' });
-  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply' });
+  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply after cert rotation' });
+  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply after cert rotation now', importance: 0.7 });
   const consolidation = store.consolidate(scope);
-  assert.equal(consolidation.merged, 0); // exact duplicates are already upserted
+  assert.equal(consolidation.merged, 1); // near-duplicate procedural steps are merged
   assert.equal(store.list({ ...scope, kinds: ['PROCEDURAL'] }).length, 1);
+  assert.equal(store.list({ ...scope, kinds: ['PROCEDURAL'] })[0].importance, 0.7);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

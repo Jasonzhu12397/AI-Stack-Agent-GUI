@@ -254,24 +254,44 @@ export class AgentMemoryStore {
     this.prune(now);
     let merged = 0;
     const removed: string[] = [];
-    const buckets = new Map<string, AgentMemoryEntry>();
-    for (const entry of Array.from(this.entries.values())) {
-      if (entry.tenant_id !== params.tenant_id || entry.project_id !== params.project_id || entry.agent_id !== params.agent_id) continue;
-      if (entry.kind !== 'SEMANTIC' && entry.kind !== 'PROCEDURAL') continue;
-      const bucketKey = `${entry.kind}|${normalized(entry.content).slice(0, 200)}`;
-      const survivor = buckets.get(bucketKey);
-      if (!survivor) {
-        buckets.set(bucketKey, entry);
+    const survivors: AgentMemoryEntry[] = [];
+    const candidates = Array.from(this.entries.values())
+      .filter((entry) =>
+        entry.tenant_id === params.tenant_id &&
+        entry.project_id === params.project_id &&
+        entry.agent_id === params.agent_id &&
+        (entry.kind === 'SEMANTIC' || entry.kind === 'PROCEDURAL'),
+      )
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    for (const entry of candidates) {
+      const tokens = new Set(tokenize(entry.content));
+      const match = survivors.find((survivor) => {
+        if (survivor.kind !== entry.kind) return false;
+        if (normalized(survivor.content) === normalized(entry.content)) return true;
+        const other = new Set(tokenize(survivor.content));
+        if (tokens.size === 0 || other.size === 0) return false;
+        let intersection = 0;
+        for (const token of tokens) if (other.has(token)) intersection += 1;
+        const union = tokens.size + other.size - intersection;
+        return union > 0 && intersection / union >= 0.9;
+      });
+      if (!match) {
+        survivors.push(entry);
         continue;
       }
-      // Keep the entry with higher importance, then newer update.
-      const keep = survivor.importance >= entry.importance ? survivor : entry;
-      const drop = keep === survivor ? entry : survivor;
-      buckets.set(bucketKey, keep);
+      // Keep the entry with higher importance; tie goes to the newer update.
+      const keep = match.importance >= entry.importance ? match : entry;
+      const drop = keep === match ? entry : match;
+      if (keep === entry) {
+        const idx = survivors.indexOf(match);
+        survivors[idx] = entry;
+      }
       this.entries.delete(drop.id);
       removed.push(drop.id);
       keep.importance = Math.max(keep.importance, drop.importance);
       keep.hit_count += drop.hit_count;
+      keep.tags = Array.from(new Set([...keep.tags, ...drop.tags]));
       keep.updated_at = now.toISOString();
       merged += 1;
     }
