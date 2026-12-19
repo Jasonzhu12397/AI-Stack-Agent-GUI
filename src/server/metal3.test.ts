@@ -14,6 +14,7 @@ import { globalMetal3Engine } from '../domain/metal3';
 import { globalDay2LifecycleEngine } from '../domain/day2LifecycleEngine';
 
 process.env.NODE_ENV = 'test';
+process.env.INFRA_AUTH_TEST_BYPASS = '1';
 
 function createTestApp() {
   const app = express();
