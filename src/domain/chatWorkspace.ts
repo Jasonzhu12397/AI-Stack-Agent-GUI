@@ -2180,6 +2180,23 @@ export class ChatWorkspaceEngine {
 
       this.saveToDisk();
 
+      try {
+        globalAgentMemory.remember({
+          tenant_id: params.principal.tenant_id,
+          project_id: conv.project_id,
+          agent_id: conv.personal_agent_id || globalPersonalAgentEngine.buildPromptContext(params.principal, conv.personal_agent_id).profile.id,
+          kind: 'EPISODIC',
+          key: `run:${state.run.run_id}`,
+          content: `Run failed (${llmResult.code}): goal=${params.prompt.slice(0, 300)}; reason=${llmResult.reason.slice(0, 300)}`,
+          tags: ['chat', 'failure', llmResult.code],
+          importance: 0.7,
+          source_run_id: state.run.run_id,
+          ttl_seconds: 90 * 24 * 3600,
+        });
+      } catch {
+        // Memory write must never mask the real run failure.
+      }
+
       this.emitEvent(state, 'message.failed', {
         error_code: llmResult.code,
         message: llmResult.reason,
@@ -2200,6 +2217,23 @@ export class ChatWorkspaceEngine {
       tenant.quota.used_budget_usd = Math.round((tenant.quota.used_budget_usd + chargedCost) * 1_000_000) / 1_000_000;
       state.run.logs.push(`[Budget] charged $${chargedCost.toFixed(6)} to ${tenant.id}; used $${tenant.quota.used_budget_usd.toFixed(4)} / $${tenant.quota.monthly_budget_usd.toFixed(2)}`);
       this.saveToDisk();
+    }
+    try {
+      const agentId = conv.personal_agent_id || globalPersonalAgentEngine.buildPromptContext(params.principal, conv.personal_agent_id).profile.id;
+      globalAgentMemory.remember({
+        tenant_id: params.principal.tenant_id,
+        project_id: conv.project_id,
+        agent_id: agentId,
+        kind: 'EPISODIC',
+        key: `run:${state.run.run_id}`,
+        content: `Run succeeded: goal=${params.prompt.slice(0, 300)}; answer=${assistantMsg.content.replace(/\s+/g, ' ').slice(0, 500)}`,
+        tags: ['chat', 'success', activeDecision.selectedModelId],
+        importance: 0.45,
+        source_run_id: state.run.run_id,
+        ttl_seconds: 30 * 24 * 3600,
+      });
+    } catch {
+      // Memory write must never fail the user-visible run.
     }
     this.finalizeRunSuccess(state, assistantMsg, conv, startMs, llmResult.completionTokens, llmResult.promptTokens);
   }
