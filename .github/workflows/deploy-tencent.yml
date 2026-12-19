@@ -39,6 +39,20 @@ jobs:
 
       - name: Upload and restart
         run: |
-          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
-          scp -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 .github/scripts/deploy-restart.sh root@${{ secrets.TENCENT_HOST }}:/tmp/deploy-restart.sh
-          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} bash /tmp/deploy-restart.sh
+          SSH_OPTS="-i $HOME/.ssh/deploy_rsa -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=10 -o ServerAliveCountMax=6 -o StrictHostKeyChecking=accept-new"
+          upload() {
+            scp $SSH_OPTS /tmp/aiagent-v2-deploy.tgz root@${{ secrets.TENCENT_HOST }}:/tmp/aiagent-v2-deploy.tgz
+            scp $SSH_OPTS .github/scripts/deploy-restart.sh root@${{ secrets.TENCENT_HOST }}:/tmp/deploy-restart.sh
+          }
+          ok=0
+          for attempt in 1 2 3; do
+            echo "Deploy upload attempt ${attempt}/3"
+            if timeout 240 bash -c "$(declare -f upload); SSH_OPTS='$SSH_OPTS'; upload"; then ok=1; break; fi
+            echo "Upload attempt ${attempt} failed; retrying after backoff"
+            sleep $((attempt * 20))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "DEPLOY_UPLOAD_FAILED after 3 attempts" >&2
+            exit 1
+          fi
+          timeout 600 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} bash /tmp/deploy-restart.sh
