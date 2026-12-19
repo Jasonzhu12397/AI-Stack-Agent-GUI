@@ -259,3 +259,12 @@ func TestRenderL2ZteUsesZteTrunkSyntax(t *testing.T) {
 		t.Fatalf("zte must not use Arista trunk syntax:\n%s", cfg)
 	}
 }
+
+func TestRenderL2RejectsUnsupportedVendor(t *testing.T) {
+	_, err := RenderL2Fabric(L2FabricRequest{
+		Devices: []L2Device{{ID: "unknown-1", Vendor: "ruijie", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err == nil {
+		t.Fatal("unsupported vendor must fail closed")
+	}
+}

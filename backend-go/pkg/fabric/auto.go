@@ -64,6 +64,9 @@ func AutoProvisionIBGP(fabricASN int, devices []OnboardDevice) (*OnboardResult, 
 		if id == "" || !validRole(device.Role) {
 			return nil, fail("NETWORK_FABRIC_TOPOLOGY_DEVICE_INVALID")
 		}
+		if strings.TrimSpace(device.Vendor) != "" && !supportedSwitchVendor(device.Vendor) {
+			return nil, fail("NETWORK_FABRIC_DEVICE_VENDOR_UNSUPPORTED")
+		}
 		if seen[id] {
 			return nil, fail("NETWORK_FABRIC_TOPOLOGY_DEVICE_ID_DUPLICATE")
 		}

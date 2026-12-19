@@ -32,6 +32,15 @@ func normalizeSwitchVendor(vendor string) string {
 	}
 }
 
+func supportedSwitchVendor(vendor string) bool {
+	switch normalizeSwitchVendor(vendor) {
+	case "arista", "cisco", "huawei", "h3c", "zte":
+		return true
+	default:
+		return false
+	}
+}
+
 func vendorComment(vendor string) string {
 	switch normalizeSwitchVendor(vendor) {
 	case "huawei", "h3c":
@@ -169,6 +178,9 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		role := strings.ToLower(strings.TrimSpace(device.Role))
 		if role != "" && !validRole(role) {
 			return nil, fmt.Errorf("L2_DEVICE_ROLE_INVALID: %s (%s)", id, device.Role)
+		}
+		if strings.TrimSpace(device.Vendor) != "" && !supportedSwitchVendor(device.Vendor) {
+			return nil, fmt.Errorf("L2_DEVICE_VENDOR_UNSUPPORTED: %s (%s)", id, device.Vendor)
 		}
 		if len(device.Ports) == 0 {
 			return nil, fmt.Errorf("L2_DEVICE_PORTS_REQUIRED: %s", id)

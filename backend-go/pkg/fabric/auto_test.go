@@ -98,3 +98,10 @@ func TestAutoProvisionDomesticVendorBorderLeaves(t *testing.T) {
 		t.Fatalf("zte border config invalid:\n%s", zte)
 	}
 }
+
+func TestAutoProvisionRejectsUnsupportedVendor(t *testing.T) {
+	_, err := AutoProvisionIBGP(65000, []OnboardDevice{{ID: "border-1", Role: "border_leaf", Vendor: "ruijie"}})
+	if err == nil {
+		t.Fatal("unsupported vendor must fail closed")
+	}
+}
