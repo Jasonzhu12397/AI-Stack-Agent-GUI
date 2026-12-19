@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { globalCoordination } from './distributedCoordination';
 import { Principal } from '../contracts/types';
 import {
   AgentPlanStep,
@@ -225,6 +226,7 @@ export class ChatWorkspaceEngine {
   private persistFilePath: string | null;
   public lastSavedAt: string | null = null;
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
+  private schedulerWorkerTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(persistFilePath?: string | null) {
     const isTestProcess =
@@ -237,9 +239,13 @@ export class ChatWorkspaceEngine {
       this.loadFromDisk();
       if (!isTestProcess) {
         this.schedulerTimer = setInterval(() => {
-          this.processDueSchedules();
+          void this.enqueueDueSchedules().catch(() => undefined);
         }, 60_000);
         this.schedulerTimer.unref?.();
+        this.schedulerWorkerTimer = setInterval(() => {
+          void this.processDurableScheduleJobs().catch(() => undefined);
+        }, 5_000);
+        this.schedulerWorkerTimer.unref?.();
       }
     }
   }
@@ -343,6 +349,90 @@ export class ChatWorkspaceEngine {
       this.lastSavedAt = now;
     } catch {
       // Non-fatal WAL flush warning
+    }
+  }
+
+  public async enqueueDueSchedules(nowMs = Date.now()): Promise<number> {
+    const scope = 'scheduler:due';
+    const owner = `${globalCoordination.instanceId}:scheduler`;
+    const acquired = await globalCoordination.acquireLease(scope, 60_000, owner);
+    if (!acquired) return 0;
+    try {
+      let enqueued = 0;
+      for (const sched of this.schedules.values()) {
+        if (sched.status !== 'ACTIVE') continue;
+        if (Date.parse(sched.next_run_at) > nowMs) continue;
+        const job = await globalCoordination.enqueueJob({
+          kind: 'schedule_run',
+          dedupeKey: `schedule_run:${sched.id}:${sched.next_run_at}`,
+          maxAttempts: 3,
+          payload: {
+            schedule_id: sched.id,
+            tenant_id: sched.tenant_id,
+            project_id: sched.project_id,
+            created_by: sched.created_by,
+          },
+        });
+        if (job) enqueued++;
+      }
+      return enqueued;
+    } finally {
+      await globalCoordination.releaseLease(scope, owner);
+    }
+  }
+
+  public async processDurableScheduleJobs(maxJobs = 3): Promise<number> {
+    let processed = 0;
+    for (let i = 0; i < maxJobs; i++) {
+      const job = await globalCoordination.claimJob({ workerId: `${globalCoordination.instanceId}:worker`, leaseMs: 120_000 });
+      if (!job) break;
+      if (job.kind !== 'schedule_run') {
+        await globalCoordination.failJob(job.id, `Unsupported durable job kind: ${job.kind}`);
+        continue;
+      }
+      const scheduleId = String(job.payload?.schedule_id || '');
+      const sched = this.schedules.get(scheduleId);
+      if (!sched) {
+        await globalCoordination.failJob(job.id, `Schedule '${scheduleId}' no longer exists.`);
+        continue;
+      }
+      const principal: Principal = {
+        actor_id: String(job.payload?.created_by || sched.created_by || 'usr_platform_admin'),
+        actor_name: 'Autonomous Scheduler',
+        actor_type: 'SYSTEM',
+        tenant_id: sched.tenant_id,
+        tenant_name: 'Acme Enterprise Global',
+        project_ids: [sched.project_id],
+        active_project_id: sched.project_id,
+        role: 'PLATFORM_ADMIN',
+        grants: ['*'],
+        auth_context: {
+          authenticated_at: new Date().toISOString(),
+          auth_method: 'LOCAL_DEV_IDENTITY',
+          ip_address: '127.0.0.1',
+          session_id: 'sess_scheduler_durable_worker',
+        },
+      };
+      const result = this.runScheduleNow(principal, scheduleId);
+      if (result.error) {
+        await globalCoordination.failJob(job.id, `${result.error.code}: ${result.error.message}`);
+      } else {
+        await globalCoordination.completeJob(job.id);
+        processed++;
+      }
+    }
+    return processed;
+  }
+
+  public async processDueSchedulesDistributed(nowMs = Date.now()): Promise<number> {
+    const scope = 'scheduler:due';
+    const owner = `${globalCoordination.instanceId}:scheduler`;
+    const acquired = await globalCoordination.acquireLease(scope, 120_000, owner);
+    if (!acquired) return 0;
+    try {
+      return this.processDueSchedules(nowMs);
+    } finally {
+      await globalCoordination.releaseLease(scope, owner);
     }
   }
 

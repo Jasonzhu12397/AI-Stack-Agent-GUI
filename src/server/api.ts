@@ -12,6 +12,7 @@ import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
+import { globalCoordination } from '../domain/distributedCoordination';
 import { globalAgentMemory, AGENT_MEMORY_KINDS, AgentMemoryKind } from '../domain/agentMemory';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
@@ -165,7 +166,7 @@ apiRouter.use(workbenchRouter);
 apiRouter.use(travelRouter);
 
 // 1. Health check
-apiRouter.get('/health', (req: Request, res: Response) => {
+apiRouter.get('/health', async (req: Request, res: Response) => {
   const enrichedModels = enrichModelsWithEnv(Array.from(globalStore.models.values()));
   const configuredLiveProviders = Array.from(
     new Set(
@@ -183,6 +184,7 @@ apiRouter.get('/health', (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     uptime_seconds: process.uptime(),
     components: {
+      coordination: await globalCoordination.status(),
       storage: {
         ...globalStore.getStorageStatus(),
         workspace_wal: globalChatWorkspace.getStorageStatus(),
@@ -1331,6 +1333,7 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
+      '/api/v1/runs/{id}/checkpoints': { get: { summary: 'List durable workflow node checkpoints for a run' } },
       '/api/v1/agents/{id}/memory': { get: { summary: 'List layered agent memory (session/working/episodic/semantic/procedural)' }, post: { summary: 'Write a layered agent memory entry' } },
       '/api/v1/agents/{id}/memory/search': { post: { summary: 'Scope-aware memory retrieval with lexical and recency scoring' } },
       '/api/v1/agents/{id}/memory/consolidate': { post: { summary: 'Deduplicate semantic/procedural memory and prune expired entries' } },
@@ -4734,6 +4737,11 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
         workflowFailed = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: reason };
         break;
       }
+
+      const checkpointStep = steps[steps.length - 1];
+      if (checkpointStep?.node_id === node.id) {
+        await globalCoordination.saveCheckpoint(runId, node.id, checkpointStep);
+      }
     }
   }
 
@@ -5618,6 +5626,21 @@ apiRouter.get('/runs', (req: Request, res: Response) => {
     .filter(r => r.tenant_id === principal.tenant_id)
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   res.json({ data: list });
+});
+
+apiRouter.get('/runs/:id/checkpoints', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const run = globalStore.runs.get(req.params.id);
+  if (!run) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Run not found' } });
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, run.tenant_id);
+  } catch (err: any) {
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+  }
+  const checkpoints = await globalCoordination.listCheckpoints(run.id);
+  res.json({ data: checkpoints, coordination_backend: globalCoordination.backend });
 });
 
 apiRouter.get('/runs/:id', (req: Request, res: Response) => {
