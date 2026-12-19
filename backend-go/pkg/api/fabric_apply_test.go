@@ -91,9 +91,12 @@ func TestLeaseHeartbeatCancelsAfterLeaseLoss(t *testing.T) {
 func TestFabricL2RenderAndDryRunApplyPersistsMergedDesired(t *testing.T) {
 	srv := newTestServer()
 	body := map[string]interface{}{
-		"vlans": []map[string]interface{}{{"id": 100, "name": "pxe"}, {"id": 200, "name": "workload"}},
+		"vlans": []map[string]interface{}{
+			{"id": 100, "name": "pxe", "vni": 10100, "flood_vteps": []string{"10.255.0.2", "10.255.0.3"}},
+			{"id": 200, "name": "workload", "vni": 10200, "flood_vteps": []string{"10.255.0.2", "10.255.0.3"}},
+		},
 		"devices": []map[string]interface{}{
-			{"id": "leaf-1", "host": "127.0.0.1", "vendor": "arista", "ports": []map[string]interface{}{
+			{"id": "leaf-1", "role": "leaf", "loopback_ip": "10.255.0.2", "host": "127.0.0.1", "vendor": "arista", "ports": []map[string]interface{}{
 				{"name": "Ethernet1", "mode": "access", "vlan": 100},
 				{"name": "Ethernet2", "mode": "trunk", "vlans": []int{100, 200}},
 			}},
@@ -126,7 +129,7 @@ func TestFabricL2RenderAndDryRunApplyPersistsMergedDesired(t *testing.T) {
 	}
 	found := false
 	for _, record := range records {
-		if record.DeviceID == "leaf-1" && strings.Contains(record.Config, "! nova:l2 begin") {
+		if record.DeviceID == "leaf-1" && strings.Contains(record.Config, "! nova:l2 begin") && strings.Contains(record.Config, "vxlan vlan 100 vni 10100") {
 			found = true
 		}
 	}

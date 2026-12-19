@@ -32,9 +32,10 @@ type L2Device struct {
 
 // L2VLAN optionally names a VLAN rendered on every participating switch.
 type L2VLAN struct {
-	ID   int    `json:"id"`
-	Name string `json:"name,omitempty"`
-	VNI  int    `json:"vni,omitempty"`
+	ID         int      `json:"id"`
+	Name       string   `json:"name,omitempty"`
+	VNI        int      `json:"vni,omitempty"`
+	FloodVTEPs []string `json:"flood_vteps,omitempty"`
 }
 
 type L2FabricRequest struct {
@@ -83,6 +84,7 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		return nil, fmt.Errorf("L2_DEVICES_REQUIRED")
 	}
 	declared := map[int]string{}
+	floodByVLAN := map[int][]string{}
 	vniByVLAN := map[int]int{}
 	vniOwners := map[int]int{}
 	for _, v := range request.VLANS {
@@ -102,6 +104,22 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			}
 			vniOwners[v.VNI] = v.ID
 			vniByVLAN[v.ID] = v.VNI
+		}
+		seenFlood := map[string]bool{}
+		for _, raw := range v.FloodVTEPs {
+			ipText := strings.TrimSpace(raw)
+			ip := net.ParseIP(ipText)
+			if ip == nil || ip.To4() == nil {
+				return nil, fmt.Errorf("L2_VTEP_FLOOD_INVALID: VLAN %d has invalid flood VTEP %q", v.ID, raw)
+			}
+			if seenFlood[ipText] {
+				return nil, fmt.Errorf("L2_VTEP_FLOOD_DUPLICATE: VLAN %d repeats flood VTEP %s", v.ID, ipText)
+			}
+			seenFlood[ipText] = true
+			floodByVLAN[v.ID] = append(floodByVLAN[v.ID], ipText)
+		}
+		if len(floodByVLAN[v.ID]) > 0 && v.VNI == 0 {
+			return nil, fmt.Errorf("L2_VNI_REQUIRED: VLAN %d has flood VTEPs but no VNI", v.ID)
 		}
 	}
 	allVLANs := map[int]bool{}
@@ -188,6 +206,15 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			}
 			lines = append(lines, "!")
 		}
+		ownLoopback := strings.TrimSpace(device.LoopbackIP)
+		remoteFloods := map[int][]string{}
+		for vlan, floods := range floodByVLAN {
+			for _, flood := range floods {
+				if flood != ownLoopback {
+					remoteFloods[vlan] = append(remoteFloods[vlan], flood)
+				}
+			}
+		}
 		if len(vniByVLAN) > 0 {
 			lines = append(lines,
 				"interface Loopback0",
@@ -200,6 +227,9 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			for _, vlan := range vlanIDs {
 				if vni := vniByVLAN[vlan]; vni > 0 {
 					lines = append(lines, fmt.Sprintf("   vxlan vlan %d vni %d", vlan, vni))
+				}
+				if floods := remoteFloods[vlan]; len(floods) > 0 {
+					lines = append(lines, fmt.Sprintf("   vxlan vlan %d flood vtep %s", vlan, strings.Join(floods, " ")))
 				}
 			}
 			lines = append(lines, "!")

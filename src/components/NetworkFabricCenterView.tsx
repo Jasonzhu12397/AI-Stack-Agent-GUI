@@ -73,8 +73,8 @@ export const NetworkFabricCenterView: React.FC = () => {
     },
   ], null, 2));
   const [l2VLANs, setL2VLANs] = useState(JSON.stringify([
-    { id: 100, name: 'pxe', vni: 10100 },
-    { id: 200, name: 'workload', vni: 10200 },
+    { id: 100, name: 'pxe', vni: 10100, flood_vteps: ['10.255.0.2', '10.255.0.3'] },
+    { id: 200, name: 'workload', vni: 10200, flood_vteps: ['10.255.0.2', '10.255.0.3'] },
   ], null, 2));
   const [l2Result, setL2Result] = useState<any>(null);
   const [l2ApplyResults, setL2ApplyResults] = useState<any[]>([]);

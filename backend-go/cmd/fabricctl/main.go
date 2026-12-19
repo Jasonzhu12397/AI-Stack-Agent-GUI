@@ -88,7 +88,7 @@ Topology file:
 
 L2 file:
   {
-    "vlans": [{"id":100,"name":"pxe","vni":10100},{"id":200,"name":"workload","vni":10200}],
+    "vlans": [{"id":100,"name":"pxe","vni":10100,"flood_vteps":["10.255.0.2","10.255.0.3"]},{"id":200,"name":"workload","vni":10200,"flood_vteps":["10.255.0.2","10.255.0.3"]}],
     "devices": [{"id":"leaf-1","role":"leaf","loopback_ip":"10.255.0.2","host":"10.20.0.2","ports":[
       {"name":"Ethernet1","mode":"access","vlan":100},
       {"name":"Ethernet2","mode":"trunk","vlans":[100,200]}

@@ -71,7 +71,10 @@ func TestMergeL2SectionReplacesOnlyManagedBlock(t *testing.T) {
 
 func TestRenderL2VXLANLeavesAreL2Only(t *testing.T) {
 	result, err := RenderL2Fabric(L2FabricRequest{
-		VLANS: []L2VLAN{{ID: 100, Name: "pxe", VNI: 10100}, {ID: 200, Name: "workload", VNI: 10200}},
+		VLANS: []L2VLAN{
+			{ID: 100, Name: "pxe", VNI: 10100, FloodVTEPs: []string{"10.255.0.2", "10.255.0.3"}},
+			{ID: 200, Name: "workload", VNI: 10200, FloodVTEPs: []string{"10.255.0.2", "10.255.0.3"}},
+		},
 		Devices: []L2Device{
 			{ID: "leaf-1", Role: "leaf", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}}},
 			{ID: "spine-1", Role: "spine", LoopbackIP: "10.255.0.3", Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}}},
@@ -93,6 +96,12 @@ func TestRenderL2VXLANLeavesAreL2Only(t *testing.T) {
 				t.Fatalf("%s missing %q:\n%s", id, expected, cfg)
 			}
 		}
+	}
+	if !strings.Contains(result.Configs["leaf-1"], "vxlan vlan 100 flood vtep 10.255.0.3") {
+		t.Fatalf("leaf flood list must contain the remote spine:\n%s", result.Configs["leaf-1"])
+	}
+	if !strings.Contains(result.Configs["spine-1"], "vxlan vlan 100 flood vtep 10.255.0.2") {
+		t.Fatalf("spine flood list must contain the remote leaf:\n%s", result.Configs["spine-1"])
 	}
 	if result.VNIs[100] != 10100 || result.VNIs[200] != 10200 {
 		t.Fatalf("unexpected VNI map: %+v", result.VNIs)
@@ -130,5 +139,32 @@ func TestRenderL2RejectsDuplicateVLAN(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("duplicate VLAN must be rejected")
+	}
+}
+
+func TestRenderL2RejectsSelfFloodAndInvalidFlood(t *testing.T) {
+	result, err := RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100, FloodVTEPs: []string{"10.255.0.2"}}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result.Configs["leaf-1"], "flood vtep") {
+		t.Fatalf("a device must never flood to its own loopback:\n%s", result.Configs["leaf-1"])
+	}
+	_, err = RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100, FloodVTEPs: []string{"not-an-ip"}}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err == nil {
+		t.Fatal("invalid flood VTEP must be rejected")
+	}
+	_, err = RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, FloodVTEPs: []string{"10.255.0.2", "10.255.0.3"}}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err == nil {
+		t.Fatal("flood list without a VNI must be rejected")
 	}
 }
