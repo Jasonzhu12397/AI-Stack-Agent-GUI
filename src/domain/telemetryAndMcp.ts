@@ -979,9 +979,34 @@ export class MCPRegistry {
     if (!response.ok) {
       throw new Error(`MCP_HTTP_${response.status}: endpoint rejected tools/call`);
     }
-    const document = (await response.json().catch(() => null)) as any;
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const rawResponse = await response.text();
+    let document: any = null;
+    if (contentType.includes('text/event-stream')) {
+      for (const line of rawResponse.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const data = trimmed.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        try {
+          const candidate = JSON.parse(data);
+          if (candidate && typeof candidate === 'object' && ('result' in candidate || 'error' in candidate)) {
+            document = candidate;
+            break;
+          }
+        } catch {
+          // Ignore non-JSON SSE frames and keep scanning for the JSON-RPC one.
+        }
+      }
+    } else {
+      try {
+        document = rawResponse ? JSON.parse(rawResponse) : null;
+      } catch {
+        document = null;
+      }
+    }
     if (!document || typeof document !== 'object') {
-      throw new Error('MCP_INVALID_RESPONSE: endpoint did not return a JSON object');
+      throw new Error('MCP_INVALID_RESPONSE: endpoint did not return a JSON-RPC object or SSE result frame');
     }
     if (document.error) {
       throw new Error(`MCP_REMOTE_ERROR: ${document.error.message || JSON.stringify(document.error)}`);

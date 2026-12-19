@@ -168,3 +168,32 @@ test('MCP stdio transport fails closed on malformed output', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('MCP HTTP transport parses text/event-stream JSON-RPC frames', async () => {
+  const server = http.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.end('event: message\ndata: {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"sse ok"}]}}\n\n');
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as any;
+  process.env.MCP_SERVER_ENDPOINTS = JSON.stringify({
+    mcp_k8s_cluster_api: `http://127.0.0.1:${address.port}/mcp`,
+  });
+  try {
+    const registry = new MCPRegistry(null);
+    const result = await registry.invokeTool(
+      'mcp_k8s_cluster_api',
+      'capi_list_machine_conditions',
+      {},
+      ['CLUSTER_MANAGE'],
+    );
+    assert.equal(result.decision, 'ALLOW');
+    assert.equal((result.result as any).content[0].text, 'sse ok');
+  } finally {
+    delete process.env.MCP_SERVER_ENDPOINTS;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

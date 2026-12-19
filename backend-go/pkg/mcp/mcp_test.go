@@ -155,3 +155,26 @@ func TestInvokeToolStdioMalformedResponseFailsClosed(t *testing.T) {
 		t.Fatalf("expected malformed stdio response to fail closed")
 	}
 }
+
+func TestInvokeToolParsesSSEResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"transport\":\"sse\"}}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer server.Close()
+	t.Setenv("MCP_SERVER_ENDPOINTS", `{"mcp_k8s_cluster_api":"`+server.URL+`"}`)
+	registry := NewRegistry()
+	result, err := registry.InvokeTool("mcp_k8s_cluster_api", "capi_list_machine_conditions", map[string]interface{}{}, []string{"*"})
+	if err != nil {
+		t.Fatalf("SSE invoke failed: %v", err)
+	}
+	inner, _ := result["result"].(map[string]interface{})
+	if inner["transport"] != "sse" {
+		t.Fatalf("SSE result not parsed: %#v", result)
+	}
+}

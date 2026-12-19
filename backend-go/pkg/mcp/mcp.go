@@ -390,6 +390,42 @@ func (r *Registry) ListServerTools(serverID string) ([]ToolSchema, error) {
 }
 
 // InvokeTool executes a sandboxed JSON-RPC 2.0 MCP tool call after RBAC permission verification.
+func decodeMCPHTTPResponse(response *http.Response) (map[string]interface{}, error) {
+	if strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "" || data == "[DONE]" {
+				continue
+			}
+			var document map[string]interface{}
+			if err := json.Unmarshal([]byte(data), &document); err != nil {
+				continue
+			}
+			if _, ok := document["result"]; ok {
+				return document, nil
+			}
+			if _, ok := document["error"]; ok {
+				return document, nil
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("MCP_RESPONSE_INVALID: SSE stream read failed: %v", err)
+		}
+		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: SSE stream ended without a JSON-RPC result")
+	}
+	var document map[string]interface{}
+	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
+		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: HTTP %d returned a non JSON-RPC body", response.StatusCode)
+	}
+	return document, nil
+}
+
 func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interface{}, actorPerms []string) (map[string]interface{}, error) {
 	r.mu.RLock()
 	srv, ok := r.servers[serverID]
@@ -479,9 +515,9 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 		return nil, fmt.Errorf("MCP_TRANSPORT_ERROR: %v", err)
 	}
 	defer response.Body.Close()
-	var document map[string]interface{}
-	if err := json.NewDecoder(response.Body).Decode(&document); err != nil {
-		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: HTTP %d returned a non JSON-RPC body", response.StatusCode)
+	document, err := decodeMCPHTTPResponse(response)
+	if err != nil {
+		return nil, err
 	}
 	if rpcErr, ok := document["error"].(map[string]interface{}); ok {
 		return nil, fmt.Errorf("MCP_RPC_ERROR: %v", rpcErr["message"])
