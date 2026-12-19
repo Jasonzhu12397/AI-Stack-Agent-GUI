@@ -121,6 +121,29 @@ apiRouter.use((req: Request, res: Response, next) => {
   }
   (req as any).principal = principal;
 
+  // Infrastructure control-plane APIs are not merely hidden in the UI: in
+  // production they reject anonymous visitors and non-operations roles.
+  if (process.env.NODE_ENV === 'production') {
+    const requestPath = req.path;
+    const isInfrastructureApi =
+      requestPath.startsWith('/metal3') || requestPath.startsWith('/ai-gateway');
+    const isAgentCallback =
+      requestPath.startsWith('/metal3/bootstrap') || requestPath.startsWith('/metal3/agent/');
+    if (isInfrastructureApi && !isAgentCallback) {
+      if (!(req as any).authAccount) {
+        return res.status(401).json({
+          error: { code: 'LOGIN_REQUIRED', message: 'Infrastructure APIs require an authenticated account.' },
+        });
+      }
+      const role = String(principal.role || '').toUpperCase();
+      if (!['PLATFORM_ADMIN', 'ORG_ADMIN', 'OPERATOR', 'APPROVER'].includes(role)) {
+        return res.status(403).json({
+          error: { code: 'INFRASTRUCTURE_ACCESS_DENIED', message: 'Operations or administrator role required.' },
+        });
+      }
+    }
+  }
+
   // Role Revocation Invariant Check
   const member = globalStore.members.get(principal.actor_id);
   if (member && member.status === 'REVOKED') {
