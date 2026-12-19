@@ -3415,11 +3415,26 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
   const requestedMode: 'auto' | 'live' | 'sandbox' =
     requestedModeRaw === 'live' || requestedModeRaw === 'sandbox' ? requestedModeRaw : 'auto';
 
+  const agentMemoryHits = globalAgentMemory.search({
+    tenant_id: principal.tenant_id,
+    project_id: agent.project_id,
+    agent_id: agent.id,
+    query: String(inputQuery),
+    kinds: ['SEMANTIC', 'PROCEDURAL', 'EPISODIC'],
+    limit: 6,
+  });
+  const agentMemoryBlock = agentMemoryHits.length
+    ? `\n[分层长期记忆 — 仅供参考，必须按当前事实校验]\n${agentMemoryHits
+        .map((hit) => `- (${hit.entry.kind}) ${hit.entry.content}`)
+        .join('\n')}`
+    : '';
+  const runSystemPrompt = `${version.system_prompt}${agentMemoryBlock}`;
+
   const llmRes = await executeGovernedLlmStep({
     requestedModelId: version.snapshot.model_id,
     requestedMode,
     prompt: inputQuery,
-    systemPrompt: version.system_prompt,
+    systemPrompt: runSystemPrompt,
     tenantId: (req as any).principal?.tenant_id,
   });
 
@@ -3538,7 +3553,7 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
       requestedModelId: version.snapshot.model_id,
       requestedMode: 'live',
       prompt: plannerPrompt,
-      systemPrompt: `${version.system_prompt}\nYou must output valid JSON for tool planning.`,
+      systemPrompt: `${runSystemPrompt}\nYou must output valid JSON for tool planning.`,
       tenantId: principal.tenant_id,
     });
     if (decisionRes.ok === false) {
@@ -3696,6 +3711,23 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
     newRun.completed_at = new Date().toISOString();
   }
   newRun.execution_mode = loopExecutionMode;
+
+  try {
+    globalAgentMemory.remember({
+      tenant_id: principal.tenant_id,
+      project_id: agent.project_id,
+      agent_id: agent.id,
+      kind: 'EPISODIC',
+      key: `run:${newRun.id}`,
+      content: `Agent run ${newRun.state}: goal=${String(inputQuery).slice(0, 300)}; summary=${String(newRun.final_output?.summary || newRun.error_message || '').slice(0, 500)}`,
+      tags: ['agent-run', newRun.state === 'SUCCEEDED' ? 'success' : 'failure', version.snapshot.model_id],
+      importance: newRun.state === 'SUCCEEDED' ? 0.5 : 0.75,
+      source_run_id: newRun.id,
+      ttl_seconds: 30 * 24 * 3600,
+    });
+  } catch {
+    // Memory write cannot fail the run result.
+  }
 
   newRun.updated_at = new Date().toISOString();
 
