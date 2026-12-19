@@ -20,6 +20,7 @@ import {
 import { DataSanitizer } from './sanitizer';
 import { globalMCPRegistry } from './telemetryAndMcp';
 import { globalMetal3Engine } from './metal3';
+import { globalAgentMemory } from './agentMemory';
 import { globalPersonalAgentEngine } from './personalAgent';
 import { PluginRegistry } from './plugins';
 import { PolicyEngine } from './policyEngine';
@@ -1603,6 +1604,21 @@ export class ChatWorkspaceEngine {
         cleanContent,
       );
       const historyMessages = this.buildUnifiedHistory(principal, scopedMessages);
+      const memoryHits = isStandaloneGreeting(cleanContent)
+        ? []
+        : globalAgentMemory.search({
+            tenant_id: principal.tenant_id,
+            project_id: projectId,
+            agent_id: personalCtx.profile.id,
+            query: cleanContent,
+            kinds: ['SEMANTIC', 'PROCEDURAL', 'EPISODIC'],
+            limit: 6,
+          });
+      const memoryContextBlock = memoryHits.length
+        ? `\n[分层长期记忆检索 — 仅作为参考，仍需按当前任务事实校验]\n${memoryHits
+            .map((hit) => `- (${hit.entry.kind}, score=${hit.score}) ${hit.entry.content}`)
+            .join('\n')}`
+        : '';
       const systemPrompt = this.buildSystemPrompt({
         principal,
         projectId,
@@ -1614,6 +1630,7 @@ export class ChatWorkspaceEngine {
         personalContextBlock: isStandaloneGreeting(cleanContent)
           ? ''
           : [personalCtx.promptBlock, quantumContextNote].filter(Boolean).join('\n'),
+        memoryContextBlock,
       });
       void (async () => {
         let liveGeo: Awaited<ReturnType<typeof buildLiveGeoContext>> = null;
@@ -1709,6 +1726,7 @@ export class ChatWorkspaceEngine {
     skillsUsed: string[];
     toolsUsed: string[];
     personalContextBlock?: string;
+    memoryContextBlock?: string;
   }): string {
     const kbContextParts: string[] = [];
     if (ctx.knowledgeRefs.length > 0) {
@@ -1733,6 +1751,7 @@ export class ChatWorkspaceEngine {
 
     const commonAttachmentsBlock = [
       ctx.personalContextBlock ? `\n${ctx.personalContextBlock}` : '',
+      ctx.memoryContextBlock ? `${ctx.memoryContextBlock}` : '',
       kbContextParts.length > 0 ? `\n[已挂载知识库参考]\n${kbContextParts.join('\n')}` : '',
       skillContextParts.length > 0 ? `\n[已挂载技能上下文]\n${skillContextParts.join('\n')}` : '',
       ctx.toolsUsed.length > 0 ? `\n[已选择插件/工具]: ${ctx.toolsUsed.join(', ')}` : '',
