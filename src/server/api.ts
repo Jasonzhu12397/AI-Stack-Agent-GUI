@@ -14,6 +14,7 @@ import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { globalCoordination } from '../domain/distributedCoordination';
 import { globalObservability, parseTraceparent, buildTraceparent } from '../domain/observability';
+import { globalObjectStore } from '../domain/objectStore';
 import { globalAgentMemory, AGENT_MEMORY_KINDS, AgentMemoryKind } from '../domain/agentMemory';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
@@ -215,6 +216,7 @@ apiRouter.get('/health', async (req: Request, res: Response) => {
     components: {
       coordination: await globalCoordination.status(),
       observability: globalObservability.snapshot(),
+      object_storage: globalObjectStore.status(),
       storage: {
         ...globalStore.getStorageStatus(),
         workspace_wal: globalChatWorkspace.getStorageStatus(),
@@ -1364,6 +1366,9 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
       '/api/v1/runs/{id}/checkpoints': { get: { summary: 'List durable workflow node checkpoints for a run' } },
+      '/api/v1/objects': { get: { summary: 'List tenant-scoped content-addressed objects' }, post: { summary: 'Store a base64 object up to 25MB' } },
+      '/api/v1/objects/{id}': { get: { summary: 'Read object metadata' }, delete: { summary: 'Delete an object reference and unreferenced blob' } },
+      '/api/v1/objects/{id}/content': { get: { summary: 'Download checksum-verified object bytes' } },
       '/api/v1/agents/{id}/memory': { get: { summary: 'List layered agent memory (session/working/episodic/semantic/procedural)' }, post: { summary: 'Write a layered agent memory entry' } },
       '/api/v1/agents/{id}/memory/search': { post: { summary: 'Scope-aware memory retrieval with lexical and recency scoring' } },
       '/api/v1/agents/{id}/memory/consolidate': { post: { summary: 'Deduplicate semantic/procedural memory and prune expired entries' } },
@@ -5680,6 +5685,83 @@ apiRouter.get('/runs', (req: Request, res: Response) => {
     .filter(r => r.tenant_id === principal.tenant_id)
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   res.json({ data: list });
+});
+
+apiRouter.post('/objects', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  const raw = String(req.body?.data_base64 || '').trim();
+  if (!raw) {
+    return res.status(400).json({ error: { code: 'INVALID_OBJECT', message: 'data_base64 is required.' } });
+  }
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(raw)) {
+    return res.status(400).json({ error: { code: 'INVALID_OBJECT', message: 'data_base64 is not valid base64.' } });
+  }
+  try {
+    const bytes = Buffer.from(raw.replace(/\s+/g, ''), 'base64');
+    const record = globalObjectStore.put({
+      tenantId: principal.tenant_id,
+      projectId: principal.active_project_id,
+      key: String(req.body?.key || ''),
+      bytes,
+      mimeType: String(req.body?.mime_type || 'application/octet-stream'),
+      metadata: req.body?.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : {},
+      createdBy: principal.actor_name,
+    });
+    res.status(201).json({ data: record });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: 'OBJECT_PUT_FAILED', message: String(err?.message || err) } });
+  }
+});
+
+apiRouter.get('/objects', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  res.json({ data: globalObjectStore.list(principal.tenant_id, principal.active_project_id) });
+});
+
+apiRouter.get('/objects/:id/content', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  try {
+    const record = globalObjectStore.get(principal.tenant_id, principal.active_project_id, req.params.id);
+    const bytes = globalObjectStore.read(principal.tenant_id, principal.active_project_id, req.params.id);
+    if (!record || !bytes) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Object not found' } });
+    }
+    res.type(record.mime_type).send(bytes);
+  } catch (err: any) {
+    res.status(409).json({ error: { code: 'OBJECT_CHECKSUM_MISMATCH', message: String(err?.message || err) } });
+  }
+});
+
+apiRouter.get('/objects/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  const record = globalObjectStore.get(principal.tenant_id, principal.active_project_id, req.params.id);
+  if (!record) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Object not found' } });
+  }
+  res.json({ data: record });
+});
+
+apiRouter.delete('/objects/:id', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  if (!globalObjectStore.delete(principal.tenant_id, principal.active_project_id, req.params.id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Object not found' } });
+  }
+  res.json({ success: true });
 });
 
 apiRouter.get('/runs/:id/checkpoints', async (req: Request, res: Response) => {
