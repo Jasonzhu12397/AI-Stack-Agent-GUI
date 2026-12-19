@@ -1365,6 +1365,9 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
+      '/api/v1/agents/{id}/memory/retention': { post: { summary: 'Apply per-tier retention limits to agent memory' } },
+      '/api/v1/agents/{id}/memory/export': { get: { summary: 'Export scoped agent memory as JSON' } },
+      '/api/v1/agents/{id}/memory/purge': { post: { summary: 'Purge scoped agent memory after explicit confirmation' } },
       '/api/v1/runs/{id}/checkpoints': { get: { summary: 'List durable workflow node checkpoints for a run' } },
       '/api/v1/objects': { get: { summary: 'List tenant-scoped content-addressed objects' }, post: { summary: 'Store a base64 object up to 25MB' } },
       '/api/v1/objects/{id}': { get: { summary: 'Read object metadata' }, delete: { summary: 'Delete an object reference and unreferenced blob' } },
@@ -5519,6 +5522,77 @@ apiRouter.post('/agents/:id/memory/consolidate', (req: Request, res: Response) =
     res.json({ success: true, agent_id: scope.agent.id, ...result });
   } catch (err: any) {
     res.status(400).json({ error: { code: err.code || 'MEMORY_CONSOLIDATE_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.post('/agents/:id/memory/retention', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  try {
+    const result = globalAgentMemory.applyRetention({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+      max_entries_per_kind: req.body?.max_entries_per_kind,
+      max_age_days: req.body?.max_age_days,
+    });
+    res.json({ success: true, agent_id: scope.agent.id, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_RETENTION_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.get('/agents/:id/memory/export', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  try {
+    const kinds = Array.isArray(req.query.kinds)
+      ? req.query.kinds.map(String)
+      : req.query.kinds ? String(req.query.kinds).split(',').filter(Boolean) : undefined;
+    const exported = globalAgentMemory.exportScope({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+      kinds: kinds as any,
+    });
+    res.setHeader('Content-Disposition', `attachment; filename="agent-${scope.agent.id}-memory.json"`);
+    res.json({ success: true, agent_id: scope.agent.id, ...exported });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_EXPORT_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.post('/agents/:id/memory/purge', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  if (req.body?.confirm !== true) {
+    return res.status(400).json({ error: { code: 'CONFIRMATION_REQUIRED', message: 'Set confirm=true to purge scoped memory.' } });
+  }
+  try {
+    const kinds = Array.isArray(req.body?.kinds) ? req.body.kinds.map(String) : undefined;
+    const result = globalAgentMemory.purgeScope({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+      kinds: kinds as any,
+      tag: req.body?.tag ? String(req.body.tag) : undefined,
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_mem_purge_${Date.now()}`,
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      actor_id: scope.principal.actor_id,
+      actor_name: scope.principal.actor_name,
+      actor_role: scope.principal.role,
+      event_type: 'MEMORY_PURGED',
+      target_resource: `Agent/${scope.agent.id}/Memory`,
+      summary: `Purged ${result.removed} memory entries for agent '${scope.agent.name}'`,
+      payload_redacted: { removed: result.removed, kinds: kinds || 'ALL' },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, agent_id: scope.agent.id, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_PURGE_FAILED', message: String(err.message || err) } });
   }
 });
 

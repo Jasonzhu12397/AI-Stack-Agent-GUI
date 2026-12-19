@@ -94,12 +94,14 @@ export class AgentMemoryStore {
   private entries: Map<string, AgentMemoryEntry> = new Map();
   private readonly persistFilePath: string | null;
   private lastSavedAt: string | null = null;
+  private readonly encryptionKey: Buffer | null;
 
   constructor(persistFilePath?: string | null) {
     const isTestProcess =
       typeof process !== 'undefined' &&
       (process.env?.NODE_ENV === 'test' ||
         (Array.isArray(process.argv) && process.argv.some((arg) => arg.includes('.test.ts') || arg === '--test')));
+    this.encryptionKey = this.deriveEncryptionKey(process.env.MEMORY_ENCRYPTION_KEY);
     if (persistFilePath === null || (persistFilePath === undefined && isTestProcess)) {
       this.persistFilePath = null;
     } else {
@@ -114,7 +116,71 @@ export class AgentMemoryStore {
       file_path: this.persistFilePath,
       last_saved_at: this.lastSavedAt,
       entries: this.entries.size,
+      content_encryption: this.encryptionKey ? 'AES_256_GCM' : 'DISABLED',
     };
+  }
+
+  public applyRetention(params: {
+    tenant_id: string;
+    project_id: string;
+    agent_id: string;
+    max_entries_per_kind?: number;
+    max_age_days?: number;
+    now?: Date;
+  }): { removed: number; remaining: number; by_kind: Record<string, number> } {
+    this.validateScope(params);
+    const now = params.now || new Date();
+    const maxEntries = Math.max(1, Math.min(10_000, Number(params.max_entries_per_kind || 200)));
+    const maxAgeDays = params.max_age_days === undefined ? undefined : Math.max(0, Number(params.max_age_days));
+    let removed = 0;
+    if (maxAgeDays !== undefined) {
+      const cutoff = now.getTime() - maxAgeDays * 86_400_000;
+      for (const [id, entry] of this.entries) {
+        if (entry.tenant_id !== params.tenant_id || entry.project_id !== params.project_id || entry.agent_id !== params.agent_id) continue;
+        if (Date.parse(entry.updated_at) < cutoff) {
+          this.entries.delete(id);
+          removed++;
+        }
+      }
+    }
+    const byKind: Record<string, number> = {};
+    for (const kind of AGENT_MEMORY_KINDS) {
+      const scoped = Array.from(this.entries.values())
+        .filter(e => e.tenant_id === params.tenant_id && e.project_id === params.project_id && e.agent_id === params.agent_id && e.kind === kind)
+        .sort((a, b) => b.importance - a.importance || Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      for (const entry of scoped.slice(maxEntries)) {
+        this.entries.delete(entry.id);
+        removed++;
+      }
+      byKind[kind] = Math.min(scoped.length, maxEntries);
+    }
+    if (removed) this.persist(now);
+    return { removed, remaining: this.entries.size, by_kind: byKind };
+  }
+
+  public exportScope(params: {
+    tenant_id: string;
+    project_id: string;
+    agent_id: string;
+    kinds?: AgentMemoryKind[];
+  }): { exported_at: string; entries: AgentMemoryEntry[] } {
+    return {
+      exported_at: new Date().toISOString(),
+      entries: this.list(params),
+    };
+  }
+
+  public purgeScope(params: {
+    tenant_id: string;
+    project_id: string;
+    agent_id: string;
+    kinds?: AgentMemoryKind[];
+    tag?: string;
+  }): { removed: number; remaining: number } {
+    const targetIds = new Set(this.list(params).map(entry => entry.id));
+    for (const id of targetIds) this.entries.delete(id);
+    if (targetIds.size) this.persist(new Date());
+    return { removed: targetIds.size, remaining: this.entries.size };
   }
 
   public remember(input: AgentMemoryInput, now: Date = new Date()): AgentMemoryEntry {
@@ -328,6 +394,34 @@ export class AgentMemoryStore {
     }
   }
 
+  private deriveEncryptionKey(secret?: string): Buffer | null {
+    const value = String(secret || '').trim();
+    if (!value) return null;
+    return crypto.createHash('sha256').update(value).digest();
+  }
+
+  private encryptContent(content: string): string {
+    if (!this.encryptionKey) return content;
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(content, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1:${iv.toString('base64')}:${tag.toString('base64')}:${ciphertext.toString('base64')}`;
+  }
+
+  private decryptContent(payload: string): string | null {
+    if (!this.encryptionKey) return null;
+    try {
+      const [version, ivText, tagText, cipherText] = payload.split(':');
+      if (version !== 'v1' || !ivText || !tagText || !cipherText) return null;
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.encryptionKey, Buffer.from(ivText, 'base64'));
+      decipher.setAuthTag(Buffer.from(tagText, 'base64'));
+      return Buffer.concat([decipher.update(Buffer.from(cipherText, 'base64')), decipher.final()]).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
   private loadFromDisk(): void {
     if (!this.persistFilePath || !fs.existsSync(this.persistFilePath)) return;
     try {
@@ -339,7 +433,15 @@ export class AgentMemoryStore {
       for (const entry of parsed.entries || []) {
         if (!entry?.id || !isMemoryKind(String(entry.kind))) continue;
         if (!entry.tenant_id || !entry.project_id || !entry.agent_id) continue;
-        this.entries.set(entry.id, entry);
+        let content = String((entry as any).content || '');
+        const encrypted = (entry as any).content_enc;
+        if (encrypted) {
+          const decrypted = this.decryptContent(String(encrypted));
+          if (decrypted === null) continue;
+          content = decrypted;
+        }
+        const { content_enc, ...rest } = entry as any;
+        this.entries.set(entry.id, { ...rest, content });
       }
       this.prune(new Date());
     } catch {
@@ -351,9 +453,15 @@ export class AgentMemoryStore {
   private persist(now: Date = new Date()): void {
     if (!this.persistFilePath) return;
     fs.mkdirSync(path.dirname(this.persistFilePath), { recursive: true });
+    const entries = Array.from(this.entries.values()).map(entry => {
+      if (!this.encryptionKey) return entry;
+      const { content, ...rest } = entry;
+      return { ...rest, content_enc: this.encryptContent(content) };
+    });
     const payload = JSON.stringify({
       saved_at: now.toISOString(),
-      entries: Array.from(this.entries.values()),
+      encryption: this.encryptionKey ? 'AES_256_GCM' : 'NONE',
+      entries,
     }, null, 2);
     const tmpPath = `${this.persistFilePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });

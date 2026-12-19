@@ -66,3 +66,45 @@ test('memory forget enforces tenant/project/agent scope', () => {
   assert.equal(store.forget({ tenant_id: 't2', project_id: 'p1', agent_id: 'a1', memory_id: entry.id }), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('memory content is encrypted at rest and decrypts with the configured key', () => {
+  const { dir, file } = tmpStore();
+  const previous = process.env.MEMORY_ENCRYPTION_KEY;
+  process.env.MEMORY_ENCRYPTION_KEY = 'test-memory-key-32-bytes';
+  try {
+    const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+    const store = new AgentMemoryStore(file);
+    store.remember({ ...scope, kind: 'SEMANTIC', content: 'TOP_SECRET_ETCD_TOKEN' });
+    const raw = fs.readFileSync(file, 'utf-8');
+    assert.equal(raw.includes('TOP_SECRET_ETCD_TOKEN'), false);
+    assert.match(raw, /content_enc/);
+
+    const reopened = new AgentMemoryStore(file);
+    assert.equal(reopened.list(scope)[0].content, 'TOP_SECRET_ETCD_TOKEN');
+    assert.equal(reopened.getStorageStatus().content_encryption, 'AES_256_GCM');
+    process.env.MEMORY_ENCRYPTION_KEY = 'different-key';
+    const wrongKey = new AgentMemoryStore(file);
+    assert.equal(wrongKey.list(scope).length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.MEMORY_ENCRYPTION_KEY;
+    else process.env.MEMORY_ENCRYPTION_KEY = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('retention bounds entries per tier and supports scoped purge/export', () => {
+  const { store, dir } = tmpStore();
+  const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+  for (let i = 0; i < 5; i++) {
+    store.remember({ ...scope, kind: 'EPISODIC', content: `run ${i} failed`, importance: i / 10 });
+  }
+  const retention = store.applyRetention({ ...scope, max_entries_per_kind: 2 });
+  assert.equal(retention.removed, 3);
+  assert.equal(store.list({ ...scope, kinds: ['EPISODIC'] }).length, 2);
+
+  const exported = store.exportScope(scope);
+  assert.equal(exported.entries.length, 2);
+  assert.equal(store.purgeScope({ ...scope, kinds: ['EPISODIC'] }).removed, 2);
+  assert.equal(store.list(scope).length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

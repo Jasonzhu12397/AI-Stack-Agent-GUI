@@ -282,7 +282,8 @@ export interface AuditEvent {
     | 'CONNECTOR_STATUS_CHANGE'
     | 'CONNECTOR_CONFIG_UPDATE'
     | 'EXTERNAL_WEBHOOK_DISPATCH'
-    | 'TOOL_INVOKED';
+    | 'TOOL_INVOKED'
+    | 'MEMORY_PURGED';
   target_resource: string;
   summary: string;
   payload_redacted: Record<string, any>;
