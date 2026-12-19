@@ -5153,6 +5153,9 @@ apiRouter.post('/agents/:id/team-run', async (req: Request, res: Response) => {
 
 apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response) => {
   const principal = (req as any).principal;
+  if (!(req as any).authAccount) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
   const agent = globalStore.agents.get(req.params.id);
   if (!agent) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
@@ -5314,7 +5317,7 @@ function resolveAgentMemoryScope(req: Request, res: Response): { principal: any;
 
 apiRouter.get('/agents/:id/evaluations', (req: Request, res: Response) => {
   const principal = (req as any).principal;
-  if (!principal?.tenant_id) {
+  if (!(req as any).authAccount || !principal?.tenant_id) {
     return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
   }
   const agent = globalStore.agents.get(req.params.id);
@@ -5335,7 +5338,7 @@ apiRouter.get('/agents/:id/evaluations', (req: Request, res: Response) => {
 
 apiRouter.get('/agents/:id/evaluations/latest', (req: Request, res: Response) => {
   const principal = (req as any).principal;
-  if (!principal?.tenant_id) {
+  if (!(req as any).authAccount || !principal?.tenant_id) {
     return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
   }
   const agent = globalStore.agents.get(req.params.id);

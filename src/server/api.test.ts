@@ -929,12 +929,22 @@ test('evaluation records persist and can gate agent publishing', async () => {
   const agentId = 'agent_infra_sentinel';
   const evaluationId = 'eval_gate_test';
   try {
+    const login = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'demo', password: 'demo1234' }),
+    });
+    assert.equal(login.status, 200);
+    const token = (await login.json()).data.token as string;
+    const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+    const principal = globalStore.getCurrentPrincipal();
+
     globalStore.evaluations.set(evaluationId, {
       id: evaluationId,
       agent_id: agentId,
       agent_name: 'Infra Sentinel',
       tenant_id: 'tenant_acme_corp',
-      project_id: 'proj_infra_ops',
+      project_id: principal.active_project_id,
       version: 'v1.0.0',
       passed: false,
       total: 1,
@@ -949,14 +959,17 @@ test('evaluation records persist and can gate agent publishing', async () => {
       trace_id: 'tr_eval_gate_test',
     });
 
-    const list = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/evaluations`);
+    const anonymous = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/evaluations`);
+    assert.equal(anonymous.status, 401);
+
+    const list = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/evaluations`, { headers: authHeaders });
     assert.equal(list.status, 200);
     const body = await list.json();
     assert.ok(body.data.some((entry: any) => entry.id === evaluationId));
 
     const publish = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/publish`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ require_evaluation_gate: true }),
     });
     assert.equal(publish.status, 409);
