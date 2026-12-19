@@ -35,6 +35,7 @@ interface AgentStudioViewProps {
   onCreateAgentMemory?: (id: string, payload: { kind: string; content: string; tags?: string[]; importance?: number }) => Promise<any>;
   onDeleteAgentMemory?: (id: string, memoryId: string) => Promise<void>;
   onConsolidateAgentMemory?: (id: string) => Promise<any>;
+  onRunAgentEvaluation?: (id: string, cases: any[]) => Promise<any>;
   latestRun: Run | null;
 }
 
@@ -53,6 +54,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onCreateAgentMemory,
   onDeleteAgentMemory,
   onConsolidateAgentMemory,
+  onRunAgentEvaluation,
   latestRun,
 }) => {
   const { t, language } = useLanguage();
@@ -88,6 +90,22 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [memoryContent, setMemoryContent] = useState('');
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [evalCasesJson, setEvalCasesJson] = useState(
+    JSON.stringify(
+      [
+        {
+          name: 'smoke',
+          input_query: 'Reply with the single word OK and nothing else.',
+          expected_contains: ['OK'],
+        },
+      ],
+      null,
+      2,
+    ),
+  );
+  const [evalResult, setEvalResult] = useState<any>(null);
+  const [evalBusy, setEvalBusy] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (!agents.some((a) => a.id === selectedAgentId) && agents[0]?.id) {
@@ -849,6 +867,72 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     <div className="text-slate-700 whitespace-pre-wrap break-words">{entry.content}</div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+
+          {/* Assertion-based quality evaluation */}
+          <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#00A971]" />
+                <h2 className="text-sm font-semibold text-slate-900">
+                  {isZh ? '智能体质量评测' : 'Agent Quality Evaluation'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!agent || !onRunAgentEvaluation) return;
+                  setEvalBusy(true);
+                  setEvalError(null);
+                  setEvalResult(null);
+                  try {
+                    const cases = JSON.parse(evalCasesJson);
+                    if (!Array.isArray(cases) || cases.length === 0) {
+                      throw new Error(isZh ? '评测用例必须是非空数组' : 'cases must be a non-empty array');
+                    }
+                    const result = await onRunAgentEvaluation(agent.id, cases);
+                    setEvalResult(result);
+                  } catch (err: any) {
+                    setEvalError(err?.message || (isZh ? '评测失败' : 'Evaluation failed'));
+                  } finally {
+                    setEvalBusy(false);
+                  }
+                }}
+                disabled={evalBusy || !onRunAgentEvaluation}
+                className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {evalBusy ? '...' : isZh ? '运行评测' : 'Run Evaluation'}
+              </button>
+            </div>
+
+            {evalError && (
+              <div className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {evalError}
+              </div>
+            )}
+
+            <textarea
+              rows={5}
+              value={evalCasesJson}
+              onChange={(e) => setEvalCasesJson(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-800 focus:outline-none focus:bg-white focus:border-[#00A971]"
+            />
+
+            {evalResult && (
+              <div className={`p-3 rounded-lg border text-[11px] space-y-1 ${
+                evalResult.evaluation?.passed
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}>
+                <div className="font-semibold font-mono">
+                  {evalResult.evaluation?.passed ? 'PASS' : 'REJECTED'} · {evalResult.evaluation?.passed_cases}/{evalResult.evaluation?.total}
+                  {' '}({(Number(evalResult.evaluation?.pass_rate || 0) * 100).toFixed(0)}%)
+                </div>
+                {evalResult.evaluation?.gate_reason && (
+                  <div className="font-mono">{evalResult.evaluation.gate_reason}</div>
+                )}
               </div>
             )}
           </div>

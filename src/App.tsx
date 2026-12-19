@@ -1066,6 +1066,13 @@ function AppContent() {
     return apiFetch(`/agents/${encodeURIComponent(id)}/memory/consolidate`, { method: 'POST', body: {} });
   };
 
+  const handleRunAgentEvaluation = async (id: string, cases: any[]) => {
+    return apiFetch(`/agents/${encodeURIComponent(id)}/evaluations/run`, {
+      method: 'POST',
+      body: { cases },
+    });
+  };
+
   const handlePublishAgent = async (id: string) => {
     await apiFetch(`/agents/${encodeURIComponent(id)}/publish`, { method: 'POST' });
     await fetchAllPlatformData();
@@ -1456,6 +1463,7 @@ function AppContent() {
               onCreateAgentMemory={handleCreateAgentMemory}
               onDeleteAgentMemory={handleDeleteAgentMemory}
               onConsolidateAgentMemory={handleConsolidateAgentMemory}
+              onRunAgentEvaluation={handleRunAgentEvaluation}
               onCreateWorkflow={handleCreateWorkflow}
               onUpdateWorkflow={handleUpdateWorkflow}
               onDeleteWorkflow={handleDeleteWorkflow}
