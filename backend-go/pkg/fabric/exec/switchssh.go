@@ -36,6 +36,23 @@ type SwitchApplyResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
+func normalizeVendor(vendor string) string {
+	switch strings.ToLower(strings.TrimSpace(vendor)) {
+	case "", "arista", "eos":
+		return "arista"
+	case "cisco", "ios", "nxos":
+		return "cisco"
+	case "huawei", "vrp", "huawei-vrp":
+		return "huawei"
+	case "h3c", "comware", "h3c-comware":
+		return "h3c"
+	case "zte", "zxr10", "zte-zxr10":
+		return "zte"
+	default:
+		return strings.ToLower(strings.TrimSpace(vendor))
+	}
+}
+
 var (
 	ErrSwitchCredentialsMissing = errors.New("switch SSH credentials are not configured")
 	ErrSwitchHostKeyMissing     = errors.New("switch SSH host key verification is not configured")
@@ -56,15 +73,16 @@ func renderSwitchScript(target SwitchTarget, config string) (string, error) {
 	if strings.Contains(config, "\x00") {
 		return "", fmt.Errorf("switch %s: configuration contains NUL bytes", target.DeviceID)
 	}
-	vendor := strings.ToLower(strings.TrimSpace(target.Vendor))
-	if vendor == "" {
-		vendor = "arista"
-	}
+	vendor := normalizeVendor(target.Vendor)
 	switch vendor {
-	case "arista", "eos", "cisco", "nxos", "ios":
+	case "arista", "cisco":
 		return "configure terminal\n" + config + "\nend\nwrite memory\nexit\n", nil
+	case "huawei", "h3c":
+		return "system-view\n" + config + "\nreturn\nsave\ny\nexit\n", nil
+	case "zte":
+		return "configure terminal\n" + config + "\nend\nwrite\nexit\n", nil
 	default:
-		return "", fmt.Errorf("switch %s: unsupported vendor %q", target.DeviceID, vendor)
+		return "", fmt.Errorf("switch %s: unsupported vendor %q", target.DeviceID, target.Vendor)
 	}
 }
 
@@ -116,7 +134,7 @@ func requiredConfigMarkers(config string) []string {
 	var markers []string
 	for _, raw := range strings.Split(config, "\n") {
 		line := strings.Join(strings.Fields(raw), " ")
-		if line == "" || line == "!" || strings.HasPrefix(line, "!") {
+		if line == "" || line == "!" || line == "#" || strings.HasPrefix(line, "!") || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if strings.HasPrefix(line, "hostname ") ||
@@ -126,7 +144,15 @@ func requiredConfigMarkers(config string) []string {
 			strings.HasPrefix(line, "ip address ") ||
 			strings.HasPrefix(line, "interface ") ||
 			strings.HasPrefix(line, "address-family ") ||
-			strings.HasPrefix(line, "bgp router-id ") {
+			strings.HasPrefix(line, "bgp router-id ") ||
+			strings.HasPrefix(line, "bgp ") ||
+			strings.HasPrefix(line, "router-id ") ||
+			strings.HasPrefix(line, "peer ") ||
+			strings.HasPrefix(line, "ipv4-family ") ||
+			strings.HasPrefix(line, "vxlan ") ||
+			strings.HasPrefix(line, "vlan ") ||
+			strings.HasPrefix(line, "port ") ||
+			strings.HasPrefix(line, "switchport ") {
 			markers = append(markers, line)
 		}
 	}
@@ -171,10 +197,19 @@ func runSwitchScript(ctx context.Context, target SwitchTarget, script string, ti
 	return out.String(), nil
 }
 
+func defaultReadConfigCommand(vendor string) string {
+	switch normalizeVendor(vendor) {
+	case "huawei", "h3c":
+		return "display current-configuration"
+	default:
+		return "show running-config"
+	}
+}
+
 func ReadRunningConfig(ctx context.Context, target SwitchTarget) (string, error) {
 	cmd := strings.TrimSpace(os.Getenv("SWITCH_SSH_READ_CONFIG_COMMAND"))
 	if cmd == "" {
-		cmd = "show running-config"
+		cmd = defaultReadConfigCommand(target.Vendor)
 	}
 	return runSwitchScript(ctx, target, cmd+"\nexit\n", 25*time.Second)
 }
@@ -260,12 +295,14 @@ func SanitizeRunningConfig(raw string) (string, error) {
 	started := false
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r", ""), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.Contains(trimmed, "show running-config") {
+		if strings.Contains(trimmed, "show running-config") || strings.Contains(trimmed, "display current-configuration") ||
+			strings.HasPrefix(trimmed, "system-view") || trimmed == "save" || trimmed == "return" {
 			continue
 		}
 		if !started {
 			if strings.HasPrefix(trimmed, "hostname ") || strings.HasPrefix(trimmed, "version ") ||
 				strings.HasPrefix(trimmed, "interface ") || strings.HasPrefix(trimmed, "router ") ||
+				strings.HasPrefix(trimmed, "bgp ") || strings.HasPrefix(trimmed, "vxlan ") ||
 				strings.HasPrefix(trimmed, "vlan ") || strings.HasPrefix(trimmed, "ip route") ||
 				trimmed == "!" {
 				started = true

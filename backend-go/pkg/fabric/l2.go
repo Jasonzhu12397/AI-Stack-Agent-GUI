@@ -9,9 +9,37 @@ import (
 )
 
 const (
-	l2SectionBegin = "! nova:l2 begin"
-	l2SectionEnd   = "! nova:l2 end"
+	l2SectionBegin     = "! nova:l2 begin"
+	l2SectionEnd       = "! nova:l2 end"
+	l2SectionBeginHash = "# nova:l2 begin"
+	l2SectionEndHash   = "# nova:l2 end"
 )
+
+func normalizeSwitchVendor(vendor string) string {
+	switch strings.ToLower(strings.TrimSpace(vendor)) {
+	case "huawei", "vrp", "huawei-vrp":
+		return "huawei"
+	case "h3c", "comware", "h3c-comware":
+		return "h3c"
+	case "zte", "zxr10", "zte-zxr10":
+		return "zte"
+	case "cisco", "ios", "nxos", "eos":
+		return "cisco"
+	case "arista", "":
+		return "arista"
+	default:
+		return strings.ToLower(strings.TrimSpace(vendor))
+	}
+}
+
+func vendorComment(vendor string) string {
+	switch normalizeSwitchVendor(vendor) {
+	case "huawei", "h3c":
+		return "#"
+	default:
+		return "!"
+	}
+}
 
 // L2Port is one switch port with an access or trunk VLAN assignment.
 type L2Port struct {
@@ -26,6 +54,7 @@ type L2Port struct {
 type L2Device struct {
 	ID         string   `json:"id"`
 	Role       string   `json:"role,omitempty"`
+	Vendor     string   `json:"vendor,omitempty"`
 	LoopbackIP string   `json:"loopback_ip,omitempty"`
 	Ports      []L2Port `json:"ports"`
 }
@@ -150,11 +179,13 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 				return nil, fmt.Errorf("L2_VTEP_LOOPBACK_REQUIRED: %s valid IPv4 loopback_ip is required for VXLAN", id)
 			}
 		}
+		vendor := normalizeSwitchVendor(device.Vendor)
+		comment := vendorComment(vendor)
 		seenPorts := map[string]bool{}
 		lines := []string{
-			l2SectionBegin,
-			fmt.Sprintf("! device: %s", id),
-			"!",
+			comment + " nova:l2 begin",
+			fmt.Sprintf("%s device: %s (%s)", comment, id, vendor),
+			comment,
 		}
 		deviceVLANs := map[int]bool{}
 		for _, port := range device.Ports {
@@ -204,7 +235,7 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			if name := declared[vlan]; name != "" {
 				lines = append(lines, "   name "+name)
 			}
-			lines = append(lines, "!")
+			lines = append(lines, comment)
 		}
 		ownLoopback := strings.TrimSpace(device.LoopbackIP)
 		remoteFloods := map[int][]string{}
@@ -219,7 +250,7 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			lines = append(lines,
 				"interface Loopback0",
 				"   ip address "+strings.TrimSpace(device.LoopbackIP)+"/32",
-				"!",
+				comment,
 				"interface Vxlan1",
 				"   vxlan source-interface Loopback0",
 				"   vxlan udp-port 4789",
@@ -232,7 +263,7 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 					lines = append(lines, fmt.Sprintf("   vxlan vlan %d flood vtep %s", vlan, strings.Join(floods, " ")))
 				}
 			}
-			lines = append(lines, "!")
+			lines = append(lines, comment)
 		}
 		for _, port := range device.Ports {
 			name := strings.TrimSpace(port.Name)
@@ -241,17 +272,42 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 				lines = append(lines, "   description "+strings.TrimSpace(port.Description))
 			}
 			mode := strings.ToLower(strings.TrimSpace(port.Mode))
-			if mode == "access" {
-				lines = append(lines, "   switchport mode access")
-				lines = append(lines, fmt.Sprintf("   switchport access vlan %d", port.VLAN))
-			} else {
-				vlans, _ := normalizeVLANs(port.VLANs)
-				lines = append(lines, "   switchport mode trunk")
-				lines = append(lines, "   switchport trunk allowed vlan "+formatVLANList(vlans))
+			switch vendor {
+			case "huawei":
+				if mode == "access" {
+					lines = append(lines, "   port link-type access")
+					lines = append(lines, fmt.Sprintf("   port default vlan %d", port.VLAN))
+				} else {
+					vlans, _ := normalizeVLANs(port.VLANs)
+					lines = append(lines, "   port link-type trunk")
+					lines = append(lines, "   port trunk allow-pass vlan "+formatVLANList(vlans))
+				}
+				lines = append(lines, "   undo shutdown")
+			case "h3c":
+				lines = append(lines, "   port link-mode bridge")
+				if mode == "access" {
+					lines = append(lines, "   port link-type access")
+					lines = append(lines, fmt.Sprintf("   port access vlan %d", port.VLAN))
+				} else {
+					vlans, _ := normalizeVLANs(port.VLANs)
+					lines = append(lines, "   port link-type trunk")
+					lines = append(lines, "   port trunk permit vlan "+strings.ReplaceAll(formatVLANList(vlans), ",", " "))
+				}
+				lines = append(lines, "   undo shutdown")
+			default:
+				if mode == "access" {
+					lines = append(lines, "   switchport mode access")
+					lines = append(lines, fmt.Sprintf("   switchport access vlan %d", port.VLAN))
+				} else {
+					vlans, _ := normalizeVLANs(port.VLANs)
+					lines = append(lines, "   switchport mode trunk")
+					lines = append(lines, "   switchport trunk allowed vlan "+formatVLANList(vlans))
+				}
+				lines = append(lines, "   no shutdown")
 			}
-			lines = append(lines, "   no shutdown", "!")
+			lines = append(lines, comment)
 		}
-		lines = append(lines, l2SectionEnd)
+		lines = append(lines, comment+" nova:l2 end")
 		configs[id] = strings.Join(lines, "\n") + "\n"
 	}
 	vlanIDs := make([]int, 0, len(allVLANs))
@@ -271,23 +327,38 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 func MergeL2Section(existing, l2 string) string {
 	existing = strings.ReplaceAll(existing, "\r\n", "\n")
 	for {
-		start := strings.Index(existing, l2SectionBegin)
+		start := -1
+		endMarker := l2SectionEnd
+		for _, marker := range []string{l2SectionBegin, l2SectionBeginHash} {
+			if idx := strings.Index(existing, marker); idx >= 0 && (start < 0 || idx < start) {
+				start = idx
+				if marker == l2SectionBeginHash {
+					endMarker = l2SectionEndHash
+				} else {
+					endMarker = l2SectionEnd
+				}
+			}
+		}
 		if start < 0 {
 			break
 		}
-		end := strings.Index(existing[start:], l2SectionEnd)
+		end := strings.Index(existing[start:], endMarker)
 		if end < 0 {
 			existing = existing[:start]
 			break
 		}
-		existing = existing[:start] + existing[start+end+len(l2SectionEnd):]
+		existing = existing[:start] + existing[start+end+len(endMarker):]
 	}
 	existing = strings.TrimRight(existing, "\n \t")
 	l2 = strings.TrimSpace(l2)
 	if existing == "" {
 		return l2 + "\n"
 	}
-	return existing + "\n!\n" + l2 + "\n"
+	separator := "!"
+	if strings.Contains(l2, l2SectionBeginHash) {
+		separator = "#"
+	}
+	return existing + "\n" + separator + "\n" + l2 + "\n"
 }
 
 func L2SectionBegin() string { return l2SectionBegin }

@@ -93,3 +93,47 @@ func TestCompareRunningConfigDetectsDrift(t *testing.T) {
 		t.Fatalf("expected drift, got missing=%v", missing)
 	}
 }
+
+func TestSwitchApplyDryRunRendersDomesticVendorScripts(t *testing.T) {
+	for _, tc := range []struct {
+		vendor string
+		enter  string
+		save   string
+	}{
+		{vendor: "huawei", enter: "system-view", save: "save"},
+		{vendor: "h3c", enter: "system-view", save: "save"},
+		{vendor: "zte", enter: "configure terminal", save: "write"},
+	} {
+		res := ApplyConfig(context.Background(), SwitchTarget{DeviceID: "leaf-1", Vendor: tc.vendor}, "hostname leaf-1", true)
+		if res.Status != "DRY_RUN" {
+			t.Fatalf("%s dry-run failed: %+v", tc.vendor, res)
+		}
+		if !strings.Contains(res.Commands, tc.enter) || !strings.Contains(res.Commands, tc.save) {
+			t.Fatalf("%s script missing expected commands: %s", tc.vendor, res.Commands)
+		}
+		if !strings.Contains(res.Commands, "hostname leaf-1") {
+			t.Fatalf("%s script missing config body: %s", tc.vendor, res.Commands)
+		}
+	}
+}
+
+func TestReadConfigCommandForDomesticVendors(t *testing.T) {
+	if got := defaultReadConfigCommand("huawei"); got != "display current-configuration" {
+		t.Fatalf("huawei read command=%q", got)
+	}
+	if got := defaultReadConfigCommand("h3c"); got != "display current-configuration" {
+		t.Fatalf("h3c read command=%q", got)
+	}
+	if got := defaultReadConfigCommand("zte"); got != "show running-config" {
+		t.Fatalf("zte read command=%q", got)
+	}
+}
+
+func TestCompareRunningConfigUnderstandsDomesticVendorLines(t *testing.T) {
+	desired := "interface Ethernet1\n port link-type access\n port default vlan 100\nvxlan vlan 100 vni 10100"
+	running := "interface Ethernet1\n port link-type access\n port default vlan 100\n interface Vxlan1\n  vxlan vlan 100 vni 10100"
+	ok, missing := CompareRunningConfig(running, desired)
+	if !ok {
+		t.Fatalf("vendor syntax should verify, missing=%v", missing)
+	}
+}

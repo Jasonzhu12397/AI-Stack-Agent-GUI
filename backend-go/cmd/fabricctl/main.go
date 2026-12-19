@@ -81,15 +81,16 @@ Topology file:
   {
     "fabric_asn": 65000,
     "devices": [
-      {"id":"spine-1","role":"spine","host":"10.20.0.1","vendor":"arista"},
-      {"id":"leaf-1","role":"leaf","host":"10.20.0.2"}
+      {"id":"spine-1","role":"spine","host":"10.20.0.1","vendor":"h3c"},
+      {"id":"leaf-1","role":"leaf","host":"10.20.0.2","vendor":"huawei"},
+      {"id":"border-1","role":"border_leaf","host":"10.20.0.3","vendor":"zte"}
     ]
   }
 
 L2 file:
   {
     "vlans": [{"id":100,"name":"pxe","vni":10100,"flood_vteps":["10.255.0.2","10.255.0.3"]},{"id":200,"name":"workload","vni":10200,"flood_vteps":["10.255.0.2","10.255.0.3"]}],
-    "devices": [{"id":"leaf-1","role":"leaf","loopback_ip":"10.255.0.2","host":"10.20.0.2","ports":[
+    "devices": [{"id":"leaf-1","role":"leaf","vendor":"huawei","loopback_ip":"10.255.0.2","host":"10.20.0.2","ports":[
       {"name":"Ethernet1","mode":"access","vlan":100},
       {"name":"Ethernet2","mode":"trunk","vlans":[100,200]}
     ]}]
@@ -393,7 +394,7 @@ func loadL2(path string) (*l2File, error) {
 func renderL2File(file *l2File) (*fabric.L2FabricResult, error) {
 	devices := make([]fabric.L2Device, 0, len(file.Devices))
 	for _, d := range file.Devices {
-		devices = append(devices, fabric.L2Device{ID: d.ID, Role: d.Role, LoopbackIP: d.LoopbackIP, Ports: d.Ports})
+		devices = append(devices, fabric.L2Device{ID: d.ID, Role: d.Role, Vendor: d.Vendor, LoopbackIP: d.LoopbackIP, Ports: d.Ports})
 	}
 	return fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: file.VLANS, Devices: devices})
 }

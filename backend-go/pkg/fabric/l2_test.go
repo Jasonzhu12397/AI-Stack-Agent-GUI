@@ -168,3 +168,46 @@ func TestRenderL2RejectsSelfFloodAndInvalidFlood(t *testing.T) {
 		t.Fatal("flood list without a VNI must be rejected")
 	}
 }
+
+func TestRenderL2DomesticVendors(t *testing.T) {
+	result, err := RenderL2Fabric(L2FabricRequest{
+		VLANS: []L2VLAN{{ID: 100, Name: "pxe"}},
+		Devices: []L2Device{
+			{ID: "hw-leaf", Role: "leaf", Vendor: "huawei", LoopbackIP: "10.255.0.11", Ports: []L2Port{
+				{Name: "Ethernet1", Mode: "access", VLAN: 100},
+				{Name: "Ethernet2", Mode: "trunk", VLANs: []int{100}},
+			}},
+			{ID: "h3c-spine", Role: "spine", Vendor: "h3c", LoopbackIP: "10.255.0.12", Ports: []L2Port{
+				{Name: "Ethernet1", Mode: "access", VLAN: 100},
+				{Name: "Ethernet2", Mode: "trunk", VLANs: []int{100}},
+			}},
+			{ID: "zte-leaf", Role: "leaf", Vendor: "zte", LoopbackIP: "10.255.0.13", Ports: []L2Port{
+				{Name: "Ethernet1", Mode: "access", VLAN: 100},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := result.Configs["hw-leaf"]
+	for _, want := range []string{"# nova:l2 begin", "port link-type access", "port default vlan 100", "port link-type trunk", "port trunk allow-pass vlan 100"} {
+		if !strings.Contains(hw, want) {
+			t.Fatalf("huawei config missing %q:\n%s", want, hw)
+		}
+	}
+	if strings.Contains(hw, "switchport") {
+		t.Fatalf("huawei config must not use switchport:\n%s", hw)
+	}
+	h3c := result.Configs["h3c-spine"]
+	for _, want := range []string{"# nova:l2 begin", "port link-mode bridge", "port access vlan 100", "port trunk permit vlan 100"} {
+		if !strings.Contains(h3c, want) {
+			t.Fatalf("h3c config missing %q:\n%s", want, h3c)
+		}
+	}
+	zte := result.Configs["zte-leaf"]
+	for _, want := range []string{"switchport mode access", "switchport access vlan 100"} {
+		if !strings.Contains(zte, want) {
+			t.Fatalf("zte config missing %q:\n%s", want, zte)
+		}
+	}
+}

@@ -54,9 +54,9 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [deviceDraft, setDeviceDraft] = useState(JSON.stringify([
-    { id: 'spine-1', role: 'spine' },
-    { id: 'leaf-1', role: 'leaf' },
-    { id: 'border-leaf-1', role: 'border_leaf' },
+    { id: 'spine-1', role: 'spine', vendor: 'h3c' },
+    { id: 'leaf-1', role: 'leaf', vendor: 'huawei' },
+    { id: 'border-leaf-1', role: 'border_leaf', vendor: 'zte' },
   ], null, 2));
   const [fabricASN, setFabricASN] = useState('65001');
   const [onboardResult, setOnboardResult] = useState<any>(null);
@@ -65,10 +65,22 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [applyResults, setApplyResults] = useState<any[]>([]);
   const [l2Draft, setL2Draft] = useState(JSON.stringify([
     {
-      id: 'leaf-1', role: 'leaf', loopback_ip: '10.255.0.2', host: '10.20.0.2', vendor: 'arista',
+      id: 'leaf-1', role: 'leaf', vendor: 'huawei', loopback_ip: '10.255.0.2', host: '10.20.0.2',
       ports: [
         { name: 'Ethernet1', mode: 'access', vlan: 100 },
         { name: 'Ethernet2', mode: 'trunk', vlans: [100, 200] },
+      ],
+    },
+    {
+      id: 'spine-1', role: 'spine', vendor: 'h3c', loopback_ip: '10.255.0.3', host: '10.20.0.1',
+      ports: [
+        { name: 'Ethernet1', mode: 'trunk', vlans: [100, 200] },
+      ],
+    },
+    {
+      id: 'zt-leaf-1', role: 'leaf', vendor: 'zte', loopback_ip: '10.255.0.4', host: '10.20.0.3',
+      ports: [
+        { name: 'Ethernet1', mode: 'access', vlan: 200 },
       ],
     },
   ], null, 2));
@@ -419,8 +431,8 @@ export const NetworkFabricCenterView: React.FC = () => {
           </div>
           <p className="mt-1 text-xs text-slate-600">
             {zh
-              ? '按端口配置 access / trunk VLAN；提交后写入数据库并 SSH 下发、回读校验，失败自动回滚。iBGP 与 L2 合并为同一条设备期望配置，不会互相覆盖。'
-              : 'Configure access/trunk VLANs per port; submit writes the desired state, pushes over SSH and verifies read-back, rolling back on failure. iBGP and L2 are merged into one device desired config.'}
+              ? '按端口配置 access / trunk VLAN；提交后写入数据库并 SSH 下发、回读校验，失败自动回滚。iBGP 与 L2 合并为同一条设备期望配置，不会互相覆盖。支持 Arista/Cisco、华为 VRP、H3C Comware、中兴 ZXR10，按每台设备的 vendor 字段生成对应语法。'
+              : 'Configure access/trunk VLANs per port; submit writes the desired state, pushes over SSH and verifies read-back, rolling back on failure. iBGP and L2 are merged into one device desired config. Arista/Cisco, Huawei VRP, H3C Comware and ZTE ZXR10 syntax is selected by each device vendor field.'}
           </p>
           <div className="mt-4 grid gap-3 lg:grid-cols-2">
             <div>

@@ -98,6 +98,14 @@ type fabricL2Device struct {
 	Insecure bool   `json:"insecure_ignore_host_key,omitempty"`
 }
 
+func (d fabricL2Device) toFabricDevice() fabric.L2Device {
+	device := d.L2Device
+	if strings.TrimSpace(device.Vendor) == "" {
+		device.Vendor = d.Vendor
+	}
+	return device
+}
+
 type fabricL2Request struct {
 	VLANS             []fabric.L2VLAN  `json:"vlans,omitempty"`
 	Devices           []fabricL2Device `json:"devices"`
@@ -376,7 +384,7 @@ func (s *Server) registerInfraRoutes() {
 		}
 		l2Devices := make([]fabric.L2Device, 0, len(request.Devices))
 		for _, device := range request.Devices {
-			l2Devices = append(l2Devices, device.L2Device)
+			l2Devices = append(l2Devices, device.toFabricDevice())
 		}
 		result, err := fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: request.VLANS, Devices: l2Devices})
 		if err != nil {
@@ -398,7 +406,7 @@ func (s *Server) registerInfraRoutes() {
 		l2Devices := make([]fabric.L2Device, 0, len(request.Devices))
 		switchDevices := make([]fabricSwitchRequest, 0, len(request.Devices))
 		for _, device := range request.Devices {
-			l2Devices = append(l2Devices, device.L2Device)
+			l2Devices = append(l2Devices, device.toFabricDevice())
 			switchDevices = append(switchDevices, fabricSwitchRequest{
 				ID: device.ID, Host: device.Host, Port: device.Port, Username: device.Username,
 				Password: device.Password, HostKey: device.HostKey, Vendor: device.Vendor, Insecure: device.Insecure,

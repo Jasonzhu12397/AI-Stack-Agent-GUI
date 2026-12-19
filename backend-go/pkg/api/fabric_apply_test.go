@@ -169,3 +169,44 @@ func TestFabricOnboardOnlyRendersL3ForBorderLeaf(t *testing.T) {
 		t.Fatal("border leaf must receive BGP")
 	}
 }
+
+func TestFabricL2RenderDomesticVendors(t *testing.T) {
+	srv := newTestServer()
+	body := map[string]interface{}{
+		"vlans": []map[string]interface{}{{"id": 100, "name": "pxe"}},
+		"devices": []map[string]interface{}{
+			{"id": "hw-leaf", "vendor": "huawei", "ports": []map[string]interface{}{
+				{"name": "Ethernet1", "mode": "access", "vlan": 100},
+				{"name": "Ethernet2", "mode": "trunk", "vlans": []int{100}},
+			}},
+			{"id": "h3c-spine", "vendor": "h3c", "ports": []map[string]interface{}{
+				{"name": "Ethernet1", "mode": "trunk", "vlans": []int{100}},
+			}},
+			{"id": "zte-leaf", "vendor": "zte", "ports": []map[string]interface{}{
+				{"name": "Ethernet1", "mode": "access", "vlan": 100},
+			}},
+		},
+	}
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/l2/render", "usr_elena_admin", body)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("render status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Configs map[string]string `json:"configs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload.Data.Configs["hw-leaf"], "port link-type access") ||
+		!strings.Contains(payload.Data.Configs["hw-leaf"], "port trunk allow-pass vlan 100") {
+		t.Fatalf("huawei config invalid: %s", payload.Data.Configs["hw-leaf"])
+	}
+	if !strings.Contains(payload.Data.Configs["h3c-spine"], "port trunk permit vlan 100") {
+		t.Fatalf("h3c config invalid: %s", payload.Data.Configs["h3c-spine"])
+	}
+	if !strings.Contains(payload.Data.Configs["zte-leaf"], "switchport access vlan 100") {
+		t.Fatalf("zte config invalid: %s", payload.Data.Configs["zte-leaf"])
+	}
+}

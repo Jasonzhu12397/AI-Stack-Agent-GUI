@@ -64,3 +64,37 @@ func TestAutoProvisionIBGPRejectsUnsafeOnboarding(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoProvisionDomesticVendorBorderLeaves(t *testing.T) {
+	result, err := AutoProvisionIBGP(65010, []OnboardDevice{
+		{ID: "border-hw", Role: "border_leaf", Vendor: "huawei"},
+		{ID: "border-h3c", Role: "border_leaf", Vendor: "h3c"},
+		{ID: "border-zte", Role: "border_leaf", Vendor: "zte"},
+		{ID: "leaf-1", Role: "leaf", Vendor: "huawei"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Configs) != 3 {
+		t.Fatalf("only border leaves may get L3 config: %+v", result.Configs)
+	}
+	hw := result.Configs["border-hw"]
+	for _, want := range []string{"bgp 65010", "peer ", "as-number 65010", "ipv4-family unicast", "network "} {
+		if !strings.Contains(hw, want) {
+			t.Fatalf("huawei border config missing %q:\n%s", want, hw)
+		}
+	}
+	if strings.Contains(hw, "router bgp") {
+		t.Fatalf("huawei must not use router bgp:\n%s", hw)
+	}
+	h3c := result.Configs["border-h3c"]
+	for _, want := range []string{"bgp 65010", "peer ", "address-family ipv4 unicast", "network "} {
+		if !strings.Contains(h3c, want) {
+			t.Fatalf("h3c border config missing %q:\n%s", want, h3c)
+		}
+	}
+	zte := result.Configs["border-zte"]
+	if !strings.Contains(zte, "router bgp 65010") || !strings.Contains(zte, "neighbor ") {
+		t.Fatalf("zte border config invalid:\n%s", zte)
+	}
+}
