@@ -63,6 +63,23 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [onboardError, setOnboardError] = useState('');
   const [onboarding, setOnboarding] = useState(false);
   const [applyResults, setApplyResults] = useState<any[]>([]);
+  const [l2Draft, setL2Draft] = useState(JSON.stringify([
+    {
+      id: 'leaf-1', host: '10.20.0.2', vendor: 'arista',
+      ports: [
+        { name: 'Ethernet1', mode: 'access', vlan: 100 },
+        { name: 'Ethernet2', mode: 'trunk', vlans: [100, 200] },
+      ],
+    },
+  ], null, 2));
+  const [l2VLANs, setL2VLANs] = useState(JSON.stringify([
+    { id: 100, name: 'pxe' },
+    { id: 200, name: 'workload' },
+  ], null, 2));
+  const [l2Result, setL2Result] = useState<any>(null);
+  const [l2ApplyResults, setL2ApplyResults] = useState<any[]>([]);
+  const [l2Error, setL2Error] = useState('');
+  const [l2Applying, setL2Applying] = useState(false);
 
   const safeJsonFetch = async (url: string, options?: RequestInit) => {
     try {
@@ -137,6 +154,38 @@ export const NetworkFabricCenterView: React.FC = () => {
       setOnboardError(e?.message || String(e));
     } finally {
       setOnboarding(false);
+    }
+  };
+
+  const applyL2Fabric = async () => {
+    setL2Applying(true);
+    setL2Error('');
+    setL2Result(null);
+    setL2ApplyResults([]);
+    try {
+      const devices = JSON.parse(l2Draft);
+      const vlans = JSON.parse(l2VLANs);
+      const res = await safeJsonFetch('/api/v1/metal3/fabric/l2/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vlans,
+          devices,
+          dry_run: false,
+          verify: true,
+          rollback_on_failure: true,
+        }),
+      });
+      if (res.data) setL2Result(res.data);
+      if (Array.isArray(res.apply_results)) setL2ApplyResults(res.apply_results);
+      const failed = Number(res.failed || 0);
+      if (!res.ok || failed > 0) {
+        throw new Error(res?.error?.message || res?.error || `${failed} switch(es) failed to apply L2`);
+      }
+    } catch (e: any) {
+      setL2Error(e?.message || String(e));
+    } finally {
+      setL2Applying(false);
     }
   };
 
@@ -312,6 +361,75 @@ export const NetworkFabricCenterView: React.FC = () => {
               {applyResults.length > 0 && (
                 <div className="mt-2 space-y-1">
                   {applyResults.map((item) => (
+                    <div key={item.device_id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1 text-[11px]">
+                      <span className="font-mono text-slate-700">{item.device_id}</span>
+                      <span className={item.status === 'APPLIED' || item.status === 'VERIFIED' ? 'text-emerald-600' : item.status === 'ROLLED_BACK' ? 'text-amber-600' : item.status === 'FAILED' || item.status === 'VERIFY_FAILED' || item.status === 'ROLLBACK_FAILED' ? 'text-red-600' : 'text-amber-600'}>
+                        {item.status}{item.error ? `: ${item.error}` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-[#BFDBFE] bg-blue-50/60 p-5">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-[#2563EB]" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              {zh ? 'VLAN / L2 Fabric（与 CLI 共用同一期望状态）' : 'VLAN / L2 Fabric (same desired state as CLI)'}
+            </h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            {zh
+              ? '按端口配置 access / trunk VLAN；提交后写入数据库并 SSH 下发、回读校验，失败自动回滚。iBGP 与 L2 合并为同一条设备期望配置，不会互相覆盖。'
+              : 'Configure access/trunk VLANs per port; submit writes the desired state, pushes over SSH and verifies read-back, rolling back on failure. iBGP and L2 are merged into one device desired config.'}
+          </p>
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <div>
+              <label className="text-[11px] font-medium text-slate-700">{zh ? 'VLAN 定义（JSON）' : 'VLAN definitions (JSON)'}</label>
+              <textarea
+                value={l2VLANs}
+                onChange={(e) => setL2VLANs(e.target.value)}
+                spellCheck={false}
+                className="mt-1 h-24 w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-[11px] text-slate-800 outline-none focus:border-[#2563EB]"
+              />
+              <label className="mt-2 block text-[11px] font-medium text-slate-700">{zh ? '交换机与端口（JSON）' : 'Switches and ports (JSON)'}</label>
+              <textarea
+                value={l2Draft}
+                onChange={(e) => setL2Draft(e.target.value)}
+                spellCheck={false}
+                className="mt-1 h-40 w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-[11px] text-slate-800 outline-none focus:border-[#2563EB]"
+              />
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void applyL2Fabric()}
+                  disabled={l2Applying}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+                >
+                  {l2Applying ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                  {zh ? '生成并下发 VLAN/L2' : 'Render & apply VLAN/L2'}
+                </button>
+                {l2Result && (
+                  <span className="text-[10px] text-slate-500">
+                    VLANs {Array.isArray(l2Result.vlans) ? l2Result.vlans.join(', ') : ''}
+                  </span>
+                )}
+              </div>
+              {l2Error && <div className="mt-2 text-[11px] text-red-600">{l2Error}</div>}
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-slate-700">{zh ? 'L2 配置预览' : 'L2 configuration preview'}</label>
+              <pre className="mt-1 h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-2 font-mono text-[10px] leading-4 text-slate-100">
+{l2Result
+  ? Object.entries(l2Result.configs || {}).map(([id, cfg]) => `# ${id}\n${cfg}`).join('\n')
+  : (zh ? '提交后在此显示 VLAN、access 与 trunk 配置。' : 'VLAN, access and trunk config appear here after submit.')}
+              </pre>
+              {l2ApplyResults.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {l2ApplyResults.map((item) => (
                     <div key={item.device_id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1 text-[11px]">
                       <span className="font-mono text-slate-700">{item.device_id}</span>
                       <span className={item.status === 'APPLIED' || item.status === 'VERIFIED' ? 'text-emerald-600' : item.status === 'ROLLED_BACK' ? 'text-amber-600' : item.status === 'FAILED' || item.status === 'VERIFY_FAILED' || item.status === 'ROLLBACK_FAILED' ? 'text-red-600' : 'text-amber-600'}>

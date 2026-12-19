@@ -87,6 +87,26 @@ func resolveSwitchTarget(device fabricSwitchRequest) fabricexec.SwitchTarget {
 	}
 }
 
+type fabricL2Device struct {
+	fabric.L2Device
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	HostKey  string `json:"host_key_file,omitempty"`
+	Vendor   string `json:"vendor,omitempty"`
+	Insecure bool   `json:"insecure_ignore_host_key,omitempty"`
+}
+
+type fabricL2Request struct {
+	VLANS             []fabric.L2VLAN  `json:"vlans,omitempty"`
+	Devices           []fabricL2Device `json:"devices"`
+	DryRun            bool             `json:"dry_run,omitempty"`
+	Verify            bool             `json:"verify,omitempty"`
+	RollbackOnFailure bool             `json:"rollback_on_failure,omitempty"`
+	Vendor            string           `json:"vendor,omitempty"`
+}
+
 type fabricApplyOptions struct {
 	Vendor            string
 	DryRun            bool
@@ -342,6 +362,94 @@ func (s *Server) registerInfraRoutes() {
 			"count":   len(results),
 			"failed":  failed,
 			"data":    results,
+		})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/l2/render", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Plan", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		var request fabricL2Request
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_L2_REQUEST: "+err.Error())
+			return
+		}
+		l2Devices := make([]fabric.L2Device, 0, len(request.Devices))
+		for _, device := range request.Devices {
+			l2Devices = append(l2Devices, device.L2Device)
+		}
+		result, err := fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: request.VLANS, Devices: l2Devices})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "data": result})
+	})
+
+	s.Mux.HandleFunc("POST /api/v1/metal3/fabric/l2/apply", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorize(w, r, "FabricRouting/Apply", "CLUSTER_MANAGE"); !ok {
+			return
+		}
+		var request fabricL2Request
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_L2_REQUEST: "+err.Error())
+			return
+		}
+		l2Devices := make([]fabric.L2Device, 0, len(request.Devices))
+		switchDevices := make([]fabricSwitchRequest, 0, len(request.Devices))
+		for _, device := range request.Devices {
+			l2Devices = append(l2Devices, device.L2Device)
+			switchDevices = append(switchDevices, fabricSwitchRequest{
+				ID: device.ID, Host: device.Host, Port: device.Port, Username: device.Username,
+				Password: device.Password, HostKey: device.HostKey, Vendor: device.Vendor, Insecure: device.Insecure,
+			})
+		}
+		result, err := fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: request.VLANS, Devices: l2Devices})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if s.FabricConfigs == nil {
+			writeError(w, http.StatusServiceUnavailable, "FABRIC_DESIRED_CONFIG_STORE_UNAVAILABLE: "+s.FabricConfigError)
+			return
+		}
+		byID := map[string]fabricSwitchRequest{}
+		for _, device := range switchDevices {
+			byID[device.ID] = device
+		}
+		existing, listErr := s.FabricConfigs.List()
+		if listErr != nil {
+			writeError(w, http.StatusInternalServerError, "FABRIC_DESIRED_CONFIG_READ_FAILED: "+listErr.Error())
+			return
+		}
+		existingByID := map[string]string{}
+		for _, record := range existing {
+			existingByID[record.DeviceID] = record.Config
+		}
+		for id, l2Config := range result.Configs {
+			device := byID[id]
+			merged := fabric.MergeL2Section(existingByID[id], l2Config)
+			if _, err := s.FabricConfigs.Save(fabriccfg.DesiredConfig{
+				DeviceID: id, Host: device.Host, Port: device.Port, Vendor: device.Vendor,
+				Username: device.Username, HostKeyFile: device.HostKey, Insecure: device.Insecure,
+				Config: merged,
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "FABRIC_DESIRED_CONFIG_SAVE_FAILED: "+err.Error())
+				return
+			}
+		}
+		applyResults := applyFabricConfigs(r.Context(), result.Configs, switchDevices, fabricApplyOptions{
+			Vendor: request.Vendor, DryRun: request.DryRun, Verify: request.Verify,
+			RollbackOnFailure: request.RollbackOnFailure,
+		}, 60*time.Second)
+		failed := 0
+		for _, item := range applyResults {
+			if item.Status != "APPLIED" && item.Status != "VERIFIED" && item.Status != "DRY_RUN" {
+				failed++
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": failed == 0, "data": result, "apply_results": applyResults, "failed": failed,
 		})
 	})
 

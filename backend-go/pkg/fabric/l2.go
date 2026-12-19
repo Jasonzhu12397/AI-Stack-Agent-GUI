@@ -1,0 +1,211 @@
+package fabric
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	l2SectionBegin = "! nova:l2 begin"
+	l2SectionEnd   = "! nova:l2 end"
+)
+
+// L2Port is one switch port with an access or trunk VLAN assignment.
+type L2Port struct {
+	Name        string `json:"name"`
+	Mode        string `json:"mode"`
+	VLAN        int    `json:"vlan,omitempty"`
+	VLANs       []int  `json:"vlans,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// L2Device is a switch that participates in the Layer-2 VLAN fabric.
+type L2Device struct {
+	ID    string   `json:"id"`
+	Ports []L2Port `json:"ports"`
+}
+
+// L2VLAN optionally names a VLAN rendered on every participating switch.
+type L2VLAN struct {
+	ID   int    `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+type L2FabricRequest struct {
+	VLANS   []L2VLAN   `json:"vlans,omitempty"`
+	Devices []L2Device `json:"devices"`
+}
+
+type L2FabricResult struct {
+	VLANS   []int             `json:"vlans"`
+	Configs map[string]string `json:"configs"`
+}
+
+func validVLAN(id int) bool { return id >= 1 && id <= 4094 }
+
+func normalizeVLANs(values []int) ([]int, error) {
+	seen := map[int]bool{}
+	out := make([]int, 0, len(values))
+	for _, id := range values {
+		if !validVLAN(id) {
+			return nil, fmt.Errorf("L2_VLAN_ID_INVALID: %d must be 1-4094", id)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Ints(out)
+	return out, nil
+}
+
+func formatVLANList(values []int) string {
+	ids := make([]string, 0, len(values))
+	for _, id := range values {
+		ids = append(ids, strconv.Itoa(id))
+	}
+	return strings.Join(ids, ",")
+}
+
+// RenderL2Fabric renders idempotent, vendor-neutral switch CLI for VLANs,
+// access ports and trunk ports. Validation is fail-closed: invalid VLANs,
+// duplicate devices/ports, unknown port modes and empty trunks are rejected
+// instead of producing a partial configuration.
+func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
+	if len(request.Devices) == 0 {
+		return nil, fmt.Errorf("L2_DEVICES_REQUIRED")
+	}
+	declared := map[int]string{}
+	for _, v := range request.VLANS {
+		if !validVLAN(v.ID) {
+			return nil, fmt.Errorf("L2_VLAN_ID_INVALID: %d must be 1-4094", v.ID)
+		}
+		declared[v.ID] = strings.TrimSpace(v.Name)
+	}
+	allVLANs := map[int]bool{}
+	for id := range declared {
+		allVLANs[id] = true
+	}
+	seenDevices := map[string]bool{}
+	configs := map[string]string{}
+	for _, device := range request.Devices {
+		id := strings.TrimSpace(device.ID)
+		if id == "" {
+			return nil, fmt.Errorf("L2_DEVICE_ID_REQUIRED")
+		}
+		if seenDevices[id] {
+			return nil, fmt.Errorf("L2_DEVICE_DUPLICATE: %s", id)
+		}
+		seenDevices[id] = true
+		if len(device.Ports) == 0 {
+			return nil, fmt.Errorf("L2_DEVICE_PORTS_REQUIRED: %s", id)
+		}
+		seenPorts := map[string]bool{}
+		lines := []string{
+			l2SectionBegin,
+			fmt.Sprintf("! device: %s", id),
+			"!",
+		}
+		deviceVLANs := map[int]bool{}
+		for _, port := range device.Ports {
+			name := strings.TrimSpace(port.Name)
+			if name == "" {
+				return nil, fmt.Errorf("L2_PORT_NAME_REQUIRED: %s", id)
+			}
+			if seenPorts[name] {
+				return nil, fmt.Errorf("L2_PORT_DUPLICATE: %s/%s", id, name)
+			}
+			seenPorts[name] = true
+			mode := strings.ToLower(strings.TrimSpace(port.Mode))
+			switch mode {
+			case "access":
+				if !validVLAN(port.VLAN) {
+					return nil, fmt.Errorf("L2_ACCESS_VLAN_INVALID: %s/%s", id, name)
+				}
+				deviceVLANs[port.VLAN] = true
+			case "trunk":
+				vlans, err := normalizeVLANs(port.VLANs)
+				if err != nil {
+					return nil, err
+				}
+				if len(vlans) == 0 {
+					return nil, fmt.Errorf("L2_TRUNK_VLANS_REQUIRED: %s/%s", id, name)
+				}
+				for _, vlan := range vlans {
+					deviceVLANs[vlan] = true
+				}
+			default:
+				return nil, fmt.Errorf("L2_PORT_MODE_INVALID: %s/%s (%s)", id, name, port.Mode)
+			}
+		}
+		for vlan := range deviceVLANs {
+			allVLANs[vlan] = true
+		}
+		vlanIDs := make([]int, 0, len(deviceVLANs))
+		for vlan := range deviceVLANs {
+			vlanIDs = append(vlanIDs, vlan)
+		}
+		sort.Ints(vlanIDs)
+		for _, vlan := range vlanIDs {
+			lines = append(lines, fmt.Sprintf("vlan %d", vlan))
+			if name := declared[vlan]; name != "" {
+				lines = append(lines, "   name "+name)
+			}
+			lines = append(lines, "!")
+		}
+		for _, port := range device.Ports {
+			name := strings.TrimSpace(port.Name)
+			lines = append(lines, "interface "+name)
+			if strings.TrimSpace(port.Description) != "" {
+				lines = append(lines, "   description "+strings.TrimSpace(port.Description))
+			}
+			mode := strings.ToLower(strings.TrimSpace(port.Mode))
+			if mode == "access" {
+				lines = append(lines, "   switchport mode access")
+				lines = append(lines, fmt.Sprintf("   switchport access vlan %d", port.VLAN))
+			} else {
+				vlans, _ := normalizeVLANs(port.VLANs)
+				lines = append(lines, "   switchport mode trunk")
+				lines = append(lines, "   switchport trunk allowed vlan "+formatVLANList(vlans))
+			}
+			lines = append(lines, "   no shutdown", "!")
+		}
+		lines = append(lines, l2SectionEnd)
+		configs[id] = strings.Join(lines, "\n") + "\n"
+	}
+	vlanIDs := make([]int, 0, len(allVLANs))
+	for vlan := range allVLANs {
+		vlanIDs = append(vlanIDs, vlan)
+	}
+	sort.Ints(vlanIDs)
+	return &L2FabricResult{VLANS: vlanIDs, Configs: configs}, nil
+}
+
+// MergeL2Section replaces the managed L2 section in an existing desired
+// config. This keeps switch iBGP and VLAN configuration in one authoritative
+// record instead of overwriting each other.
+func MergeL2Section(existing, l2 string) string {
+	existing = strings.ReplaceAll(existing, "\r\n", "\n")
+	for {
+		start := strings.Index(existing, l2SectionBegin)
+		if start < 0 {
+			break
+		}
+		end := strings.Index(existing[start:], l2SectionEnd)
+		if end < 0 {
+			existing = existing[:start]
+			break
+		}
+		existing = existing[:start] + existing[start+end+len(l2SectionEnd):]
+	}
+	existing = strings.TrimRight(existing, "\n \t")
+	l2 = strings.TrimSpace(l2)
+	if existing == "" {
+		return l2 + "\n"
+	}
+	return existing + "\n!\n" + l2 + "\n"
+}
+
+func L2SectionBegin() string { return l2SectionBegin }

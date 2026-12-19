@@ -47,6 +47,8 @@ func main() {
 		err = runRender(os.Args[2:])
 	case "apply", "sync":
 		err = runApply(os.Args[2:])
+	case "l2":
+		err = runL2(os.Args[2:])
 	case "desired":
 		err = runDesired(os.Args[2:])
 	case "reconcile":
@@ -69,6 +71,8 @@ func usage() {
 Usage:
   fabricctl render    -f topology.json [-out dir]
   fabricctl apply     -f topology.json [--dry-run] [--no-save] [--verify=true] [--rollback=true]
+  fabricctl l2 render -f l2.json [-out dir]
+  fabricctl l2 apply  -f l2.json [--dry-run] [--no-save] [--verify=true] [--rollback=true]
   fabricctl desired   list [-store path]
   fabricctl desired   show <device_id> [-store path]
   fabricctl reconcile [--device id] [--dry-run] [-store path]
@@ -81,6 +85,16 @@ Topology file:
       {"id":"leaf-1","role":"leaf","host":"10.20.0.2"}
     ]
   }
+
+L2 file:
+  {
+    "vlans": [{"id":100,"name":"pxe"},{"id":200,"name":"workload"}],
+    "devices": [{"id":"leaf-1","host":"10.20.0.2","ports":[
+      {"name":"Ethernet1","mode":"access","vlan":100},
+      {"name":"Ethernet2","mode":"trunk","vlans":[100,200]}
+    ]}]
+  }
+The L2 section is merged into the existing iBGP desired config; it never overwrites it.
 
 SSH credentials are never read from the topology file. Use:
   SWITCH_SSH_USERNAME, SWITCH_SSH_PASSWORD, SWITCH_SSH_KNOWN_HOSTS,
@@ -274,8 +288,18 @@ func runApply(args []string) error {
 	for _, d := range topo.Devices {
 		byID[d.ID] = d
 	}
-	ids := make([]string, 0, len(result.Configs))
-	for id := range result.Configs {
+	outcomes, failed := applySwitchConfigs(result.Configs, byID, store, *dryRun, *verify, *rollback)
+	encoded, _ := json.MarshalIndent(outcomes, "", "  ")
+	fmt.Println(string(encoded))
+	if failed {
+		return fmt.Errorf("one or more switches failed")
+	}
+	return nil
+}
+
+func applySwitchConfigs(configs map[string]string, byID map[string]topologyDevice, store *fabriccfg.Store, dryRun, verify, rollback bool) ([]applyOutcome, bool) {
+	ids := make([]string, 0, len(configs))
+	for id := range configs {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -284,14 +308,14 @@ func runApply(args []string) error {
 	for _, id := range ids {
 		d, ok := byID[id]
 		if !ok {
-			return fmt.Errorf("generated config for unknown device %s", id)
+			continue
 		}
 		target := resolveTarget(d)
-		cfg := result.Configs[id]
 		outcome := applyOutcome{DeviceID: id}
 		previous := ""
-		if *rollback && !*dryRun {
+		if rollback && !dryRun {
 			readCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			var err error
 			previous, err = fabricexec.ReadRunningConfig(readCtx, target)
 			cancel()
 			if err != nil {
@@ -304,10 +328,10 @@ func runApply(args []string) error {
 		}
 		applyCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		var res fabricexec.SwitchApplyResult
-		if *dryRun || !*verify {
-			res = fabricexec.ApplyConfig(applyCtx, target, cfg, *dryRun)
+		if dryRun || !verify {
+			res = fabricexec.ApplyConfig(applyCtx, target, configs[id], dryRun)
 		} else {
-			res = fabricexec.ApplyAndVerify(applyCtx, target, cfg, false)
+			res = fabricexec.ApplyAndVerify(applyCtx, target, configs[id], false)
 		}
 		cancel()
 		outcome.Status = res.Status
@@ -315,7 +339,7 @@ func runApply(args []string) error {
 		outcome.Output = res.Output
 		if res.Status != "APPLIED" && res.Status != "VERIFIED" && res.Status != "DRY_RUN" {
 			failed = true
-			if *rollback && !*dryRun && previous != "" {
+			if rollback && !dryRun && previous != "" {
 				rbCtx, rbCancel := context.WithTimeout(context.Background(), 60*time.Second)
 				rbStatus, rbErr := fabricexec.RollbackConfig(rbCtx, target, previous)
 				rbCancel()
@@ -331,12 +355,148 @@ func runApply(args []string) error {
 		_ = store.UpdateStatus(id, outcome.Status, outcome.Error)
 		outcomes = append(outcomes, outcome)
 	}
-	encoded, _ := json.MarshalIndent(outcomes, "", "  ")
-	fmt.Println(string(encoded))
-	if failed {
-		return fmt.Errorf("one or more switches failed")
+	return outcomes, failed
+}
+
+type l2Device struct {
+	ID          string          `json:"id"`
+	Host        string          `json:"host,omitempty"`
+	Port        int             `json:"port,omitempty"`
+	Vendor      string          `json:"vendor,omitempty"`
+	Username    string          `json:"username,omitempty"`
+	HostKeyFile string          `json:"host_key_file,omitempty"`
+	Ports       []fabric.L2Port `json:"ports"`
+}
+
+type l2File struct {
+	VLANS   []fabric.L2VLAN `json:"vlans,omitempty"`
+	Devices []l2Device      `json:"devices"`
+}
+
+func loadL2(path string) (*l2File, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("-f l2.json is required")
 	}
-	return nil
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read L2 topology: %w", err)
+	}
+	var file l2File
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, fmt.Errorf("decode L2 topology: %w", err)
+	}
+	return &file, nil
+}
+
+func renderL2File(file *l2File) (*fabric.L2FabricResult, error) {
+	devices := make([]fabric.L2Device, 0, len(file.Devices))
+	for _, d := range file.Devices {
+		devices = append(devices, fabric.L2Device{ID: d.ID, Ports: d.Ports})
+	}
+	return fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: file.VLANS, Devices: devices})
+}
+
+func runL2(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("l2 requires render|apply")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("l2", flag.ExitOnError)
+	filePath := fs.String("f", "", "L2 topology JSON file")
+	out := fs.String("out", "", "write one <device>.l2.cfg per switch into this directory")
+	asJSON := fs.Bool("json", false, "print the render result as JSON")
+	dryRun := fs.Bool("dry-run", false, "render and show commands without connecting")
+	noSave := fs.Bool("no-save", false, "do not update the desired-state store")
+	verify := fs.Bool("verify", true, "read running-config after apply")
+	rollback := fs.Bool("rollback", true, "restore the pre-change config when apply or verify fails")
+	storePath := fs.String("store", "", "desired-state JSON path when no PostgreSQL URL is configured")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	file, err := loadL2(*filePath)
+	if err != nil {
+		return err
+	}
+	result, err := renderL2File(file)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "render":
+		if *out != "" {
+			if err := os.MkdirAll(*out, 0o755); err != nil {
+				return err
+			}
+			ids := make([]string, 0, len(result.Configs))
+			for id := range result.Configs {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			for _, id := range ids {
+				path := filepath.Join(*out, id+".l2.cfg")
+				if err := os.WriteFile(path, []byte(result.Configs[id]), 0o600); err != nil {
+					return err
+				}
+				fmt.Printf("wrote %s\n", path)
+			}
+		}
+		if *asJSON {
+			encoded, _ := json.MarshalIndent(result, "", "  ")
+			fmt.Println(string(encoded))
+		} else if *out == "" {
+			for _, id := range sortedConfigIDs(result.Configs) {
+				fmt.Printf("--- %s ---\n%s\n", id, result.Configs[id])
+			}
+		}
+		return nil
+	case "apply":
+		store, err := openStore(*storePath)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		byID := map[string]topologyDevice{}
+		for _, d := range file.Devices {
+			byID[d.ID] = topologyDevice{
+				ID: d.ID, Host: d.Host, Port: d.Port, Vendor: d.Vendor,
+				Username: d.Username, HostKeyFile: d.HostKeyFile,
+			}
+		}
+		if !*noSave {
+			existing := map[string]string{}
+			if records, err := store.List(); err == nil {
+				for _, record := range records {
+					existing[record.DeviceID] = record.Config
+				}
+			}
+			for id, l2Config := range result.Configs {
+				d := byID[id]
+				merged := fabric.MergeL2Section(existing[id], l2Config)
+				if _, err := store.Save(desiredRecord(d, merged)); err != nil {
+					return fmt.Errorf("save L2 desired config for %s: %w", id, err)
+				}
+			}
+			fmt.Fprintln(os.Stderr, "L2 desired state saved (iBGP sections preserved)")
+		}
+		outcomes, failed := applySwitchConfigs(result.Configs, byID, store, *dryRun, *verify, *rollback)
+		encoded, _ := json.MarshalIndent(outcomes, "", "  ")
+		fmt.Println(string(encoded))
+		if failed {
+			return fmt.Errorf("one or more switches failed")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown l2 subcommand %q", sub)
+	}
+}
+
+func sortedConfigIDs(configs map[string]string) []string {
+	ids := make([]string, 0, len(configs))
+	for id := range configs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func runDesired(args []string) error {

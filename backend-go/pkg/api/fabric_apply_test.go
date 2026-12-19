@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -84,5 +85,46 @@ func TestLeaseHeartbeatCancelsAfterLeaseLoss(t *testing.T) {
 	case <-leaseCtx.Done():
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("heartbeat did not cancel the operation after losing its lease")
+	}
+}
+
+func TestFabricL2RenderAndDryRunApplyPersistsMergedDesired(t *testing.T) {
+	srv := newTestServer()
+	body := map[string]interface{}{
+		"vlans": []map[string]interface{}{{"id": 100, "name": "pxe"}, {"id": 200, "name": "workload"}},
+		"devices": []map[string]interface{}{
+			{"id": "leaf-1", "host": "127.0.0.1", "vendor": "arista", "ports": []map[string]interface{}{
+				{"name": "Ethernet1", "mode": "access", "vlan": 100},
+				{"name": "Ethernet2", "mode": "trunk", "vlans": []int{100, 200}},
+			}},
+		},
+		"dry_run": true,
+	}
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/l2/apply", "usr_elena_admin", body)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("l2 apply status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Configs map[string]string `json:"configs"`
+			VLANS   []int             `json:"vlans"`
+		} `json:"data"`
+		Failed int `json:"failed"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Failed != 0 {
+		t.Fatalf("dry-run reported %d failures: %s", payload.Failed, rr.Body.String())
+	}
+	if !strings.Contains(payload.Data.Configs["leaf-1"], "switchport trunk allowed vlan 100,200") {
+		t.Fatalf("missing trunk config: %s", payload.Data.Configs["leaf-1"])
+	}
+	records, err := srv.FabricConfigs.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !strings.Contains(records[0].Config, "! nova:l2 begin") {
+		t.Fatalf("L2 desired state was not persisted: %+v", records)
 	}
 }

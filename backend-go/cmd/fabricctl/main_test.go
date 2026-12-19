@@ -53,3 +53,56 @@ func TestApplyDryRunStoresDesiredStateWithoutCredentials(t *testing.T) {
 		t.Fatalf("desired state was not persisted:\n%s", records)
 	}
 }
+
+func writeL2(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "l2.json")
+	if err := os.WriteFile(path, []byte(`{
+		"vlans": [{"id":100,"name":"pxe"},{"id":200,"name":"workload"}],
+		"devices": [
+			{"id":"leaf-1","host":"127.0.0.1","vendor":"arista","ports":[
+				{"name":"Ethernet1","mode":"access","vlan":100},
+				{"name":"Ethernet2","mode":"trunk","vlans":[100,200]}
+			]}
+		]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestL2RenderWritesAccessAndTrunkConfig(t *testing.T) {
+	l2 := writeL2(t)
+	out := filepath.Join(t.TempDir(), "l2")
+	if err := runL2([]string{"render", "-f", l2, "-out", out}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "leaf-1.l2.cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "switchport access vlan 100") || !strings.Contains(text, "switchport trunk allowed vlan 100,200") {
+		t.Fatalf("L2 config missing access/trunk:\n%s", text)
+	}
+}
+
+func TestL2ApplyDryRunMergesWithExistingIBGP(t *testing.T) {
+	topo := writeTopology(t)
+	l2 := writeL2(t)
+	storePath := filepath.Join(t.TempDir(), "desired.json")
+	if err := runApply([]string{"-f", topo, "--dry-run", "--store", storePath}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runL2([]string{"apply", "-f", l2, "--dry-run", "--store", storePath}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(records)
+	if !strings.Contains(text, "router bgp 65000") || !strings.Contains(text, "! nova:l2 begin") {
+		t.Fatalf("L2 apply did not preserve iBGP and add L2 section:\n%s", text)
+	}
+}
