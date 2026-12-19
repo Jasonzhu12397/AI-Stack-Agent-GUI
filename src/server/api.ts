@@ -2182,6 +2182,7 @@ apiRouter.post('/auth/wechat/login', async (req: Request, res: Response) => {
       expires_at: result.expires_at,
       user: result.user,
       principal: result.principal,
+      openid,
     },
   });
 });

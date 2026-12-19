@@ -11,6 +11,16 @@
     </view>
   </view>
 
+  <view class="card">
+    <view class="title">任务通知</view>
+    <text class="label">微信订阅消息模板 ID</text>
+    <input class="input" value="{{templateId}}" bindinput="onTemplateId" placeholder="在微信公众平台创建模板后填入" />
+    <button class="button-secondary" bindtap="saveTemplateId">保存模板 ID</button>
+    <button class="button-primary" bindtap="subscribeNotifications">授权订阅任务通知</button>
+    <view wx:if="{{subscribeStatus}}" class="subtitle" style="margin-top:8rpx">{{subscribeStatus}}</view>
+    <view wx:if="{{openid}}" class="subtitle" style="margin-top:8rpx" bindtap="copyOpenid">OpenID：{{openid}}（点击复制）</view>
+  </view>
+
   <view class="card" wx:if="{{principal}}">
     <view class="title">当前账号</view>
     <view class="subtitle">{{principal.actor_name}} · {{principal.role}}</view>

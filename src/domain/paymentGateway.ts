@@ -80,6 +80,7 @@ export interface PaymentOrderRecord {
   pay_url: string;
   created_at: string;
   paid_at?: string;
+  closed_at?: string;
   updated_at: string;
   refunds: PaymentRefundRecord[];
 }
@@ -819,7 +820,7 @@ export class PaymentGatewayService {
   public createSandboxSignedWebhook(
     principal: Principal,
     providerId: PaymentProviderId,
-    payload: { out_trade_no: string; trade_status?: string; nonce?: string; timestamp?: number },
+    payload: { out_trade_no: string; trade_status?: string; nonce?: string; timestamp?: number; total_amount?: string; amount_cents?: number; currency?: string },
   ):
     | { ok: true; payload: Record<string, any>; signature: string }
     | { ok: false; status: number; code: string; message: string } {
@@ -845,6 +846,9 @@ export class PaymentGatewayService {
       nonce: payload.nonce || crypto.randomBytes(8).toString('hex'),
       timestamp: payload.timestamp || Math.floor(Date.now() / 1000),
       tenant_id: principal.tenant_id,
+      ...(payload.total_amount !== undefined ? { total_amount: payload.total_amount } : {}),
+      ...(payload.amount_cents !== undefined ? { amount_cents: payload.amount_cents } : {}),
+      ...(payload.currency !== undefined ? { currency: payload.currency } : {}),
     };
     const keyInfo = this.resolveWebhookHmacKey(providerId)!;
     const signature = crypto
@@ -860,7 +864,7 @@ export class PaymentGatewayService {
     payload: Record<string, any>,
     signatureHeader?: string,
   ):
-    | { ok: true; verified: true; order?: PaymentOrderRecord; status: string }
+    | { ok: true; verified: true; order?: PaymentOrderRecord; status: string; idempotent?: boolean }
     | { ok: false; status: number; code: string; message: string } {
     const cfg = this.configs.get(providerId);
     if (!cfg) {
@@ -916,39 +920,101 @@ export class PaymentGatewayService {
       }
     }
 
-    if (payload?.nonce) {
-      const nonceKey = `${providerId}:${String(payload.nonce)}`;
-      if (this.processedWebhookNonces.has(nonceKey)) {
+    const nonceKey = payload?.nonce ? `${providerId}:${String(payload.nonce)}` : null;
+    if (nonceKey && this.processedWebhookNonces.has(nonceKey)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'WEBHOOK_REPLAY_DETECTED',
+        message: 'Duplicate webhook nonce rejected by replay guard.',
+      };
+    }
+
+    const outTradeNo = String(payload?.out_trade_no || '').trim();
+    const tenantId = String(payload?.tenant_id || 'tenant_acme_corp').trim();
+    if (!outTradeNo) {
+      return { ok: false, status: 400, code: 'WEBHOOK_OUT_TRADE_NO_REQUIRED', message: 'out_trade_no is required.' };
+    }
+    const order = this.orders.get(`${tenantId}:${outTradeNo}`);
+    if (!order) {
+      return { ok: false, status: 404, code: 'WEBHOOK_ORDER_NOT_FOUND', message: `No order '${outTradeNo}' exists in tenant '${tenantId}'.` };
+    }
+    if (order.provider_id !== providerId) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'WEBHOOK_PROVIDER_MISMATCH',
+        message: `Order '${outTradeNo}' belongs to '${order.provider_id}', not '${providerId}'.`,
+      };
+    }
+
+    const declaredCurrency = payload?.currency ? String(payload.currency).toUpperCase() : null;
+    if (declaredCurrency && declaredCurrency !== order.currency.toUpperCase()) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'WEBHOOK_CURRENCY_MISMATCH',
+        message: `Webhook currency '${declaredCurrency}' does not match order currency '${order.currency}'.`,
+      };
+    }
+    let declaredCents: number | null = null;
+    if (payload?.amount_cents !== undefined) {
+      declaredCents = Math.round(Number(payload.amount_cents));
+    } else if (payload?.total_amount !== undefined) {
+      declaredCents = Math.round(Number(payload.total_amount) * 100);
+    }
+    if (declaredCents !== null && (!Number.isFinite(declaredCents) || declaredCents !== order.amount_cents)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'WEBHOOK_AMOUNT_MISMATCH',
+        message: `Webhook amount does not match order amount (${order.total_amount} ${order.currency}).`,
+      };
+    }
+
+    const nextStatus = String(payload?.trade_status || 'TRADE_SUCCESS').toUpperCase();
+    if (order.status === 'TRADE_CLOSED' && nextStatus === 'TRADE_SUCCESS') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'WEBHOOK_ORDER_STATE_CONFLICT',
+        message: 'A closed order cannot transition back to TRADE_SUCCESS.',
+      };
+    }
+    const now = new Date().toISOString();
+    let idempotent = false;
+    order.notify_verified = true;
+    if (nextStatus === 'TRADE_SUCCESS') {
+      if (order.status === 'TRADE_SUCCESS') {
+        idempotent = true;
+      } else if (order.status === 'WAIT_BUYER_PAY') {
+        order.status = 'TRADE_SUCCESS';
+        order.paid_at = now;
+      } else {
         return {
           ok: false,
           status: 409,
-          code: 'WEBHOOK_REPLAY_DETECTED',
-          message: 'Duplicate webhook nonce rejected by replay guard.',
+          code: 'WEBHOOK_ORDER_STATE_CONFLICT',
+          message: `Cannot settle order in state '${order.status}'.`,
         };
       }
+    } else if (nextStatus === 'TRADE_CLOSED') {
+      if (order.status === 'WAIT_BUYER_PAY') {
+        order.status = 'TRADE_CLOSED';
+        order.closed_at = now;
+      } else {
+        idempotent = order.status === 'TRADE_CLOSED';
+      }
+    }
+    order.updated_at = now;
+    if (nonceKey) {
       this.processedWebhookNonces.add(nonceKey);
       if (this.processedWebhookNonces.size > 2000) {
         this.processedWebhookNonces.clear();
       }
     }
-
-    const outTradeNo = String(payload?.out_trade_no || '').trim();
-    const tenantId = String(payload?.tenant_id || 'tenant_acme_corp').trim();
-    const order = this.orders.get(`${tenantId}:${outTradeNo}`);
-    if (order) {
-      const now = new Date().toISOString();
-      order.notify_verified = true;
-      if (order.status === 'WAIT_BUYER_PAY' && (payload.trade_status === 'TRADE_SUCCESS' || !payload.trade_status)) {
-        order.status = 'TRADE_SUCCESS';
-        order.paid_at = now;
-      }
-      order.updated_at = now;
-      this.saveToDisk();
-      return { ok: true, verified: true, order, status: order.status };
-    }
     this.saveToDisk();
-
-    return { ok: true, verified: true, status: 'VERIFIED_NO_MATCHING_ORDER' };
+    return { ok: true, verified: true, order, status: order.status, idempotent };
   }
 
   public reconcile(principal: Principal, providerId?: PaymentProviderId): PaymentReconciliationReport {

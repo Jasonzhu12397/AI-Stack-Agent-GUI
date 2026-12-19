@@ -371,3 +371,81 @@ test('PaymentGatewayService enforces plan_hash bounded multi-partial refunds, we
   assert.equal(rec.pending_orders, 1);
   assert.equal(rec.status, 'MATCHED');
 });
+
+test('payment webhook validates provider, amount, order existence and settlement idempotency', () => {
+  const svc = new PaymentGatewayService();
+  const order = svc.createOrder(APP_DEV, {
+    provider_id: 'alipay',
+    out_trade_no: 'ORD_WH_STRICT_001',
+    total_amount: '88.00',
+    currency: 'CNY',
+    subject: 'Strict webhook test',
+    auto_settle: false,
+  });
+  assert.equal(order.ok, true);
+
+  const unknown = svc.createSandboxSignedWebhook(APP_DEV, 'alipay', {
+    out_trade_no: 'ORD_DOES_NOT_EXIST',
+    trade_status: 'TRADE_SUCCESS',
+  });
+  assert.equal(unknown.ok, true);
+  if (unknown.ok) {
+    const res = svc.verifyAndProcessWebhook('alipay', unknown.payload, unknown.signature);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, 'WEBHOOK_ORDER_NOT_FOUND');
+  }
+
+  const wrongAmount = svc.createSandboxSignedWebhook(APP_DEV, 'alipay', {
+    out_trade_no: 'ORD_WH_STRICT_001',
+    trade_status: 'TRADE_SUCCESS',
+    total_amount: '87.99',
+  });
+  assert.equal(wrongAmount.ok, true);
+  if (wrongAmount.ok) {
+    const res = svc.verifyAndProcessWebhook('alipay', wrongAmount.payload, wrongAmount.signature);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, 'WEBHOOK_AMOUNT_MISMATCH');
+  }
+
+  const wrongProvider = svc.createSandboxSignedWebhook(APP_DEV, 'wechat_pay', {
+    out_trade_no: 'ORD_WH_STRICT_001',
+    trade_status: 'TRADE_SUCCESS',
+  });
+  assert.equal(wrongProvider.ok, true);
+  if (wrongProvider.ok) {
+    const res = svc.verifyAndProcessWebhook('wechat_pay', wrongProvider.payload, wrongProvider.signature);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, 'WEBHOOK_PROVIDER_MISMATCH');
+  }
+
+  const first = svc.createSandboxSignedWebhook(APP_DEV, 'alipay', {
+    out_trade_no: 'ORD_WH_STRICT_001',
+    trade_status: 'TRADE_SUCCESS',
+    total_amount: '88.00',
+    currency: 'CNY',
+  });
+  assert.equal(first.ok, true);
+  if (!first.ok) throw new Error('expected signed');
+  const settled = svc.verifyAndProcessWebhook('alipay', first.payload, first.signature);
+  assert.equal(settled.ok, true);
+  if (settled.ok) {
+    assert.equal(settled.status, 'TRADE_SUCCESS');
+    assert.equal(settled.idempotent, false);
+  }
+  const paidAt = settled.ok ? settled.order?.paid_at : undefined;
+
+  const second = svc.createSandboxSignedWebhook(APP_DEV, 'alipay', {
+    out_trade_no: 'ORD_WH_STRICT_001',
+    trade_status: 'TRADE_SUCCESS',
+    total_amount: '88.00',
+  });
+  assert.equal(second.ok, true);
+  if (second.ok) {
+    const res = svc.verifyAndProcessWebhook('alipay', second.payload, second.signature);
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.idempotent, true);
+      assert.equal(res.order?.paid_at, paidAt);
+    }
+  }
+});
