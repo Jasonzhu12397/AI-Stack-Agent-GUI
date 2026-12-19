@@ -8,6 +8,7 @@ import { Composer, DraftAttachment } from './components/chat/Composer';
 import { ModelGatewayDialog } from './components/chat/ModelGatewayDialog';
 import { TaskDetailsDrawer } from './components/chat/TaskDetailsDrawer';
 import { shouldShowExecutionCard } from './components/chat/ExecutionCard';
+import { canAccessInfrastructureSurface } from './domain/accessControl';
 import { SkillItem } from './components/chat/SkillPicker';
 import { WorkspaceControlPlaneView } from './components/WorkspaceControlPlaneView';
 import { SchedulesView } from './components/SchedulesView';
@@ -155,6 +156,20 @@ function AppContent() {
   const [requestedCapSubTab, setRequestedCapSubTab] = useState<'catalog' | 'external_ai' | 'oauth' | 'maps' | 'weather' | 'domestic' | 'mcp' | null>(null);
   const [authUser, setAuthUser] = useState<AuthenticatedUserProfile | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const canAccessControlPlane = canAccessInfrastructureSurface({
+    authenticated: Boolean(authUser),
+    role: authUser?.role || currentPrincipal?.role,
+  });
+
+  useEffect(() => {
+    if (!canAccessControlPlane) {
+      if (activeSection === 'workspace') {
+        setActiveSection('chat');
+        navigateBrowser('chat');
+      }
+      setModelGatewayOpen(false);
+    }
+  }, [canAccessControlPlane, activeSection]);
 
   // Streaming & Task Drawer State
   const [activeChatRunId, setActiveChatRunId] = useState<string | null>(null);
@@ -1436,7 +1451,7 @@ function AppContent() {
             </div>
           )}
 
-          {activeSection === 'workspace' && (
+          {activeSection === 'workspace' && canAccessControlPlane && (
             <WorkspaceControlPlaneView
               activeSubtab={activeWorkspaceSubtab}
               onSelectSubtab={(tab) => {

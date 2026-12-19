@@ -29,6 +29,7 @@ import { ConversationRecord, PersonalAgentProfile } from '../../contracts/chat';
 import { Principal, ProjectInfo } from '../../contracts/types';
 import { AuthenticatedUserProfile } from '../AuthModal';
 import { ConversationList } from './ConversationList';
+import { canAccessInfrastructureSurface } from '../../domain/accessControl';
 
 export type WorkspaceSection =
   | 'chat'
@@ -101,6 +102,11 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
   const [showMore, setShowMore] = useState(false);
   const [showPrincipals, setShowPrincipals] = useState(false);
   const isZh = language === 'zh';
+  const isAuthenticated = Boolean(authUser);
+  const isOpsAdmin = canAccessInfrastructureSurface({
+    authenticated: isAuthenticated,
+    role: authUser?.role || currentPrincipal?.role,
+  });
 
   const navContent = (
     <aside className="w-[268px] shrink-0 h-full bg-white border-r border-slate-200 flex flex-col select-none">
@@ -194,17 +200,19 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
           <span>{isZh ? '个人代理与记忆' : 'Personal Agent'}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenModelGateway();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-        >
-          <KeyRound className="w-4 h-4 shrink-0 text-indigo-600" />
-          <span>{isZh ? '模型网关 · API Key' : 'Model Gateway · API Key'}</span>
-        </button>
+        {isOpsAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenModelGateway();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <KeyRound className="w-4 h-4 shrink-0 text-indigo-600" />
+            <span>{isZh ? '模型网关 · API Key' : 'Model Gateway · API Key'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -270,21 +278,23 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
           <span>{isZh ? '量子计算 AI Agent' : 'Quantum AI Agent'}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onSelectSection('workspace', 'metal3');
-            onCloseMobile();
-          }}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-            activeSection === 'workspace' && activeWorkspaceSubtab === 'metal3'
-              ? 'bg-blue-50 text-[#1D4ED8] font-semibold'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-          }`}
-        >
-          <Server className={`w-4 h-4 shrink-0 ${activeSection === 'workspace' && activeWorkspaceSubtab === 'metal3' ? 'text-[#2563EB]' : 'text-slate-500'}`} />
-          <span>{isZh ? 'Metal3 裸金属运维' : 'Metal3 Fleet'}</span>
-        </button>
+        {isOpsAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSection('workspace', 'metal3');
+              onCloseMobile();
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              activeSection === 'workspace' && activeWorkspaceSubtab === 'metal3'
+                ? 'bg-blue-50 text-[#1D4ED8] font-semibold'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <Server className={`w-4 h-4 shrink-0 ${activeSection === 'workspace' && activeWorkspaceSubtab === 'metal3' ? 'text-[#2563EB]' : 'text-slate-500'}`} />
+            <span>{isZh ? 'Metal3 裸金属运维' : 'Metal3 Fleet'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -303,6 +313,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
         </button>
 
         {/* Control Plane & Engineering Sub-views */}
+        {isOpsAdmin && (
         <div>
           <button
             type="button"
@@ -351,6 +362,7 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
             </div>
           )}
         </div>
+        )}
       </nav>
 
       {/* Project Filter + Recent Agent Sessions */}
