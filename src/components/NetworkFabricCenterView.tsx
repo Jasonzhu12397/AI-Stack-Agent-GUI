@@ -80,6 +80,10 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [l2ApplyResults, setL2ApplyResults] = useState<any[]>([]);
   const [l2Error, setL2Error] = useState('');
   const [l2Applying, setL2Applying] = useState(false);
+  const [desiredRecords, setDesiredRecords] = useState<any[]>([]);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconcileResults, setReconcileResults] = useState<any[]>([]);
+  const [reconcileError, setReconcileError] = useState('');
 
   const safeJsonFetch = async (url: string, options?: RequestInit) => {
     try {
@@ -105,6 +109,13 @@ export const NetworkFabricCenterView: React.FC = () => {
     }
   };
 
+  const loadDesired = async () => {
+    const res = await safeJsonFetch('/api/v1/metal3/fabric/desired-configs');
+    if (!res.ok) throw new Error(res?.error?.message || res?.error || `HTTP ${res.status}`);
+    const records = Array.isArray(res.data) ? res.data : (res.data?.records || []);
+    setDesiredRecords(records);
+  };
+
   const load = async () => {
     setLoading(true);
     setError('');
@@ -112,10 +123,34 @@ export const NetworkFabricCenterView: React.FC = () => {
       const res = await safeJsonFetch('/api/v1/metal3/fabric/constants');
       if (!res.ok) throw new Error(res?.error?.message || res?.error || `HTTP ${res.status}`);
       setConstants(res.data);
+      await loadDesired();
     } catch (e: any) {
       setError(e?.message || String(e));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const reconcileFabric = async () => {
+    setReconciling(true);
+    setReconcileError('');
+    setReconcileResults([]);
+    try {
+      const res = await safeJsonFetch('/api/v1/metal3/fabric/reconcile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (Array.isArray(res.data)) setReconcileResults(res.data);
+      await loadDesired();
+      const failed = Number(res.failed || 0);
+      if (!res.ok || failed > 0) {
+        throw new Error(res?.error?.message || res?.error || `${failed} device(s) failed to reconcile`);
+      }
+    } catch (e: any) {
+      setReconcileError(e?.message || String(e));
+    } finally {
+      setReconciling(false);
     }
   };
 
@@ -178,6 +213,7 @@ export const NetworkFabricCenterView: React.FC = () => {
       });
       if (res.data) setL2Result(res.data);
       if (Array.isArray(res.apply_results)) setL2ApplyResults(res.apply_results);
+      if (res.ok) await loadDesired();
       const failed = Number(res.failed || 0);
       if (!res.ok || failed > 0) {
         throw new Error(res?.error?.message || res?.error || `${failed} switch(es) failed to apply L2`);
@@ -441,6 +477,54 @@ export const NetworkFabricCenterView: React.FC = () => {
               )}
             </div>
           </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {zh ? '期望配置与主动对账' : 'Desired state and active reconciliation'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                {zh
+                  ? '数据库中的期望配置是唯一事实源；交换机实际配置不一致时，对账会重新下发期望配置并回读确认。'
+                  : 'The desired config in the database is the source of truth; when the switch drifts, reconciliation re-pushes and re-verifies it.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void reconcileFabric()}
+              disabled={reconciling}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2563EB] bg-white px-3 py-1.5 text-xs font-medium text-[#2563EB] disabled:opacity-60"
+            >
+              {reconciling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              {zh ? '立即对账' : 'Reconcile now'}
+            </button>
+          </div>
+          <div className="mt-3 space-y-1">
+            {desiredRecords.length === 0 && (
+              <div className="text-[11px] text-slate-500">{zh ? '暂无期望配置。' : 'No desired configs yet.'}</div>
+            )}
+            {desiredRecords.map((record) => (
+              <div key={record.device_id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1 text-[11px]">
+                <span className="font-mono text-slate-700">{record.device_id}</span>
+                <span className="text-slate-500">{record.last_reconcile_status || 'NOT_RECONCILED'}{record.last_reconciled_at ? ` @ ${record.last_reconciled_at}` : ''}</span>
+              </div>
+            ))}
+          </div>
+          {reconcileResults.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {reconcileResults.map((item) => (
+                <div key={`${item.device_id}-${item.status}`} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1 text-[11px]">
+                  <span className="font-mono text-slate-700">{item.device_id}</span>
+                  <span className={item.status === 'IN_SYNC' || item.status === 'SYNCED' ? 'text-emerald-600' : item.status === 'DRIFT_DETECTED' || item.status === 'LEASE_HELD' ? 'text-amber-600' : 'text-red-600'}>
+                    {item.status}{item.error ? `: ${item.error}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {reconcileError && <div className="mt-2 text-[11px] text-red-600">{reconcileError}</div>}
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
