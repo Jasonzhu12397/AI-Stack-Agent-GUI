@@ -52,6 +52,10 @@ interface WorkspaceControlPlaneViewProps {
   onRunAgent: (id: string, inputQuery: string) => Promise<any>;
   onCreateAgent: (name: string, description: string) => Promise<AgentDefinition | null>;
   onDeleteAgent?: (id: string) => Promise<void>;
+  onListAgentMemory?: (id: string) => Promise<any[]>;
+  onCreateAgentMemory?: (id: string, payload: { kind: string; content: string; tags?: string[]; importance?: number }) => Promise<any>;
+  onDeleteAgentMemory?: (id: string, memoryId: string) => Promise<void>;
+  onConsolidateAgentMemory?: (id: string) => Promise<any>;
   onCreateWorkflow?: (payload: { name: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
   onUpdateWorkflow?: (id: string, payload: { name?: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
   onDeleteWorkflow?: (id: string) => Promise<void>;
@@ -90,6 +94,10 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
   onRunAgent,
   onCreateAgent,
   onDeleteAgent,
+  onListAgentMemory,
+  onCreateAgentMemory,
+  onDeleteAgentMemory,
+  onConsolidateAgentMemory,
   onCreateWorkflow,
   onUpdateWorkflow,
   onDeleteWorkflow,
@@ -169,6 +177,10 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
               onRunAgent={onRunAgent}
               onCreateAgent={onCreateAgent}
               onDeleteAgent={onDeleteAgent}
+              onListAgentMemory={onListAgentMemory}
+              onCreateAgentMemory={onCreateAgentMemory}
+              onDeleteAgentMemory={onDeleteAgentMemory}
+              onConsolidateAgentMemory={onConsolidateAgentMemory}
               latestRun={latestRun}
             />
           )}

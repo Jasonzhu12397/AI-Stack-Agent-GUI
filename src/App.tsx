@@ -1046,6 +1046,26 @@ function AppContent() {
     await fetchAllPlatformData();
   };
 
+  const handleListAgentMemory = async (id: string): Promise<any[]> => {
+    const res = await apiFetch<{ entries?: any[] }>(`/agents/${encodeURIComponent(id)}/memory`);
+    return Array.isArray(res.entries) ? res.entries : [];
+  };
+
+  const handleCreateAgentMemory = async (
+    id: string,
+    payload: { kind: string; content: string; tags?: string[]; importance?: number },
+  ) => {
+    return apiFetch(`/agents/${encodeURIComponent(id)}/memory`, { method: 'POST', body: payload });
+  };
+
+  const handleDeleteAgentMemory = async (id: string, memoryId: string) => {
+    await apiFetch(`/agents/${encodeURIComponent(id)}/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE' });
+  };
+
+  const handleConsolidateAgentMemory = async (id: string) => {
+    return apiFetch(`/agents/${encodeURIComponent(id)}/memory/consolidate`, { method: 'POST', body: {} });
+  };
+
   const handlePublishAgent = async (id: string) => {
     await apiFetch(`/agents/${encodeURIComponent(id)}/publish`, { method: 'POST' });
     await fetchAllPlatformData();
@@ -1432,6 +1452,10 @@ function AppContent() {
               onRunAgent={handleRunAgent}
               onCreateAgent={handleCreateAgent}
               onDeleteAgent={handleDeleteAgent}
+              onListAgentMemory={handleListAgentMemory}
+              onCreateAgentMemory={handleCreateAgentMemory}
+              onDeleteAgentMemory={handleDeleteAgentMemory}
+              onConsolidateAgentMemory={handleConsolidateAgentMemory}
               onCreateWorkflow={handleCreateWorkflow}
               onUpdateWorkflow={handleUpdateWorkflow}
               onDeleteWorkflow={handleDeleteWorkflow}
