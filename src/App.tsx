@@ -1073,6 +1073,13 @@ function AppContent() {
     });
   };
 
+  const handleRunAgentTeam = async (id: string, goal: string, assignments: any[]) => {
+    return apiFetch(`/agents/${encodeURIComponent(id)}/team-run`, {
+      method: 'POST',
+      body: { goal, assignments },
+    });
+  };
+
   const handlePublishAgent = async (id: string) => {
     await apiFetch(`/agents/${encodeURIComponent(id)}/publish`, { method: 'POST' });
     await fetchAllPlatformData();
@@ -1464,6 +1471,7 @@ function AppContent() {
               onDeleteAgentMemory={handleDeleteAgentMemory}
               onConsolidateAgentMemory={handleConsolidateAgentMemory}
               onRunAgentEvaluation={handleRunAgentEvaluation}
+              onRunAgentTeam={handleRunAgentTeam}
               onCreateWorkflow={handleCreateWorkflow}
               onUpdateWorkflow={handleUpdateWorkflow}
               onDeleteWorkflow={handleDeleteWorkflow}

@@ -57,6 +57,7 @@ interface WorkspaceControlPlaneViewProps {
   onDeleteAgentMemory?: (id: string, memoryId: string) => Promise<void>;
   onConsolidateAgentMemory?: (id: string) => Promise<any>;
   onRunAgentEvaluation?: (id: string, cases: any[]) => Promise<any>;
+  onRunAgentTeam?: (id: string, goal: string, assignments: any[]) => Promise<any>;
   onCreateWorkflow?: (payload: { name: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
   onUpdateWorkflow?: (id: string, payload: { name?: string; description?: string; nodes: any[]; edges: any[] }) => Promise<{ data: WorkflowDefinition; validation: any } | null>;
   onDeleteWorkflow?: (id: string) => Promise<void>;
@@ -100,6 +101,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
   onDeleteAgentMemory,
   onConsolidateAgentMemory,
   onRunAgentEvaluation,
+  onRunAgentTeam,
   onCreateWorkflow,
   onUpdateWorkflow,
   onDeleteWorkflow,
@@ -184,6 +186,7 @@ export const WorkspaceControlPlaneView: React.FC<WorkspaceControlPlaneViewProps>
               onDeleteAgentMemory={onDeleteAgentMemory}
               onConsolidateAgentMemory={onConsolidateAgentMemory}
               onRunAgentEvaluation={onRunAgentEvaluation}
+              onRunAgentTeam={onRunAgentTeam}
               latestRun={latestRun}
             />
           )}

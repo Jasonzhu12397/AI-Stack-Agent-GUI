@@ -36,6 +36,7 @@ interface AgentStudioViewProps {
   onDeleteAgentMemory?: (id: string, memoryId: string) => Promise<void>;
   onConsolidateAgentMemory?: (id: string) => Promise<any>;
   onRunAgentEvaluation?: (id: string, cases: any[]) => Promise<any>;
+  onRunAgentTeam?: (id: string, goal: string, assignments: any[]) => Promise<any>;
   latestRun: Run | null;
 }
 
@@ -55,6 +56,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onDeleteAgentMemory,
   onConsolidateAgentMemory,
   onRunAgentEvaluation,
+  onRunAgentTeam,
   latestRun,
 }) => {
   const { t, language } = useLanguage();
@@ -106,6 +108,19 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [evalResult, setEvalResult] = useState<any>(null);
   const [evalBusy, setEvalBusy] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
+  const [teamGoal, setTeamGoal] = useState('Inspect cluster health and report blocking risks.');
+  const [teamAssignmentsJson, setTeamAssignmentsJson] = useState(
+    JSON.stringify(
+      [
+        { assignment_id: 'inspect-network', member_agent_id: '', role: 'inspector', task: 'Check network fabric health.' },
+      ],
+      null,
+      2,
+    ),
+  );
+  const [teamResult, setTeamResult] = useState<any>(null);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (!agents.some((a) => a.id === selectedAgentId) && agents[0]?.id) {
@@ -933,6 +948,86 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 {evalResult.evaluation?.gate_reason && (
                   <div className="font-mono">{evalResult.evaluation.gate_reason}</div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Multi-agent team delegation */}
+          <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#00A971]" />
+                <h2 className="text-sm font-semibold text-slate-900">
+                  {isZh ? '多 Agent 协作' : 'Agent Team Delegation'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!agent || !onRunAgentTeam) return;
+                  setTeamBusy(true);
+                  setTeamError(null);
+                  setTeamResult(null);
+                  try {
+                    const assignments = JSON.parse(teamAssignmentsJson);
+                    if (!Array.isArray(assignments) || assignments.length === 0) {
+                      throw new Error(isZh ? '协作任务必须是非空数组' : 'assignments must be a non-empty array');
+                    }
+                    const normalized = assignments.map((item: any, index: number) => ({
+                      assignment_id: item.assignment_id || `assignment-${index + 1}`,
+                      agent_id: item.agent_id || item.member_agent_id,
+                      role: item.role || 'member',
+                      task: item.task,
+                      arguments: item.arguments,
+                    }));
+                    if (normalized.some((item: any) => !item.agent_id || !item.task)) {
+                      throw new Error(isZh ? '每个任务都必须提供 agent_id 和 task' : 'Each assignment needs agent_id and task');
+                    }
+                    const result = await onRunAgentTeam(agent.id, teamGoal, normalized);
+                    setTeamResult(result);
+                  } catch (err: any) {
+                    setTeamError(err?.message || (isZh ? '协作执行失败' : 'Team run failed'));
+                  } finally {
+                    setTeamBusy(false);
+                  }
+                }}
+                disabled={teamBusy || !onRunAgentTeam}
+                className="px-3 py-1.5 rounded-lg bg-[#00A971] hover:bg-[#009463] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {teamBusy ? '...' : isZh ? '执行协作' : 'Run Team'}
+              </button>
+            </div>
+
+            {teamError && (
+              <div className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {teamError}
+              </div>
+            )}
+
+            <input
+              value={teamGoal}
+              onChange={(e) => setTeamGoal(e.target.value)}
+              placeholder={isZh ? '主 Agent 总体目标' : 'Lead agent goal'}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#00A971]"
+            />
+            <textarea
+              rows={5}
+              value={teamAssignmentsJson}
+              onChange={(e) => setTeamAssignmentsJson(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-800 focus:outline-none focus:bg-white focus:border-[#00A971]"
+            />
+
+            {teamResult && (
+              <div className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-[11px] space-y-1">
+                <div className="font-mono font-semibold text-slate-800">
+                  {teamResult.status} · {teamResult.results?.length || 0} members
+                </div>
+                <div className="text-slate-600">{teamResult.summary}</div>
+                {(teamResult.results || []).map((member: any) => (
+                  <div key={member.assignment_id} className="font-mono text-slate-700">
+                    {member.assignment_id}: {member.status} {member.error ? `(${member.error})` : ''}
+                  </div>
+                ))}
               </div>
             )}
           </div>
