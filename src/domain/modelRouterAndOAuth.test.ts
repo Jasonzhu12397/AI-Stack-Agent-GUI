@@ -682,7 +682,7 @@ test('extractReadableApiError, getFallbackCandidateDecisions, and OpenAI transie
 
 import { shouldShowExecutionCard } from '../components/chat/ExecutionCard';
 
-test('shouldShowExecutionCard hides verbose execution box for pure general chat and keeps it for infra/tool runs', () => {
+test('chat never renders execution telemetry and only keeps high-risk confirmations', () => {
   const baseRun = {
     run_id: 'run_1',
     request_id: 'req_1',
@@ -701,8 +701,8 @@ test('shouldShowExecutionCard hides verbose execution box for pure general chat 
 
   assert.equal(shouldShowExecutionCard(baseRun), false);
   assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'External AI', execution_target: 'external-ai' }), false);
-  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'Target-Agent', execution_target: 'target-control-plane' }), true);
-  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'EPH-Agent', execution_target: 'eph-bootstrap' }), true);
+  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'Target-Agent', execution_target: 'target-control-plane' }), false);
+  assert.equal(shouldShowExecutionCard({ ...baseRun, agent_role: 'EPH-Agent', execution_target: 'eph-bootstrap' }), false);
   assert.equal(
     shouldShowExecutionCard({
       ...baseRun,
@@ -720,9 +720,24 @@ test('shouldShowExecutionCard hides verbose execution box for pure general chat 
         },
       ],
     }),
+    false,
+  );
+  assert.equal(
+    shouldShowExecutionCard({
+      ...baseRun,
+      confirmation: {
+        required: true,
+        confirmed: false,
+        plan_hash: 'sha256:test',
+        scope_summary: 'one host',
+        impact_summary: 'reboot',
+        rollback_strategy: 'restore',
+      },
+    } as any),
     true,
   );
 });
+
 
 test('PluginOAuthManager: GitHub PAT Server Token Vault RBAC, live verification, secret isolation, and 412 login secret check', async () => {
   const mgr = new PluginOAuthManager();
