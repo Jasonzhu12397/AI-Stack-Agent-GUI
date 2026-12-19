@@ -240,6 +240,26 @@ export interface ApprovalRecord {
   consumed_at?: string;
 }
 
+export interface AgentEvaluationRecord {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  tenant_id: string;
+  project_id: string;
+  version: string;
+  passed: boolean;
+  total: number;
+  passed_cases: number;
+  failed_cases: number;
+  pass_rate: number;
+  average_latency_ms: number;
+  gate_reason?: string;
+  cases: Array<Record<string, any>>;
+  created_at: string;
+  created_by: string;
+  trace_id: string;
+}
+
 export interface AuditEvent {
   id: string;
   trace_id: string;

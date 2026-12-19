@@ -3382,6 +3382,29 @@ apiRouter.post('/agents/:id/publish', (req: Request, res: Response) => {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   }
 
+  if (req.body?.require_evaluation_gate === true) {
+    const latest = Array.from(globalStore.evaluations.values())
+      .filter(e => e.agent_id === agent.id && e.tenant_id === principal.tenant_id && e.project_id === principal.active_project_id)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    if (!latest) {
+      return res.status(409).json({
+        error: {
+          code: 'EVALUATION_GATE_REQUIRED',
+          message: 'Publish requires a persisted passing evaluation for this agent.',
+        },
+      });
+    }
+    if (!latest.passed) {
+      return res.status(409).json({
+        error: {
+          code: 'EVALUATION_GATE_FAILED',
+          message: latest.gate_reason || 'Latest evaluation did not pass.',
+          evaluation_id: latest.id,
+        },
+      });
+    }
+  }
+
   const newVersionStr = `v${agent.published_versions.length + 1}.0.0`;
   const toolVersions: Record<string, string> = {};
   for (const tid of agent.current_draft.tool_whitelist) {
@@ -5222,6 +5245,26 @@ apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response
     });
   }
   const evaluation = summary as import('../domain/agentEvaluation').AgentEvalSummary;
+  const evaluationRecord = {
+    id: `eval_${crypto.randomBytes(6).toString('hex')}`,
+    agent_id: agent.id,
+    agent_name: agent.name,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    version: version.version,
+    passed: evaluation.passed,
+    total: evaluation.total,
+    passed_cases: evaluation.passed_cases,
+    failed_cases: evaluation.failed_cases,
+    pass_rate: evaluation.pass_rate,
+    average_latency_ms: evaluation.average_latency_ms,
+    gate_reason: evaluation.gate_reason,
+    cases: evaluation.cases,
+    created_at: new Date().toISOString(),
+    created_by: principal.actor_name,
+    trace_id: traceId,
+  };
+  globalStore.evaluations.set(evaluationRecord.id, evaluationRecord as any);
 
   globalStore.recordAudit({
     trace_id: traceId,
@@ -5239,6 +5282,7 @@ apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response
 
   res.status(evaluation.passed ? 200 : 422).json({
     success: evaluation.passed,
+    evaluation_id: evaluationRecord.id,
     agent_id: agent.id,
     agent_version: version.version,
     execution_mode: version.snapshot.model_id,
@@ -5267,6 +5311,36 @@ function resolveAgentMemoryScope(req: Request, res: Response): { principal: any;
   const traceId = crypto.randomBytes(12).toString('hex');
   return { principal, agent, traceId };
 }
+
+apiRouter.get('/agents/:id/evaluations', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const agent = globalStore.agents.get(req.params.id);
+  if (!agent) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, agent.tenant_id);
+    IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, agent.project_id);
+  } catch (err: any) {
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+  }
+  const entries = Array.from(globalStore.evaluations.values())
+    .filter(e => e.agent_id === agent.id && e.tenant_id === principal.tenant_id && e.project_id === principal.active_project_id)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  res.json({ data: entries });
+});
+
+apiRouter.get('/agents/:id/evaluations/latest', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const agent = globalStore.agents.get(req.params.id);
+  if (!agent) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+  }
+  const latest = Array.from(globalStore.evaluations.values())
+    .filter(e => e.agent_id === agent.id && e.tenant_id === principal.tenant_id && e.project_id === principal.active_project_id)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] || null;
+  res.json({ data: latest });
+});
 
 apiRouter.get('/agents/:id/memory', (req: Request, res: Response) => {
   const scope = resolveAgentMemoryScope(req, res);

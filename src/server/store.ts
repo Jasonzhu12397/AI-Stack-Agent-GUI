@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   Principal,
+  AgentEvaluationRecord,
   ToolDefinition,
   ModelConfig,
   AgentDefinition,
@@ -58,6 +59,7 @@ export class MemoryStore {
   public workflowTriggers: Map<string, WorkflowTrigger> = new Map();
   public runs: Map<string, Run> = new Map();
   public approvals: Map<string, ApprovalRecord> = new Map();
+  public evaluations: Map<string, AgentEvaluationRecord> = new Map();
   public audits: AuditEvent[] = [];
 
   private persistFilePath: string | null;
@@ -107,6 +109,9 @@ export class MemoryStore {
       if (Array.isArray(data.approvals)) {
         for (const ap of data.approvals) if (ap?.id) this.approvals.set(ap.id, ap);
       }
+      if (Array.isArray(data.evaluations)) {
+        for (const e of data.evaluations) if (e?.id) this.evaluations.set(e.id, e);
+      }
       if (Array.isArray(data.audits)) {
         this.audits = data.audits.slice(0, 200);
       }
@@ -152,6 +157,7 @@ export class MemoryStore {
         workflowTriggers: Array.from(this.workflowTriggers.values()),
         runs: Array.from(this.runs.values()).slice(0, 200),
         approvals: Array.from(this.approvals.values()).slice(0, 100),
+        evaluations: Array.from(this.evaluations.values()).slice(0, 200),
         audits: this.audits.slice(0, 200),
         toolStates: Array.from(this.tools.values()).map((t) => ({ id: t.id, is_active: t.is_active })),
       };

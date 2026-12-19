@@ -920,3 +920,49 @@ test('approval decisions reject expired and already-consumed approvals', async (
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test('evaluation records persist and can gate agent publishing', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const address = server.address() as any;
+  const port = address.port;
+  const agentId = 'agent_infra_sentinel';
+  const evaluationId = 'eval_gate_test';
+  try {
+    globalStore.evaluations.set(evaluationId, {
+      id: evaluationId,
+      agent_id: agentId,
+      agent_name: 'Infra Sentinel',
+      tenant_id: 'tenant_acme_corp',
+      project_id: 'proj_infra_ops',
+      version: 'v1.0.0',
+      passed: false,
+      total: 1,
+      passed_cases: 0,
+      failed_cases: 1,
+      pass_rate: 0,
+      average_latency_ms: 10,
+      gate_reason: 'forced failure',
+      cases: [],
+      created_at: new Date().toISOString(),
+      created_by: 'test',
+      trace_id: 'tr_eval_gate_test',
+    });
+
+    const list = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/evaluations`);
+    assert.equal(list.status, 200);
+    const body = await list.json();
+    assert.ok(body.data.some((entry: any) => entry.id === evaluationId));
+
+    const publish = await fetch(`http://127.0.0.1:${port}/api/v1/agents/${agentId}/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ require_evaluation_gate: true }),
+    });
+    assert.equal(publish.status, 409);
+    assert.equal((await publish.json()).error.code, 'EVALUATION_GATE_FAILED');
+  } finally {
+    globalStore.evaluations.delete(evaluationId);
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
