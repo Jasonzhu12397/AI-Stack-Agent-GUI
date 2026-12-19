@@ -5314,6 +5314,9 @@ function resolveAgentMemoryScope(req: Request, res: Response): { principal: any;
 
 apiRouter.get('/agents/:id/evaluations', (req: Request, res: Response) => {
   const principal = (req as any).principal;
+  if (!principal?.tenant_id) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
   const agent = globalStore.agents.get(req.params.id);
   if (!agent) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
@@ -5332,9 +5335,18 @@ apiRouter.get('/agents/:id/evaluations', (req: Request, res: Response) => {
 
 apiRouter.get('/agents/:id/evaluations/latest', (req: Request, res: Response) => {
   const principal = (req as any).principal;
+  if (!principal?.tenant_id) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
   const agent = globalStore.agents.get(req.params.id);
   if (!agent) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, agent.tenant_id);
+    IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, agent.project_id);
+  } catch (err: any) {
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
   }
   const latest = Array.from(globalStore.evaluations.values())
     .filter(e => e.agent_id === agent.id && e.tenant_id === principal.tenant_id && e.project_id === principal.active_project_id)
