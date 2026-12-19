@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -109,5 +110,48 @@ func TestInvokeToolCallsConfiguredJSONRPCTransport(t *testing.T) {
 	}
 	if result["untrusted_output"] != true {
 		t.Fatal("MCP output must remain untrusted")
+	}
+}
+
+func TestInvokeToolCallsStdioServer(t *testing.T) {
+	os.Unsetenv("MCP_SERVER_ENDPOINTS")
+	dir := t.TempDir()
+	script := filepath.Join(dir, "mcp-server.sh")
+	body := "#!/bin/sh\nread line\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true,\"transport\":\"stdio\"}}'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	cfg, _ := json.Marshal(map[string]interface{}{
+		"mcp_k8s_cluster_api": map[string]interface{}{"command": []string{script}},
+	})
+	t.Setenv("MCP_STDIO_SERVERS", string(cfg))
+	registry := NewRegistry()
+	result, err := registry.InvokeTool("mcp_k8s_cluster_api", "capi_list_machine_conditions", map[string]interface{}{"namespace": "default"}, []string{"*"})
+	if err != nil {
+		t.Fatalf("stdio invoke failed: %v", err)
+	}
+	if result["decision"] != "ALLOW" {
+		t.Fatalf("unexpected decision: %v", result["decision"])
+	}
+	inner, _ := result["result"].(map[string]interface{})
+	if inner["transport"] != "stdio" {
+		t.Fatalf("stdio result not returned: %#v", result)
+	}
+}
+
+func TestInvokeToolStdioMalformedResponseFailsClosed(t *testing.T) {
+	os.Unsetenv("MCP_SERVER_ENDPOINTS")
+	dir := t.TempDir()
+	script := filepath.Join(dir, "bad-server.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nread line\nprintf 'not-json\\n'\n"), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	cfg, _ := json.Marshal(map[string]interface{}{
+		"mcp_k8s_cluster_api": map[string]interface{}{"command": []string{script}},
+	})
+	t.Setenv("MCP_STDIO_SERVERS", string(cfg))
+	registry := NewRegistry()
+	if _, err := registry.InvokeTool("mcp_k8s_cluster_api", "capi_list_machine_conditions", map[string]interface{}{}, []string{"*"}); err == nil {
+		t.Fatalf("expected malformed stdio response to fail closed")
 	}
 }

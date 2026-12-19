@@ -1,12 +1,15 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +23,8 @@ type ServerInfo struct {
 	Protocol             string       `json:"protocol"`
 	Transport            string       `json:"transport"`
 	Endpoint             string       `json:"endpoint,omitempty"`
+	StdioCommand         []string     `json:"-"`
+	StdioEnv             []string     `json:"-"`
 	ToolsCount           int          `json:"tools_count"`
 	UntrustedBoundary    bool         `json:"untrusted_boundary"`
 	SanitizedDescription string       `json:"sanitized_description"`
@@ -102,7 +107,26 @@ func (r *Registry) loadEndpoints() {
 	if raw := strings.TrimSpace(os.Getenv("MCP_SERVER_ENDPOINTS")); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &configured)
 	}
+	type stdioConfig struct {
+		Command []string          `json:"command"`
+		Env     map[string]string `json:"env"`
+	}
+	var stdioServers map[string]stdioConfig
+	if raw := strings.TrimSpace(os.Getenv("MCP_STDIO_SERVERS")); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &stdioServers)
+	}
 	for id, srv := range r.servers {
+		if cfg, ok := stdioServers[id]; ok && len(cfg.Command) > 0 {
+			srv.Transport = "stdio"
+			srv.Status = "CONNECTED"
+			srv.Endpoint = ""
+			srv.StdioCommand = append([]string(nil), cfg.Command...)
+			srv.StdioEnv = nil
+			for key, value := range cfg.Env {
+				srv.StdioEnv = append(srv.StdioEnv, key+"="+value)
+			}
+			continue
+		}
 		endpoint := strings.TrimSpace(configured[id])
 		if endpoint == "" {
 			envKey := "MCP_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_ENDPOINT"
@@ -114,6 +138,65 @@ func (r *Registry) loadEndpoints() {
 			srv.Status = "CONNECTED"
 		}
 	}
+}
+
+// invokeStdio launches the configured MCP server as a child process, sends one
+// JSON-RPC tools/call line on stdin and reads exactly one JSON-RPC response line
+// from stdout. The process is killed on cancel/timeout; a missing or malformed
+// response is an error, never a synthetic success.
+func invokeStdio(srv *ServerInfo, payload map[string]interface{}) (map[string]interface{}, error) {
+	if len(srv.StdioCommand) == 0 {
+		return nil, fmt.Errorf("MCP_SERVER_NOT_CONNECTED: server '%s' has no stdio command", srv.ID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, srv.StdioCommand[0], srv.StdioCommand[1:]...)
+	cmd.Env = append(os.Environ(), srv.StdioEnv...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("MCP_STDIO_PIPE: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("MCP_STDIO_PIPE: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("MCP_STDIO_START: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+	body, _ := json.Marshal(payload)
+	if _, err := stdin.Write(append(body, '\n')); err != nil {
+		return nil, fmt.Errorf("MCP_STDIO_WRITE: %v", err)
+	}
+	_ = stdin.Close()
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
+	if !scanner.Scan() {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("MCP_STDIO_TIMEOUT: no response within 30s")
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return nil, fmt.Errorf("MCP_STDIO_NO_RESPONSE: %s", msg)
+		}
+		return nil, fmt.Errorf("MCP_STDIO_NO_RESPONSE: server produced no JSON-RPC line")
+	}
+	var document map[string]interface{}
+	if err := json.Unmarshal(scanner.Bytes(), &document); err != nil {
+		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: stdio produced a non JSON-RPC line")
+	}
+	if rpcErr, ok := document["error"].(map[string]interface{}); ok {
+		return nil, fmt.Errorf("MCP_RPC_ERROR: %v", rpcErr["message"])
+	}
+	if _, ok := document["result"]; !ok {
+		return nil, fmt.Errorf("MCP_RESPONSE_INVALID: JSON-RPC response has no result")
+	}
+	return document, nil
 }
 
 func (r *Registry) seed() {
@@ -351,7 +434,7 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 		}, nil
 	}
 
-	if strings.TrimSpace(srv.Endpoint) == "" {
+	if srv.Transport != "stdio" && strings.TrimSpace(srv.Endpoint) == "" {
 		return nil, fmt.Errorf("MCP_SERVER_NOT_CONNECTED: server '%s' has no configured endpoint; set MCP_SERVER_ENDPOINTS", serverID)
 	}
 
@@ -364,6 +447,22 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 			"arguments": args,
 		},
 	}
+	if srv.Transport == "stdio" {
+		document, err := invokeStdio(srv, payload)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]interface{}{
+			"jsonrpc":          "2.0",
+			"decision":         "ALLOW",
+			"server_id":        serverID,
+			"tool":             toolName,
+			"untrusted_output": true,
+			"executed_at":      time.Now().UTC().Format(time.RFC3339),
+			"result":           document["result"],
+		}, nil
+	}
+
 	body, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 30 * time.Second}
 	request, err := http.NewRequest(http.MethodPost, srv.Endpoint, bytes.NewReader(body))
