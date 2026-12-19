@@ -4430,12 +4430,28 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
   const resumedOutputs = new Map<string, any>();
   if (resumeFromRunId) {
     const previous = globalStore.runs.get(resumeFromRunId);
-    if (!previous || previous.target_id !== wf.id || previous.tenant_id !== principal.tenant_id) {
-      return res.status(400).json({
-        error: { code: 'RESUME_RUN_INVALID', message: 'resume_from_run_id must reference a run of this workflow in the same tenant.' },
-      });
-    }
-    for (const step of previous.steps) {
+    if (!previous) {
+      const meta = await globalCoordination.loadCheckpoint(resumeFromRunId, '__meta__');
+      if (!meta || meta.workflow_id !== wf.id || meta.tenant_id !== principal.tenant_id) {
+        return res.status(400).json({
+          error: { code: 'RESUME_RUN_INVALID', message: 'resume_from_run_id has no durable checkpoints for this workflow in the same tenant.' },
+        });
+      }
+      const checkpoints = await globalCoordination.listCheckpoints(resumeFromRunId);
+      for (const checkpoint of checkpoints) {
+        if (checkpoint.node_id === '__meta__') continue;
+        if (!wf.current_draft.nodes.some(n => n.id === checkpoint.node_id)) continue;
+        if (checkpoint.payload?.state === 'SUCCEEDED') {
+          resumedOutputs.set(checkpoint.node_id, checkpoint.payload.output ?? { status: 'COMPLETED', resumed_from_run_id: resumeFromRunId });
+        }
+      }
+    } else {
+      if (previous.target_id !== wf.id || previous.tenant_id !== principal.tenant_id) {
+        return res.status(400).json({
+          error: { code: 'RESUME_RUN_INVALID', message: 'resume_from_run_id must reference a run of this workflow in the same tenant.' },
+        });
+      }
+      for (const step of previous.steps) {
       let nodeId = step.node_id;
       if (!nodeId) {
         const match = wf.current_draft.nodes
@@ -4444,11 +4460,19 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           .sort((a, b) => b.length - a.length)[0];
         nodeId = match;
       }
-      if (nodeId && step.state === 'SUCCEEDED') {
-        resumedOutputs.set(nodeId, step.output ?? { status: 'COMPLETED', resumed_from_run_id: resumeFromRunId });
+        if (nodeId && step.state === 'SUCCEEDED') {
+          resumedOutputs.set(nodeId, step.output ?? { status: 'COMPLETED', resumed_from_run_id: resumeFromRunId });
+        }
       }
     }
   }
+  await globalCoordination.saveCheckpoint(runId, '__meta__', {
+    workflow_id: wf.id,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    run_id: runId,
+    created_at: nowIso,
+  });
 
   const steps: StepRun[] = [];
   let totalTokens = 0;
