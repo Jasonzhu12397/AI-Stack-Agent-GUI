@@ -137,12 +137,11 @@ apiRouter.use((req: Request, res: Response, next) => {
   next();
 });
 
-apiRouter.use((req: Request, res: Response, next) => {
+apiRouter.use(['/metal3', '/ai-gateway'], (req: Request, res: Response, next) => {
   if (process.env.NODE_ENV === 'test' && process.env.INFRA_AUTH_TEST_BYPASS === '1') return next();
   const requestPath = String(req.originalUrl || req.path || '').split('?')[0];
-  const isInfrastructureApi = requestPath.includes('/metal3') || requestPath.includes('/ai-gateway');
   const isAgentCallback = requestPath.includes('/metal3/bootstrap') || requestPath.includes('/metal3/agent/');
-  if (!isInfrastructureApi || isAgentCallback) return next();
+  if (isAgentCallback) return next();
 
   const principal = (req as any).principal as Principal | undefined;
   if (!(req as any).authAccount) {
