@@ -6,6 +6,7 @@ import {
   ModelConfig,
   AgentDefinition,
   WorkflowDefinition,
+  WorkflowTrigger,
   Run,
   StepRun,
   ApprovalRecord,
@@ -53,6 +54,7 @@ export class MemoryStore {
   public tools: Map<string, ToolDefinition> = new Map();
   public agents: Map<string, AgentDefinition> = new Map();
   public workflows: Map<string, WorkflowDefinition> = new Map();
+  public workflowTriggers: Map<string, WorkflowTrigger> = new Map();
   public runs: Map<string, Run> = new Map();
   public approvals: Map<string, ApprovalRecord> = new Map();
   public audits: AuditEvent[] = [];
@@ -94,6 +96,9 @@ export class MemoryStore {
       }
       if (Array.isArray(data.workflows)) {
         for (const w of data.workflows) if (w?.id) this.workflows.set(w.id, w);
+      }
+      if (Array.isArray(data.workflowTriggers)) {
+        for (const t of data.workflowTriggers) if (t?.id) this.workflowTriggers.set(t.id, t);
       }
       if (Array.isArray(data.runs)) {
         for (const r of data.runs) if (r?.id) this.runs.set(r.id, r);
@@ -143,6 +148,7 @@ export class MemoryStore {
         roleBindings: Array.from(this.roleBindings.values()),
         agents: Array.from(this.agents.values()),
         workflows: Array.from(this.workflows.values()),
+        workflowTriggers: Array.from(this.workflowTriggers.values()),
         runs: Array.from(this.runs.values()).slice(0, 200),
         approvals: Array.from(this.approvals.values()).slice(0, 100),
         audits: this.audits.slice(0, 200),

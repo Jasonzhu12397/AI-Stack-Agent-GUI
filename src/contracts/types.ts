@@ -302,7 +302,7 @@ export interface AgentDefinition {
 export interface WorkflowNode {
   id: string;
   name: string;
-  type: 'START' | 'LLM' | 'AGENT' | 'TOOL' | 'LOOP' | 'CONDITION' | 'HUMAN_APPROVAL' | 'END';
+  type: 'START' | 'LLM' | 'AGENT' | 'TOOL' | 'LOOP' | 'SUBWORKFLOW' | 'CONDITION' | 'HUMAN_APPROVAL' | 'END';
   config: Record<string, any>;
   position: { x: number; y: number };
 }
@@ -313,6 +313,20 @@ export interface WorkflowEdge {
   target: string;
   condition_label?: string;
   condition_expr?: string;
+}
+
+export interface WorkflowTrigger {
+  id: string;
+  workflow_id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  secret: string;
+  created_at: string;
+  created_by: string;
+  initiator: Principal;
+  last_invoked_at?: string;
+  invocation_count: number;
 }
 
 export interface WorkflowDefinition {

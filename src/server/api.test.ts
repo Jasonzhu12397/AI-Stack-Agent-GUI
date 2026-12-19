@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import crypto from 'node:crypto';
 import { apiRouter } from './api';
 
 function createTestApp() {
@@ -703,6 +704,126 @@ test('API workflow executes configured compensation for successful nodes after a
     assert.equal(comp.state, 'SUCCEEDED');
     assert.equal(comp.output.validated_output.result, 30);
     assert.equal(comp.input.original_step_id, 'st_tool_1_2');
+  } finally {
+    server.close();
+  }
+});
+
+test('API workflow executes a nested SUBWORKFLOW as a real child Run', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const port = (server.address() as any).port;
+  const create = (body: any) => fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+    body: JSON.stringify(body),
+  });
+  try {
+    const childResp = await create({
+      name: 'Child Calculation',
+      nodes: [
+        { id: 'start_c', name: 'Start', type: 'START', config: {}, position: { x: 20, y: 20 } },
+        { id: 'tool_c', name: 'Add', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 21, b: 21, operation: 'add' } }, position: { x: 180, y: 20 } },
+        { id: 'end_c', name: 'End', type: 'END', config: {}, position: { x: 340, y: 20 } },
+      ],
+      edges: [
+        { id: 'ec1', source: 'start_c', target: 'tool_c' },
+        { id: 'ec2', source: 'tool_c', target: 'end_c' },
+      ],
+    });
+    assert.equal(childResp.status, 200);
+    const child = await childResp.json();
+
+    const parentResp = await create({
+      name: 'Parent With Subworkflow',
+      nodes: [
+        { id: 'start_p', name: 'Start', type: 'START', config: {}, position: { x: 20, y: 20 } },
+        { id: 'sub_p', name: 'Run Child', type: 'SUBWORKFLOW', config: { workflow_id: child.data.id }, position: { x: 180, y: 20 } },
+        { id: 'end_p', name: 'End', type: 'END', config: {}, position: { x: 340, y: 20 } },
+      ],
+      edges: [
+        { id: 'ep1', source: 'start_p', target: 'sub_p' },
+        { id: 'ep2', source: 'sub_p', target: 'end_p' },
+      ],
+    });
+    assert.equal(parentResp.status, 200);
+    const parent = await parentResp.json();
+
+    const run = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${parent.data.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ execution_mode: 'sandbox' }),
+    });
+    assert.equal(run.status, 200);
+    const payload = await run.json();
+    assert.equal(payload.data.state, 'SUCCEEDED');
+    const subStep = payload.data.steps.find((step: any) => step.node_type === 'SUBWORKFLOW');
+    assert.ok(subStep.output.child_run_id);
+    assert.equal(subStep.output.child_output.status, 'COMPLETE');
+
+    const childRun = await fetch(`http://127.0.0.1:${port}/api/v1/runs/${subStep.output.child_run_id}`, {
+      headers: { 'X-Actor-ID': 'usr_platform_admin' },
+    });
+    assert.equal(childRun.status, 200);
+    const childRunJson = await childRun.json();
+    assert.equal(childRunJson.data.state, 'SUCCEEDED');
+    assert.equal(childRunJson.data.steps.find((step: any) => step.node_type === 'TOOL').output.validated_output.result, 42);
+  } finally {
+    server.close();
+  }
+});
+
+test('API signed workflow webhook trigger rejects bad signatures and runs the workflow when valid', async () => {
+  const app = createTestApp();
+  const server = app.listen(0);
+  const port = (server.address() as any).port;
+  try {
+    const created = await fetch(`http://127.0.0.1:${port}/api/v1/workflows`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({
+        name: 'Triggered DAG',
+        nodes: [
+          { id: 'start_t', name: 'Start', type: 'START', config: {}, position: { x: 20, y: 20 } },
+          { id: 'tool_t', name: 'Add', type: 'TOOL', config: { tool_id: 'fake_calculator', args: { a: 8, b: 9, operation: 'add' } }, position: { x: 180, y: 20 } },
+          { id: 'end_t', name: 'End', type: 'END', config: {}, position: { x: 340, y: 20 } },
+        ],
+        edges: [
+          { id: 'et1', source: 'start_t', target: 'tool_t' },
+          { id: 'et2', source: 'tool_t', target: 'end_t' },
+        ],
+      }),
+    });
+    const wf = await created.json();
+    const trgResp = await fetch(`http://127.0.0.1:${port}/api/v1/workflows/${wf.data.id}/triggers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-ID': 'usr_platform_admin' },
+      body: JSON.stringify({ name: 'CI webhook' }),
+    });
+    assert.equal(trgResp.status, 201);
+    const trg = await trgResp.json();
+    const secret = trg.data.secret;
+    const body = { input_params: { source: 'webhook' } };
+    const raw = JSON.stringify(body);
+    const ts = String(Math.floor(Date.now() / 1000));
+
+    const bad = await fetch(`http://127.0.0.1:${port}/api/v1/workflow-triggers/${trg.data.id}/invoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nova-Timestamp': ts, 'X-Nova-Signature': 'sha256=deadbeef' },
+      body: raw,
+    });
+    assert.equal(bad.status, 401);
+
+    const signature = crypto.createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex');
+    const ok = await fetch(`http://127.0.0.1:${port}/api/v1/workflow-triggers/${trg.data.id}/invoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nova-Timestamp': ts, 'X-Nova-Signature': `sha256=${signature}` },
+      body: raw,
+    });
+    assert.equal(ok.status, 202);
+    const payload = await ok.json();
+    assert.equal(payload.data.run.state, 'SUCCEEDED');
+    assert.equal(payload.data.run.steps.find((step: any) => step.node_type === 'TOOL').output.validated_output.result, 17);
   } finally {
     server.close();
   }

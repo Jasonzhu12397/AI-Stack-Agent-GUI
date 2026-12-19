@@ -75,6 +75,7 @@ import {
   AgentDefinition,
   ApprovalRecord,
   WorkflowDefinition,
+  WorkflowTrigger,
   ProjectInfo,
   UserMember,
   Principal,
@@ -479,6 +480,278 @@ async function executeWorkflowCompensations(args: {
   return { steps: compensationSteps, failed, error: failed ? firstError : undefined };
 }
 
+
+const MAX_SUBWORKFLOW_DEPTH = 5;
+
+/**
+ * Execute a child workflow definition as a real nested Run. Only executable
+ * node types are allowed; unsupported nodes fail the child and therefore the
+ * parent. Human approval gates are not silently bypassed inside a child.
+ */
+async function executeSubWorkflowDefinition(args: {
+  wf: WorkflowDefinition;
+  principal: Principal;
+  inputParams: Record<string, any>;
+  depth: number;
+  ancestry: string[];
+  parentRunId: string;
+}): Promise<{
+  ok: boolean;
+  code?: string;
+  message?: string;
+  run?: Run;
+  output?: any;
+  tokens?: number;
+  cost?: number;
+  executionMode?: 'live' | 'mock_sandbox';
+}> {
+  const { wf, principal, inputParams, depth, ancestry, parentRunId } = args;
+  if (depth >= MAX_SUBWORKFLOW_DEPTH) {
+    return { ok: false, code: 'SUBWORKFLOW_DEPTH_EXCEEDED', message: `Nested workflow depth exceeds ${MAX_SUBWORKFLOW_DEPTH}.` };
+  }
+  if (ancestry.includes(wf.id)) {
+    return { ok: false, code: 'SUBWORKFLOW_CYCLE', message: `Workflow cycle detected: ${ancestry.join(' -> ')} -> ${wf.id}` };
+  }
+  if (wf.tenant_id !== principal.tenant_id || wf.project_id !== principal.active_project_id) {
+    return { ok: false, code: 'SUBWORKFLOW_SCOPE_VIOLATION', message: 'Child workflow belongs to another tenant or project.' };
+  }
+  const validation = DAGValidator.validate(wf.current_draft.nodes, wf.current_draft.edges);
+  if (!validation.is_valid) {
+    return { ok: false, code: 'SUBWORKFLOW_DAG_INVALID', message: validation.errors.join('; ') };
+  }
+  const layers = validation.execution_layers || [wf.current_draft.nodes.map(n => n.id)];
+  const childRunId = `run_${crypto.randomBytes(8).toString('hex')}`;
+  const childTraceId = `tr_${crypto.randomBytes(8).toString('hex')}`;
+  const started = new Date().toISOString();
+  const steps: StepRun[] = [];
+  let mode: 'live' | 'mock_sandbox' = 'mock_sandbox';
+  let tokens = 0;
+  let cost = 0;
+  let failure: { code: string; message: string } | null = null;
+
+  for (let layerIdx = 0; layerIdx < layers.length && !failure; layerIdx++) {
+    for (const nodeId of layers[layerIdx]) {
+      if (failure) break;
+      const node = wf.current_draft.nodes.find(n => n.id === nodeId);
+      if (!node) continue;
+      const stepId = `st_${childRunId}_${node.id}_${layerIdx + 1}`;
+      try {
+        const condition = evaluateNodeCondition(node.config?.run_if, inputParams, steps);
+        if (!condition.run) {
+          steps.push({
+            step_id: stepId,
+            step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id,
+            node_type: node.type,
+            state: 'SKIPPED',
+            input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+            output: { status: 'SKIPPED', reason: condition.reason },
+            duration_ms: 0,
+          });
+          continue;
+        }
+      } catch (err: any) {
+        failure = { code: 'CONDITION_INVALID', message: String(err?.message || err) };
+        break;
+      }
+
+      if (node.type === 'LLM') {
+        const promptText = String(node.config?.prompt || `Execute nested node '${node.name}'.`);
+        const attempt = await runNodeWithRetry(
+          node,
+          () => executeGovernedLlmStep({
+            requestedModelId: String(node.config?.model_id || 'auto'),
+            requestedMode: 'auto',
+            prompt: promptText,
+            systemPrompt: `You are executing nested workflow node '${node.name}' in '${wf.name}'.`,
+            tenantId: principal.tenant_id,
+          }),
+          result => result.ok === false,
+        );
+        const llm = attempt.value;
+        if (llm.ok === false) {
+          steps.push({
+            step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+            node_type: node.type, state: 'FAILED', execution_mode: 'live',
+            input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+            error: `${llm.code}: ${llm.message}`, duration_ms: llm.duration_ms,
+          });
+          failure = { code: llm.code, message: llm.message };
+          break;
+        }
+        if (llm.execution_mode === 'live') mode = 'live';
+        tokens += llm.usage.total_tokens;
+        cost += llm.usage.estimated_cost_usd;
+        steps.push({
+          step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+          node_type: node.type, state: 'SUCCEEDED', execution_mode: llm.execution_mode,
+          input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+          output: { ...llm.output, retry_attempts: attempt.attempts },
+          duration_ms: llm.duration_ms,
+          token_usage: llm.usage,
+        });
+      } else if (node.type === 'TOOL') {
+        const toolId = String(node.config?.tool_id || '');
+        const toolDef = globalStore.tools.get(toolId);
+        if (!toolDef) {
+          failure = { code: 'TOOL_NOT_EXECUTABLE', message: `Tool '${toolId}' is not registered.` };
+          steps.push({
+            step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+            node_type: node.type, state: 'FAILED', input: { np: node.id, nested_run_id: childRunId },
+            error: failure.message, duration_ms: 0,
+          });
+          break;
+        }
+        const call: ToolCall = {
+          tool_id: toolDef.id, version: toolDef.version, args: node.config?.args || {},
+          actor: principal, tenant_id: principal.tenant_id, project_id: principal.active_project_id,
+          run_id: childRunId, step_id: stepId, trace_id: childTraceId,
+        };
+        const decision = PolicyEngine.evaluateToolCall({
+          principal, agentWhitelist: [toolDef.id], tool: toolDef, args: call.args,
+        });
+        if (decision.decision !== 'ALLOW') {
+          failure = { code: decision.decision, message: decision.reason };
+          steps.push({
+            step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+            node_type: node.type, state: 'FAILED',
+            input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+            error: `${decision.decision}: ${decision.reason}`, duration_ms: 0, policy_decision: decision,
+          });
+          break;
+        }
+        const attempt = await runNodeWithRetry(node, () => ToolRuntime.execute(call, toolDef), result => result.status !== 'SUCCESS');
+        const result = attempt.value;
+        steps.push({
+          step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+          node_type: node.type, state: result.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED',
+          execution_mode: 'mock_sandbox',
+          input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId, args: call.args },
+          output: { status: result.status, validated_output: result.validated_output, retry_attempts: attempt.attempts },
+          error: result.sanitized_error, duration_ms: result.elapsed_ms, policy_decision: decision,
+        });
+        if (result.status !== 'SUCCESS') {
+          failure = { code: 'TOOL_EXECUTION_FAILED', message: result.sanitized_error || `Tool '${toolId}' failed.` };
+          break;
+        }
+      } else if (node.type === 'LOOP') {
+        const loop = await executeWorkflowLoopNode({
+          node, principal, runId: childRunId, traceId: childTraceId, layer: layerIdx,
+          stepId, inputParams, wfName: wf.name,
+        });
+        finishLoopUsage(loop.step, (usage) => { tokens += usage.total_tokens; cost += usage.estimated_cost_usd; if (loop.step.execution_mode === 'live') mode = 'live'; });
+        steps.push(loop.step);
+        if (!loop.ok) {
+          failure = { code: loop.code || 'LOOP_FAILED', message: loop.message || loop.step.error || 'Loop failed.' };
+          break;
+        }
+      } else if (node.type === 'SUBWORKFLOW') {
+        const childId = String(node.config?.workflow_id || '');
+        const child = globalStore.workflows.get(childId);
+        if (!child) {
+          failure = { code: 'SUBWORKFLOW_NOT_FOUND', message: `Workflow '${childId}' is not registered.` };
+          break;
+        }
+        const childInput = node.config?.input_params && typeof node.config.input_params === 'object'
+          ? node.config.input_params
+          : inputParams;
+        const nested = await executeSubWorkflowDefinition({
+          wf: child, principal, inputParams: childInput, depth: depth + 1,
+          ancestry: [...ancestry, wf.id], parentRunId: childRunId,
+        });
+        steps.push({
+          step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+          node_type: node.type, state: nested.ok ? 'SUCCEEDED' : 'FAILED', execution_mode: nested.executionMode,
+          input: { layer: layerIdx + 1, node_id: node.id, workflow_id: childId, child_run_id: nested.run?.id },
+          output: { status: nested.ok ? 'COMPLETED' : 'FAILED', child_run_id: nested.run?.id, child_output: nested.output },
+          error: nested.message, duration_ms: nested.run ? 0 : 0,
+        });
+        if (!nested.ok) {
+          failure = { code: nested.code || 'SUBWORKFLOW_FAILED', message: nested.message || 'Nested workflow failed.' };
+          break;
+        }
+        tokens += nested.tokens || 0;
+        cost += nested.cost || 0;
+        if (nested.executionMode === 'live') mode = 'live';
+      } else if (node.type === 'START' || node.type === 'END') {
+        steps.push({
+          step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+          node_type: node.type, state: 'SUCCEEDED',
+          input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+          output: { status: 'COMPLETED', node_type: node.type }, duration_ms: 0,
+        });
+      } else {
+        failure = { code: 'NODE_TYPE_NOT_EXECUTABLE', message: `Nested workflow node type '${node.type}' is not executable.` };
+        steps.push({
+          step_id: stepId, step_name: `Layer ${layerIdx + 1}: ${node.name}`, node_id: node.id,
+          node_type: node.type, state: 'FAILED',
+          input: { layer: layerIdx + 1, node_id: node.id, nested_run_id: childRunId },
+          error: failure.message, duration_ms: 0,
+        });
+        break;
+      }
+    }
+  }
+
+  const completed = new Date().toISOString();
+  const childRun: Run = {
+    id: childRunId,
+    target_type: 'WORKFLOW',
+    target_id: wf.id,
+    target_version: wf.active_version || 'Draft',
+    target_name: wf.name,
+    tenant_id: wf.tenant_id,
+    project_id: wf.project_id,
+    state: failure ? 'FAILED' : 'SUCCEEDED',
+    execution_mode: mode,
+    created_at: started,
+    updated_at: completed,
+    started_at: started,
+    completed_at: completed,
+    initiator: principal,
+    snapshot: wf.published_versions[0]?.snapshot || {
+      definition_id: wf.id, definition_version: wf.active_version || 'Draft', definition_name: wf.name,
+      model_id: 'fake_fast_model', model_version: '2026.11', tool_versions: {}, skill_versions: {},
+      policy_version: PolicyEngine.CURRENT_POLICY_VERSION, created_at: started, snapshot_hash: `snap_sub_${childRunId}`,
+    },
+    steps,
+    input_data: inputParams,
+    final_output: failure ? undefined : { status: 'COMPLETE', nested: true, parent_run_id: parentRunId, nodes: steps.length },
+    error_message: failure?.message,
+    trace_id: childTraceId,
+    total_tokens: tokens,
+    total_cost_usd: Number(cost.toFixed(6)),
+  };
+  globalStore.runs.set(childRun.id, childRun);
+  globalStore.recordAudit({
+    trace_id: childTraceId,
+    tenant_id: principal.tenant_id,
+    project_id: principal.active_project_id,
+    actor_id: principal.actor_id,
+    actor_name: principal.actor_name,
+    actor_role: principal.role,
+    event_type: 'RUN_CREATED',
+    target_resource: `Workflow/${wf.id}`,
+    summary: `Nested workflow '${wf.name}' ${failure ? `failed (${failure.code})` : 'completed'} under parent ${parentRunId}`,
+    payload_redacted: { run_id: childRun.id, parent_run_id: parentRunId },
+    status: failure ? 'FAILURE' : 'SUCCESS',
+  });
+  return {
+    ok: !failure,
+    code: failure?.code,
+    message: failure?.message,
+    run: childRun,
+    output: childRun.final_output,
+    tokens,
+    cost: childRun.total_cost_usd,
+    executionMode: mode,
+  };
+}
+
+function finishLoopUsage(step: StepRun, add: (usage: NonNullable<StepRun['token_usage']>) => void): void {
+  if (step.token_usage) add(step.token_usage);
+}
+
 function renderLoopValue(value: any, item: any, index: number): any {
   if (typeof value === 'string') {
     const exact = value.trim().match(/^\{\{\s*(item|index)(?:\.([a-zA-Z0-9_]+))?\s*\}\}$/);
@@ -859,6 +1132,41 @@ async function executeWorkflowContinuation(
           workflowFailed = { code: 'TOOL_EXECUTION_FAILED', message: toolRes.sanitized_error || `Tool '${toolDef.id}' failed.` };
           break;
         }
+      } else if (node.type === 'SUBWORKFLOW') {
+        const childWfId = String(node.config?.workflow_id || '');
+        const childWf = globalStore.workflows.get(childWfId);
+        if (!childWf) {
+          workflowFailed = { code: 'SUBWORKFLOW_NOT_FOUND', message: `Workflow '${childWfId}' is not registered.` };
+          run.steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`, step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id, node_type: node.type, state: 'FAILED',
+            input: { layer: layerIdx + 1, node_id: node.id, workflow_id: childWfId },
+            error: workflowFailed.message, duration_ms: 0,
+          });
+          break;
+        }
+        const nestedInput = node.config?.input_params && typeof node.config.input_params === 'object'
+          ? node.config.input_params
+          : run.input_data || {};
+        const nested = await executeSubWorkflowDefinition({
+          wf: childWf, principal, inputParams: nestedInput, depth: 0,
+          ancestry: [wf.id], parentRunId: run.id,
+        });
+        run.steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`, step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id, node_type: node.type, state: nested.ok ? 'SUCCEEDED' : 'FAILED',
+          execution_mode: nested.executionMode,
+          input: { layer: layerIdx + 1, node_id: node.id, workflow_id: childWfId, child_run_id: nested.run?.id, resumed_after_approval: approval.id },
+          output: { status: nested.ok ? 'COMPLETED' : 'FAILED', child_run_id: nested.run?.id, child_output: nested.output },
+          error: nested.message, duration_ms: 0,
+        });
+        if (!nested.ok) {
+          workflowFailed = { code: nested.code || 'SUBWORKFLOW_FAILED', message: nested.message || 'Nested workflow failed.' };
+          break;
+        }
+        run.total_tokens += nested.tokens || 0;
+        run.total_cost_usd = Number((run.total_cost_usd + (nested.cost || 0)).toFixed(6));
+        if (nested.executionMode === 'live') runExecutionMode = 'live';
       } else if (node.type === 'LOOP') {
         const loopRes = await executeWorkflowLoopNode({
           node,
@@ -3404,6 +3712,108 @@ apiRouter.post('/agents/:id/run', async (req: Request, res: Response) => {
 });
 
 // 7. Workflows
+apiRouter.post('/workflows/:id/triggers', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf) return res.status(404).json({ error: { code: 'WORKFLOW_NOT_FOUND', message: 'Workflow does not exist.' } });
+  if (wf.tenant_id !== principal.tenant_id || wf.project_id !== principal.active_project_id) {
+    return res.status(403).json({ error: { code: 'WORKFLOW_SCOPE_VIOLATION', message: 'Workflow belongs to another tenant or project.' } });
+  }
+  if (principal.role !== 'PLATFORM_ADMIN' && !principal.grants.includes('RUN_EXECUTE')) {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal cannot create workflow triggers.' } });
+  }
+  const name = String(req.body?.name || 'Webhook trigger').trim().slice(0, 120);
+  const triggerId = `wftrg_${crypto.randomBytes(8).toString('hex')}`;
+  const secret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
+  const trigger: WorkflowTrigger = {
+    id: triggerId,
+    workflow_id: wf.id,
+    tenant_id: wf.tenant_id,
+    project_id: wf.project_id,
+    name,
+    secret,
+    created_at: new Date().toISOString(),
+    created_by: principal.actor_name,
+    initiator: { ...principal, active_project_id: wf.project_id },
+    invocation_count: 0,
+  };
+  globalStore.workflowTriggers.set(triggerId, trigger);
+  globalStore.saveToDisk();
+  globalStore.recordAudit({
+    trace_id: `tr_${crypto.randomBytes(6).toString('hex')}`,
+    tenant_id: wf.tenant_id, project_id: wf.project_id,
+    actor_id: principal.actor_id, actor_name: principal.actor_name, actor_role: principal.role,
+    event_type: 'CONFIG_UPDATED', target_resource: `WorkflowTrigger/${triggerId}`,
+    summary: `Created signed webhook trigger '${name}' for workflow '${wf.name}'`,
+    payload_redacted: { workflow_id: wf.id, trigger_id: triggerId },
+    status: 'SUCCESS',
+  });
+  // The secret is returned exactly once; list responses omit it.
+  res.status(201).json({ success: true, data: trigger });
+});
+
+apiRouter.get('/workflows/:id/triggers', (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  const wf = globalStore.workflows.get(req.params.id);
+  if (!wf) return res.status(404).json({ error: { code: 'WORKFLOW_NOT_FOUND', message: 'Workflow does not exist.' } });
+  if (wf.tenant_id !== principal.tenant_id || wf.project_id !== principal.active_project_id) {
+    return res.status(403).json({ error: { code: 'WORKFLOW_SCOPE_VIOLATION', message: 'Workflow belongs to another tenant or project.' } });
+  }
+  const triggers = Array.from(globalStore.workflowTriggers.values())
+    .filter(t => t.workflow_id === wf.id)
+    .map(({ secret, ...rest }) => rest);
+  res.json({ success: true, data: triggers });
+});
+
+apiRouter.post('/workflow-triggers/:id/invoke', async (req: Request, res: Response) => {
+  const trigger = globalStore.workflowTriggers.get(req.params.id);
+  if (!trigger) return res.status(404).json({ error: { code: 'TRIGGER_NOT_FOUND', message: 'Trigger does not exist.' } });
+  const timestamp = String(req.header('x-nova-timestamp') || '');
+  const signature = String(req.header('x-nova-signature') || '');
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!timestamp || Math.abs(nowSeconds - Number(timestamp)) > 300) {
+    return res.status(401).json({ error: { code: 'TRIGGER_TIMESTAMP_INVALID', message: 'Missing or stale X-Nova-Timestamp.' } });
+  }
+  const rawBody = JSON.stringify(req.body || {});
+  const expected = crypto.createHmac('sha256', trigger.secret).update(`${timestamp}.${rawBody}`).digest('hex');
+  const provided = signature.replace(/^sha256=/, '');
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+    return res.status(401).json({ error: { code: 'TRIGGER_SIGNATURE_INVALID', message: 'HMAC signature does not match the request body.' } });
+  }
+  const wf = globalStore.workflows.get(trigger.workflow_id);
+  if (!wf) return res.status(404).json({ error: { code: 'WORKFLOW_NOT_FOUND', message: 'Trigger workflow no longer exists.' } });
+  const inputParams = req.body?.input_params && typeof req.body.input_params === 'object'
+    ? req.body.input_params
+    : {};
+  const nested = await executeSubWorkflowDefinition({
+    wf,
+    principal: trigger.initiator,
+    inputParams,
+    depth: 0,
+    ancestry: [],
+    parentRunId: `trigger:${trigger.id}`,
+  });
+  trigger.last_invoked_at = new Date().toISOString();
+  trigger.invocation_count += 1;
+  globalStore.saveToDisk();
+  globalStore.recordAudit({
+    trace_id: nested.run?.trace_id || `tr_trigger_${Date.now()}`,
+    tenant_id: trigger.tenant_id, project_id: trigger.project_id,
+    actor_id: trigger.initiator.actor_id, actor_name: trigger.initiator.actor_name, actor_role: trigger.initiator.role,
+    event_type: 'RUN_CREATED', target_resource: `Workflow/${wf.id}`,
+    summary: `Signed trigger '${trigger.name}' invoked workflow '${wf.name}' (${nested.ok ? 'completed' : 'failed'})`,
+    payload_redacted: { trigger_id: trigger.id, run_id: nested.run?.id },
+    status: nested.ok ? 'SUCCESS' : 'FAILURE',
+  });
+  if (!nested.ok) {
+    return res.status(502).json({
+      error: { code: nested.code || 'TRIGGER_WORKFLOW_FAILED', message: nested.message || 'Triggered workflow failed.' },
+      data: { run: nested.run },
+    });
+  }
+  res.status(202).json({ success: true, data: { trigger_id: trigger.id, run: nested.run } });
+});
+
 apiRouter.get('/workflows', (req: Request, res: Response) => {
   const principal = (req as any).principal;
   const list = Array.from(globalStore.workflows.values()).filter(
@@ -4012,6 +4422,42 @@ apiRouter.post('/workflows/:id/run', async (req: Request, res: Response) => {
           workflowFailed = { code: 'TOOL_NOT_EXECUTABLE', message: reason };
           break;
         }
+      } else if (node.type === 'SUBWORKFLOW') {
+        const childWfId = String(node.config?.workflow_id || '');
+        const childWf = globalStore.workflows.get(childWfId);
+        if (!childWf) {
+          const reason = `Workflow '${childWfId}' is not registered.`;
+          steps.push({
+            step_id: `st_${node.id}_${layerIdx + 1}`, step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+            node_id: node.id, node_type: node.type, state: 'FAILED',
+            input: { layer: layerIdx + 1, node_id: node.id, workflow_id: childWfId },
+            error: reason, duration_ms: 0,
+          });
+          workflowFailed = { code: 'SUBWORKFLOW_NOT_FOUND', message: reason };
+          break;
+        }
+        const nestedInput = node.config?.input_params && typeof node.config.input_params === 'object'
+          ? node.config.input_params
+          : req.body?.input_params || {};
+        const nested = await executeSubWorkflowDefinition({
+          wf: childWf, principal, inputParams: nestedInput, depth: 0,
+          ancestry: [wf.id], parentRunId: runId,
+        });
+        steps.push({
+          step_id: `st_${node.id}_${layerIdx + 1}`, step_name: `Layer ${layerIdx + 1}: ${node.name}`,
+          node_id: node.id, node_type: node.type, state: nested.ok ? 'SUCCEEDED' : 'FAILED',
+          execution_mode: nested.executionMode,
+          input: { layer: layerIdx + 1, node_id: node.id, workflow_id: childWfId, child_run_id: nested.run?.id },
+          output: { status: nested.ok ? 'COMPLETED' : 'FAILED', child_run_id: nested.run?.id, child_output: nested.output },
+          error: nested.message, duration_ms: 0,
+        });
+        if (!nested.ok) {
+          workflowFailed = { code: nested.code || 'SUBWORKFLOW_FAILED', message: nested.message || 'Nested workflow failed.' };
+          break;
+        }
+        totalTokens += nested.tokens || 0;
+        totalCost += nested.cost || 0;
+        if (nested.executionMode === 'live') runExecutionMode = 'live';
       } else if (node.type === 'LOOP') {
         const loopRes = await executeWorkflowLoopNode({
           node,
