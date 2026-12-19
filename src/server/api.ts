@@ -12,6 +12,7 @@ import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
 import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
+import { globalAgentMemory, AGENT_MEMORY_KINDS, AgentMemoryKind } from '../domain/agentMemory';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
 import { globalProviderHealth } from '../domain/providerHealth';
@@ -1309,6 +1310,10 @@ apiRouter.get('/openapi.json', (req: Request, res: Response) => {
       '/api/v1/agents/{id}/run': { post: { summary: 'Execute agent run' } },
       '/api/v1/agents/{id}/team-run': { post: { summary: 'Delegate a goal to member agents in parallel and aggregate results' } },
       '/api/v1/agents/{id}/evaluations/run': { post: { summary: 'Run assertion-based agent evaluation cases and enforce a pass-rate gate' } },
+      '/api/v1/agents/{id}/memory': { get: { summary: 'List layered agent memory (session/working/episodic/semantic/procedural)' }, post: { summary: 'Write a layered agent memory entry' } },
+      '/api/v1/agents/{id}/memory/search': { post: { summary: 'Scope-aware memory retrieval with lexical and recency scoring' } },
+      '/api/v1/agents/{id}/memory/consolidate': { post: { summary: 'Deduplicate semantic/procedural memory and prune expired entries' } },
+      '/api/v1/agents/{id}/memory/{memoryId}': { delete: { summary: 'Delete one agent memory entry within tenant/project scope' } },
       '/api/v1/computer-use/sessions': { post: { summary: 'Create an isolated terminal/file workspace session' } },
       '/api/v1/computer-use/sessions/{id}/execute': { post: { summary: 'Run a shell command inside a network-isolated namespace' } },
       '/api/v1/browser-use/sessions': { post: { summary: 'Create an isolated headless Chromium session' } },
@@ -5012,6 +5017,138 @@ apiRouter.post('/agents/:id/evaluations/run', async (req: Request, res: Response
     evaluation: evaluation,
     ...(evaluation.passed ? {} : { error: { code: 'EVALUATION_GATE_FAILED', message: evaluation.gate_reason } }),
   });
+});
+
+
+function resolveAgentMemoryScope(req: Request, res: Response): { principal: any; agent: any; traceId: string } | null {
+  const principal = (req as any).principal;
+  const agent = globalStore.agents.get(req.params.id);
+  if (!agent) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+    return null;
+  }
+  try {
+    IdentityManager.verifyTenantBoundary(principal.tenant_id, agent.tenant_id);
+    IdentityManager.verifyProjectBoundary(principal.role, principal.project_ids, agent.project_id);
+  } catch (err: any) {
+    res.status(403).json({ error: { code: 'ACCESS_DENIED', message: err.message } });
+    return null;
+  }
+  const traceId = crypto.randomBytes(12).toString('hex');
+  return { principal, agent, traceId };
+}
+
+apiRouter.get('/agents/:id/memory', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  const kinds = String(req.query.kind || '')
+    .split(',')
+    .map((value) => value.trim().toUpperCase())
+    .filter((value) => (AGENT_MEMORY_KINDS as string[]).includes(value)) as AgentMemoryKind[];
+  const entries = globalAgentMemory.list({
+    tenant_id: scope.agent.tenant_id,
+    project_id: scope.agent.project_id,
+    agent_id: scope.agent.id,
+    kinds,
+    tag: req.query.tag ? String(req.query.tag) : undefined,
+  });
+  res.json({ success: true, agent_id: scope.agent.id, storage: globalAgentMemory.getStorageStatus(), entries });
+});
+
+apiRouter.post('/agents/:id/memory', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  const body = req.body || {};
+  const kind = String(body.kind || '').toUpperCase();
+  if (!(AGENT_MEMORY_KINDS as string[]).includes(kind)) {
+    return res.status(400).json({ error: { code: 'MEMORY_KIND_INVALID', message: `kind must be one of ${AGENT_MEMORY_KINDS.join(', ')}` } });
+  }
+  if (!String(body.content || '').trim()) {
+    return res.status(400).json({ error: { code: 'MEMORY_CONTENT_REQUIRED', message: 'content is required' } });
+  }
+  try {
+    const entry = globalAgentMemory.remember({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+      kind: kind as AgentMemoryKind,
+      content: String(body.content),
+      key: body.key ? String(body.key) : undefined,
+      tags: Array.isArray(body.tags) ? body.tags.map((tag: any) => String(tag)) : [],
+      importance: body.importance === undefined ? undefined : Number(body.importance),
+      ttl_seconds: body.ttl_seconds === undefined ? undefined : Number(body.ttl_seconds),
+      source_run_id: body.source_run_id ? String(body.source_run_id) : undefined,
+    });
+    globalStore.recordAudit({
+      trace_id: scope.traceId,
+      tenant_id: scope.principal.tenant_id,
+      project_id: scope.agent.project_id,
+      actor_id: scope.principal.actor_id,
+      actor_name: scope.principal.actor_name,
+      actor_role: scope.principal.role,
+      event_type: 'CONFIG_UPDATED',
+      target_resource: `AgentMemory/${scope.agent.id}`,
+      summary: `Memory ${kind} written for agent '${scope.agent.name}'`,
+      payload_redacted: { kind, tags: entry.tags, importance: entry.importance },
+      status: 'SUCCESS',
+    });
+    res.status(201).json({ success: true, entry });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_WRITE_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.post('/agents/:id/memory/search', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  const body = req.body || {};
+  const kinds = Array.isArray(body.kinds)
+    ? body.kinds.map((value: any) => String(value).toUpperCase()).filter((value: string) => (AGENT_MEMORY_KINDS as string[]).includes(value))
+    : [];
+  try {
+    const results = globalAgentMemory.search({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+      query: body.query ? String(body.query) : undefined,
+      kinds: kinds as AgentMemoryKind[],
+      tags: Array.isArray(body.tags) ? body.tags.map((tag: any) => String(tag)) : [],
+      limit: body.limit === undefined ? undefined : Number(body.limit),
+    });
+    res.json({ success: true, agent_id: scope.agent.id, query: body.query || '', results });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_SEARCH_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.post('/agents/:id/memory/consolidate', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  try {
+    const result = globalAgentMemory.consolidate({
+      tenant_id: scope.agent.tenant_id,
+      project_id: scope.agent.project_id,
+      agent_id: scope.agent.id,
+    });
+    res.json({ success: true, agent_id: scope.agent.id, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: { code: err.code || 'MEMORY_CONSOLIDATE_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.delete('/agents/:id/memory/:memoryId', (req: Request, res: Response) => {
+  const scope = resolveAgentMemoryScope(req, res);
+  if (!scope) return;
+  const removed = globalAgentMemory.forget({
+    tenant_id: scope.agent.tenant_id,
+    project_id: scope.agent.project_id,
+    agent_id: scope.agent.id,
+    memory_id: req.params.memoryId,
+  });
+  if (!removed) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Memory entry not found in this agent scope' } });
+  }
+  res.json({ success: true, agent_id: scope.agent.id, memory_id: req.params.memoryId });
 });
 
 apiRouter.post('/computer-use/sessions', (req: Request, res: Response) => {

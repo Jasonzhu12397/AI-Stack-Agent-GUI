@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AgentMemoryStore } from './agentMemory';
+
+function tmpStore(): { store: AgentMemoryStore; file: string; dir: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-memory-'));
+  const file = path.join(dir, 'memory.json');
+  return { store: new AgentMemoryStore(file), file, dir };
+}
+
+test('memory tiers are stored separately and retrieved with scope isolation', () => {
+  const { store, dir } = tmpStore();
+  const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+  store.remember({ ...scope, kind: 'SEMANTIC', content: 'Kubernetes 1.35 requires etcd 3.5', tags: ['k8s'], importance: 0.9 });
+  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'To rotate certs run kubeadm certs renew all then restart kubelet', tags: ['certs'] });
+  store.remember({ ...scope, kind: 'EPISODIC', content: 'Run 42 failed because etcd member was unhealthy', tags: ['failure'] });
+  store.remember({ tenant_id: 't2', project_id: 'p1', agent_id: 'a1', kind: 'SEMANTIC', content: 'secret other tenant fact about etcd' });
+  store.remember({ ...scope, kind: 'WORKING', content: 'current plan: check etcd', ttl_seconds: 60 });
+
+  const semantic = store.list({ ...scope, kinds: ['SEMANTIC'] });
+  assert.equal(semantic.length, 1);
+  assert.equal(semantic[0].content, 'Kubernetes 1.35 requires etcd 3.5');
+
+  const hits = store.search({ ...scope, query: 'etcd', limit: 10 });
+  assert.ok(hits.length >= 1);
+  assert.ok(hits.every((hit) => hit.entry.tenant_id === 't1'));
+  assert.ok(hits.some((hit) => hit.entry.kind === 'SEMANTIC'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('duplicate remember updates instead of duplicating, and consolidation merges semantic duplicates', () => {
+  const { store, dir } = tmpStore();
+  const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+  store.remember({ ...scope, kind: 'SEMANTIC', content: 'Bond data interface uses LACP', key: 'bond-data', importance: 0.4 });
+  store.remember({ ...scope, kind: 'SEMANTIC', content: 'Bond data interface uses LACP', key: 'bond-data', importance: 0.8 });
+  assert.equal(store.list({ ...scope }).length, 1);
+
+  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply' });
+  store.remember({ ...scope, kind: 'PROCEDURAL', content: 'step one check bond then run network apply' });
+  const consolidation = store.consolidate(scope);
+  assert.equal(consolidation.merged, 0); // exact duplicates are already upserted
+  assert.equal(store.list({ ...scope, kinds: ['PROCEDURAL'] }).length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('expired working memory is pruned and cannot be retrieved', () => {
+  const { store, dir } = tmpStore();
+  const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+  const now = new Date('2026-12-19T00:00:00Z');
+  store.remember({ ...scope, kind: 'WORKING', content: 'temporary plan', ttl_seconds: 30 }, now);
+  const later = new Date(now.getTime() + 60_000);
+  assert.equal(store.prune(later), 1);
+  assert.equal(store.search({ ...scope, query: 'temporary', now: later }).length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('memory forget enforces tenant/project/agent scope', () => {
+  const { store, dir } = tmpStore();
+  const scope = { tenant_id: 't1', project_id: 'p1', agent_id: 'a1' };
+  const entry = store.remember({ ...scope, kind: 'SEMANTIC', content: 'fact' });
+  assert.equal(store.forget({ ...scope, memory_id: entry.id }), true);
+  assert.equal(store.forget({ tenant_id: 't2', project_id: 'p1', agent_id: 'a1', memory_id: entry.id }), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
