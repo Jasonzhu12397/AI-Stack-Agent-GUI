@@ -426,7 +426,7 @@ func decodeMCPHTTPResponse(response *http.Response) (map[string]interface{}, err
 	return document, nil
 }
 
-func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interface{}, actorPerms []string) (map[string]interface{}, error) {
+func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interface{}, actorPerms []string, approval ...bool) (map[string]interface{}, error) {
 	r.mu.RLock()
 	srv, ok := r.servers[serverID]
 	if !ok {
@@ -458,7 +458,8 @@ func (r *Registry) InvokeTool(serverID, toolName string, args map[string]interfa
 		return nil, fmt.Errorf("PERMISSION_DENIED: MCP tool '%s' requires '%s'", toolName, targetTool.RequiredPermission)
 	}
 
-	if targetTool.RiskLevel == "HIGH" {
+	approved := len(approval) > 0 && approval[0]
+	if targetTool.RiskLevel == "HIGH" && !approved {
 		return map[string]interface{}{
 			"jsonrpc":           "2.0",
 			"decision":          "REQUIRE_APPROVAL",

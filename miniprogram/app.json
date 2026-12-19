@@ -1,0 +1,29 @@
+{
+  "pages": [
+    "pages/chat/index",
+    "pages/agents/index",
+    "pages/agent-detail/index",
+    "pages/login/index",
+    "pages/settings/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "Nova Atlas",
+    "navigationBarBackgroundColor": "#0f172a",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f8fafc",
+    "backgroundTextStyle": "dark"
+  },
+  "tabBar": {
+    "color": "#64748b",
+    "selectedColor": "#00a971",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/chat/index", "text": "对话" },
+      { "pagePath": "pages/agents/index", "text": "智能体" },
+      { "pagePath": "pages/settings/index", "text": "设置" }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

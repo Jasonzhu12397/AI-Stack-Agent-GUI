@@ -13,7 +13,11 @@ import { globalPaymentGateway } from './paymentGateway';
  *   return ERROR/SIMULATION_ONLY instead of pretending to succeed
  */
 export class ToolRuntime {
-  public static async execute(call: ToolCall, definition: ToolDefinition): Promise<ToolResult> {
+  public static async execute(
+    call: ToolCall,
+    definition: ToolDefinition,
+    options?: { approval_granted?: boolean },
+  ): Promise<ToolResult> {
     const startedAt = Date.now();
     const required = definition.input_schema?.required || [];
     for (const field of required) {
@@ -55,6 +59,7 @@ export class ToolRuntime {
             mcpToolName,
             (call.args || {}) as Record<string, any>,
             definition.permissions || [],
+            options?.approval_granted === true,
           );
         } catch (err: any) {
           return this.error(call, err?.message || String(err), startedAt);
@@ -66,6 +71,7 @@ export class ToolRuntime {
             startedAt,
           );
         }
+
         return this.ok(call, response.result, startedAt);
       }
 

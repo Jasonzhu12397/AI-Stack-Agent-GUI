@@ -197,3 +197,41 @@ test('MCP HTTP transport parses text/event-stream JSON-RPC frames', async () => 
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test('approved high-risk MCP call executes instead of returning a second approval gate', async () => {
+  const server = http.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: { power: 'reset' } }));
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as any;
+  process.env.MCP_SERVER_ENDPOINTS = JSON.stringify({
+    mcp_ironic_redfish: `http://127.0.0.1:${address.port}/mcp`,
+  });
+  try {
+    const registry = new MCPRegistry(null);
+    const gated = await registry.invokeTool(
+      'mcp_ironic_redfish',
+      'redfish_bmc_power_reset',
+      { host_name: 'bmh-1' },
+      ['HOST_MANAGE'],
+    );
+    assert.equal(gated.decision, 'REQUIRE_APPROVAL');
+
+    const approved = await registry.invokeTool(
+      'mcp_ironic_redfish',
+      'redfish_bmc_power_reset',
+      { host_name: 'bmh-1' },
+      ['HOST_MANAGE'],
+      true,
+    );
+    assert.equal(approved.decision, 'ALLOW');
+    assert.equal((approved.result as any).power, 'reset');
+  } finally {
+    delete process.env.MCP_SERVER_ENDPOINTS;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

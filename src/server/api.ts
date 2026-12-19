@@ -2401,9 +2401,33 @@ apiRouter.post('/mcp/servers/:id/invoke', async (req: Request, res: Response) =>
   if (!principal.grants.includes('RUN_EXECUTE') && principal.role !== 'PLATFORM_ADMIN') {
     return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Principal lacks RUN_EXECUTE grant.' } });
   }
-  const { tool_name, args } = req.body || {};
+  const { tool_name, args, approval_id } = req.body || {};
+  let approvalGranted = false;
+  if (approval_id) {
+    const approval = globalStore.approvals.get(String(approval_id));
+    if (!approval) {
+      return res.status(404).json({ error: { code: 'APPROVAL_NOT_FOUND', message: 'Approval record not found.' } });
+    }
+    if (approval.tenant_id !== principal.tenant_id || approval.project_id !== principal.active_project_id) {
+      return res.status(403).json({ error: { code: 'APPROVAL_SCOPE_DENIED', message: 'Approval belongs to another tenant or project.' } });
+    }
+    if (approval.status !== 'APPROVED') {
+      return res.status(409).json({ error: { code: 'APPROVAL_NOT_APPROVED', message: `Approval status is ${approval.status}.` } });
+    }
+    const expectedToolId = `mcp_${req.params.id}_${tool_name}`;
+    if (approval.tool_id !== expectedToolId && approval.tool_id !== tool_name) {
+      return res.status(409).json({ error: { code: 'APPROVAL_TOOL_MISMATCH', message: 'Approval does not cover this MCP tool.' } });
+    }
+    approvalGranted = true;
+  }
   try {
-    const result = await globalMCPRegistry.invokeTool(req.params.id, tool_name, args || {}, principal.grants || []);
+    const result = await globalMCPRegistry.invokeTool(
+      req.params.id,
+      tool_name,
+      args || {},
+      principal.grants || [],
+      approvalGranted,
+    );
     globalStore.recordAudit({
       trace_id: `tr_mcp_${Date.now()}`,
       tenant_id: principal.tenant_id,
@@ -4867,10 +4891,63 @@ apiRouter.post('/agents/:id/team-run', async (req: Request, res: Response) => {
         };
       },
       aggregate: async (results, sharedState) => {
-        const summary = `Lead agent '${lead.name}' aggregated ${results.length} member results: ${results
+        const allSucceeded = results.every(r => r.status === 'SUCCEEDED');
+        const deterministicSummary = `Lead agent '${lead.name}' aggregated ${results.length} member results: ${results
           .map(r => `${r.role}=${r.status}`)
           .join(', ')}. Shared outputs=${Object.keys(sharedState.outputs).length}.`;
-        return { summary, ok: results.every(r => r.status === 'SUCCEEDED') };
+        if (!allSucceeded) {
+          return { summary: deterministicSummary, ok: false };
+        }
+
+        // The lead agent performs the final synthesis when a live model is
+        // available. Sandbox output is never presented as a live synthesis.
+        const leadVersion = lead.published_versions.find(v => v.version === lead.active_version) || lead.published_versions[0];
+        if (!leadVersion) return { summary: deterministicSummary, ok: true };
+
+        const memberPayload = results.map(r => ({
+          assignment_id: r.assignment_id,
+          agent_id: r.agent_id,
+          role: r.role,
+          status: r.status,
+          output: typeof r.output === 'string' ? r.output.slice(0, 1200) : JSON.stringify(r.output ?? null).slice(0, 1200),
+        }));
+        const leadPrompt = [
+          'You are the lead agent validating member results for a multi-agent task.',
+          `Goal: ${String(req.body?.input_query || 'Multi-agent delegated task')}`,
+          `Member results: ${JSON.stringify(memberPayload)}`,
+          'Return a concise final answer. If a member failed or its output is insufficient, state the conflict or missing evidence explicitly; never claim success for a failed member.',
+        ].join('\n');
+
+        try {
+          const leadLlm = await executeGovernedLlmStep({
+            requestedModelId: leadVersion.snapshot.model_id,
+            requestedMode: 'auto',
+            prompt: leadPrompt,
+            systemPrompt: `${leadVersion.system_prompt}\nValidate and synthesize member results. Do not hide failures.`,
+            tenantId: principal.tenant_id,
+          });
+          if (leadLlm.ok !== false && leadLlm.execution_mode === 'live') {
+            memberSteps.push({
+              step_id: `st_team_lead_aggregate`,
+              step_name: 'Lead Agent: validate and synthesize member results',
+              node_id: lead.id,
+              node_type: 'LLM',
+              state: 'SUCCEEDED',
+              execution_mode: 'live',
+              input: { members: memberPayload.length },
+              output: leadLlm.output,
+              duration_ms: leadLlm.duration_ms,
+              token_usage: leadLlm.usage,
+            });
+            return {
+              summary: `[Lead Agent Synthesis] ${leadLlm.content}`,
+              ok: true,
+            };
+          }
+        } catch {
+          // Fall back to the deterministic aggregation summary below.
+        }
+        return { summary: deterministicSummary, ok: true };
       },
     });
   } catch (err: any) {
@@ -5460,7 +5537,7 @@ apiRouter.post('/approvals/:id/decide', async (req: Request, res: Response) => {
           step_id: approval.step_id,
           trace_id: run.trace_id,
         };
-        const result = await ToolRuntime.execute(toolCall, toolDef);
+        const result = await ToolRuntime.execute(toolCall, toolDef, { approval_granted: true });
         if (step) {
           step.state = result.status === 'SUCCESS' ? 'SUCCEEDED' : 'FAILED';
           step.output = result.validated_output;

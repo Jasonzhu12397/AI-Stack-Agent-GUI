@@ -1,0 +1,17 @@
+{
+  "description": "Nova Atlas WeChat Mini Program",
+  "packOptions": { "ignore": [], "include": [] },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.7.0",
+  "appid": "touristappid",
+  "projectname": "nova-atlas-miniprogram",
+  "condition": {}
+}

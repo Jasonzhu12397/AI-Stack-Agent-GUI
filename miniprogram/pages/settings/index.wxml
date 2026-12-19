@@ -1,0 +1,19 @@
+<view class="container">
+  <view class="card">
+    <view class="title">服务器</view>
+    <text class="label">API Base URL</text>
+    <input class="input" value="{{baseUrl}}" bindinput="onBaseUrl" placeholder="https://your-domain.com/api/v1" />
+    <button class="button-primary" bindtap="saveBaseUrl">保存并检测</button>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <view wx:if="{{health}}" style="margin-top:16rpx">
+      <view class="badge">服务正常</view>
+      <view class="subtitle" style="margin-top:8rpx">{{health.status || health.mode || 'UP'}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{principal}}">
+    <view class="title">当前账号</view>
+    <view class="subtitle">{{principal.actor_name}} · {{principal.role}}</view>
+    <button class="button-secondary" bindtap="logout">退出登录</button>
+  </view>
+</view>

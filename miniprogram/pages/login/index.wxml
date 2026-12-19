@@ -1,0 +1,19 @@
+<view class="container">
+  <view class="card">
+    <view class="title">Nova Atlas 微信端</view>
+    <view class="subtitle">登录后访问智能体、对话与分层记忆</view>
+
+    <view style="margin-top:28rpx">
+      <text class="label">账号 / 邮箱 / 手机号</text>
+      <input class="input" data-field="identifier" value="{{identifier}}" bindinput="onInput" placeholder="请输入账号" />
+    </view>
+    <view style="margin-top:20rpx">
+      <text class="label">密码</text>
+      <input class="input" data-field="password" password value="{{password}}" bindinput="onInput" placeholder="请输入密码" />
+    </view>
+
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <button class="button-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="submit">登录</button>
+    <button class="button-secondary" bindtap="openSettings">服务器设置</button>
+  </view>
+</view>

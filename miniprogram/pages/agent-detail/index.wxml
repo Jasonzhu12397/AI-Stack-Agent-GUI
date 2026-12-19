@@ -1,0 +1,39 @@
+<view class="container">
+  <view class="card" wx:if="{{agent}}">
+    <view class="row">
+      <view class="title">{{agent.name}}</view>
+      <view class="badge">{{agent.active_version || 'Draft'}}</view>
+    </view>
+    <view class="subtitle">{{agent.description}}</view>
+  </view>
+
+  <view class="card">
+    <view class="title">执行任务</view>
+    <textarea class="textarea" auto-height maxlength="2000" value="{{input}}" bindinput="onInput" placeholder="描述要执行的任务…" />
+    <button class="button-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="run">运行智能体</button>
+    <view wx:if="{{output}}" style="margin-top:18rpx;background:#f0fdf4;padding:16rpx;border-radius:12rpx;font-size:26rpx">{{output}}</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <view class="title">分层记忆</view>
+      <button class="button-secondary" style="width:140rpx;margin:0" bindtap="consolidate">去重</button>
+    </view>
+    <view wx:if="{{memory.length === 0}}" class="empty">暂无记忆</view>
+    <view wx:for="{{memory}}" wx:key="id" style="border-top:1rpx solid #e2e8f0;padding:12rpx 0">
+      <view class="row">
+        <text class="badge">{{item.kind}}</text>
+        <text class="subtitle">{{item.updated_at}}</text>
+      </view>
+      <view style="font-size:24rpx;margin-top:8rpx">{{item.content}}</view>
+    </view>
+    <view style="margin-top:16rpx">
+      <picker range="{{['SEMANTIC','PROCEDURAL','EPISODIC','WORKING','SESSION']}}" bindchange="onMemoryKind">
+        <view class="input">{{memoryKind}}</view>
+      </picker>
+      <textarea class="textarea" style="margin-top:12rpx" value="{{memoryContent}}" bindinput="onMemoryContent" placeholder="写入长期事实或成功流程" />
+      <button class="button-secondary" bindtap="addMemory">写入记忆</button>
+    </view>
+  </view>
+</view>

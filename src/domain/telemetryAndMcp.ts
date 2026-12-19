@@ -899,6 +899,7 @@ export class MCPRegistry {
     toolName: string,
     args: Record<string, any>,
     actorPerms: string[],
+    approvalGranted = false,
   ): Promise<{
     jsonrpc: '2.0';
     decision: 'ALLOW' | 'REQUIRE_APPROVAL';
@@ -920,7 +921,7 @@ export class MCPRegistry {
       throw new Error(`PERMISSION_DENIED: MCP tool '${toolName}' requires '${targetTool.required_permission}'`);
     }
 
-    if (targetTool.risk_level === 'HIGH') {
+    if (targetTool.risk_level === 'HIGH' && !approvalGranted) {
       return {
         jsonrpc: '2.0',
         decision: 'REQUIRE_APPROVAL',

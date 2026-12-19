@@ -1,0 +1,28 @@
+<view class="container">
+  <view class="card">
+    <view class="row">
+      <view class="title">智能体对话</view>
+      <view class="badge">{{agents.length}} Agents</view>
+    </view>
+    <picker range="{{agents}}" range-key="name" value="{{agentIndex}}" bindchange="onAgentChange">
+      <view class="input" style="margin-top:16rpx">
+        {{agents.length ? agents[agentIndex].name : '选择智能体'}}
+      </view>
+    </picker>
+  </view>
+
+  <view class="card">
+    <view wx:if="{{messages.length === 0}}" class="empty">还没有对话，选择一个智能体开始。</view>
+    <view wx:for="{{messages}}" wx:key="index" style="margin-bottom:18rpx">
+      <view style="font-size:22rpx;color:{{item.role === 'user' ? '#0369a1' : '#00875a'}};margin-bottom:6rpx">
+        {{item.role === 'user' ? '我' : '智能体'}} {{item.status || ''}}
+      </view>
+      <view style="background:{{item.role === 'user' ? '#eff6ff' : '#f0fdf4'}};padding:16rpx;border-radius:12rpx;font-size:26rpx;line-height:1.6">
+        {{item.text}}
+      </view>
+    </view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <textarea class="textarea" style="margin-top:16rpx" auto-height maxlength="2000" value="{{input}}" bindinput="onInput" placeholder="向智能体描述任务…" />
+    <button class="button-primary" loading="{{busy}}" disabled="{{busy}}" bindtap="send">发送并执行</button>
+  </view>
+</view>
