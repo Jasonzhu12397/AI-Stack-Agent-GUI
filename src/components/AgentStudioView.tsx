@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AgentDefinition, ToolDefinition, ModelConfig, Run } from '../contracts/types';
 import {
   Cpu,
@@ -36,6 +36,7 @@ interface AgentStudioViewProps {
   onDeleteAgentMemory?: (id: string, memoryId: string) => Promise<void>;
   onConsolidateAgentMemory?: (id: string) => Promise<any>;
   onRunAgentEvaluation?: (id: string, cases: any[]) => Promise<any>;
+  onLoadAgentEvaluations?: (id: string) => Promise<any[]>;
   onRunAgentTeam?: (id: string, goal: string, assignments: any[]) => Promise<any>;
   latestRun: Run | null;
 }
@@ -56,6 +57,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   onDeleteAgentMemory,
   onConsolidateAgentMemory,
   onRunAgentEvaluation,
+  onLoadAgentEvaluations,
   onRunAgentTeam,
   latestRun,
 }) => {
@@ -63,6 +65,15 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const isZh = language === 'zh';
   const [selectedAgentId, setSelectedAgentId] = useState<string>(agents[0]?.id || '');
   const agent = agents.find(a => a.id === selectedAgentId) || agents[0];
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!agent || !onLoadAgentEvaluations) return;
+    onLoadAgentEvaluations(agent.id)
+      .then(entries => { if (!cancelled) setEvaluationHistory(entries); })
+      .catch(() => { if (!cancelled) setEvaluationHistory([]); });
+    return () => { cancelled = true; };
+  }, [agent?.id, onLoadAgentEvaluations]);
 
   const [agentName, setAgentName] = useState(agent?.name || '');
   const [agentDesc, setAgentDesc] = useState(agent?.description || '');
@@ -88,6 +99,7 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
   const [deletingAgent, setDeletingAgent] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [memoryEntries, setMemoryEntries] = useState<any[]>([]);
+  const [evaluationHistory, setEvaluationHistory] = useState<any[]>([]);
   const [memoryKind, setMemoryKind] = useState('SEMANTIC');
   const [memoryContent, setMemoryContent] = useState('');
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -909,6 +921,10 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                     }
                     const result = await onRunAgentEvaluation(agent.id, cases);
                     setEvalResult(result);
+                    if (onLoadAgentEvaluations) {
+                      const entries = await onLoadAgentEvaluations(agent.id);
+                      setEvaluationHistory(entries);
+                    }
                   } catch (err: any) {
                     setEvalError(err?.message || (isZh ? '评测失败' : 'Evaluation failed'));
                   } finally {
@@ -948,6 +964,30 @@ export const AgentStudioView: React.FC<AgentStudioViewProps> = ({
                 {evalResult.evaluation?.gate_reason && (
                   <div className="font-mono">{evalResult.evaluation.gate_reason}</div>
                 )}
+              </div>
+            )}
+
+            {evaluationHistory.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  {isZh ? '历史评测记录' : 'Evaluation history'} ({evaluationHistory.length})
+                </div>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {evaluationHistory.slice(0, 10).map((entry: any) => (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] font-mono ${
+                        entry.passed
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      <span>{entry.version}</span>
+                      <span>{entry.passed ? 'PASS' : 'FAIL'} · {entry.passed_cases}/{entry.total}</span>
+                      <span>{new Date(entry.created_at).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
