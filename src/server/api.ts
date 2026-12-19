@@ -4749,11 +4749,24 @@ apiRouter.post('/agents/:id/team-run', async (req: Request, res: Response) => {
         if (!toolDef) {
           // No executable tool: the member answers through the governed model
           // path. In sandbox mode this is explicitly a simulated answer.
+          const memberMemoryHits = globalAgentMemory.search({
+            tenant_id: principal.tenant_id,
+            project_id: member.project_id,
+            agent_id: member.id,
+            query: assignment.task,
+            kinds: ['SEMANTIC', 'PROCEDURAL', 'EPISODIC'],
+            limit: 5,
+          });
+          const memberMemoryBlock = memberMemoryHits.length
+            ? `\n[成员分层记忆 — 仅供参考]\n${memberMemoryHits
+                .map((hit) => `- (${hit.entry.kind}) ${hit.entry.content}`)
+                .join('\n')}`
+            : '';
           const llm = await executeGovernedLlmStep({
             requestedModelId: version.snapshot.model_id,
             requestedMode: 'sandbox',
             prompt: assignment.task,
-            systemPrompt: version.system_prompt,
+            systemPrompt: `${version.system_prompt}${memberMemoryBlock}`,
             tenantId: principal.tenant_id,
           });
           if (llm.ok === false) {
