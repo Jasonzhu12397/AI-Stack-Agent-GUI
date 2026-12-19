@@ -10,7 +10,8 @@ COPY go.mod ./
 COPY . ./
 
 # Compile statically linked binary with stripped symbols
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/agent-studio-go-server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/agent-studio-go-server ./cmd/server \
+    && CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/fabricctl ./cmd/fabricctl
 
 # Minimal production image
 FROM alpine:3.19
@@ -18,6 +19,7 @@ RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=builder /app/agent-studio-go-server /app/agent-studio-go-server
+COPY --from=builder /app/fabricctl /app/fabricctl
 
 ENV PORT=8080
 EXPOSE 8080
