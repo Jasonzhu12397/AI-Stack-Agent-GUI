@@ -2,6 +2,7 @@ package fabric
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,14 +24,17 @@ type L2Port struct {
 
 // L2Device is a switch that participates in the Layer-2 VLAN fabric.
 type L2Device struct {
-	ID    string   `json:"id"`
-	Ports []L2Port `json:"ports"`
+	ID         string   `json:"id"`
+	Role       string   `json:"role,omitempty"`
+	LoopbackIP string   `json:"loopback_ip,omitempty"`
+	Ports      []L2Port `json:"ports"`
 }
 
 // L2VLAN optionally names a VLAN rendered on every participating switch.
 type L2VLAN struct {
 	ID   int    `json:"id"`
 	Name string `json:"name,omitempty"`
+	VNI  int    `json:"vni,omitempty"`
 }
 
 type L2FabricRequest struct {
@@ -40,6 +44,7 @@ type L2FabricRequest struct {
 
 type L2FabricResult struct {
 	VLANS   []int             `json:"vlans"`
+	VNIs    map[int]int       `json:"vnis,omitempty"`
 	Configs map[string]string `json:"configs"`
 }
 
@@ -78,11 +83,23 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		return nil, fmt.Errorf("L2_DEVICES_REQUIRED")
 	}
 	declared := map[int]string{}
+	vniByVLAN := map[int]int{}
+	vniOwners := map[int]int{}
 	for _, v := range request.VLANS {
 		if !validVLAN(v.ID) {
 			return nil, fmt.Errorf("L2_VLAN_ID_INVALID: %d must be 1-4094", v.ID)
 		}
 		declared[v.ID] = strings.TrimSpace(v.Name)
+		if v.VNI != 0 {
+			if v.VNI < 1 || v.VNI > 16777215 {
+				return nil, fmt.Errorf("L2_VNI_INVALID: %d must be 1-16777215", v.VNI)
+			}
+			if owner, ok := vniOwners[v.VNI]; ok && owner != v.ID {
+				return nil, fmt.Errorf("L2_VNI_DUPLICATE: %d used by VLAN %d and %d", v.VNI, owner, v.ID)
+			}
+			vniOwners[v.VNI] = v.ID
+			vniByVLAN[v.ID] = v.VNI
+		}
 	}
 	allVLANs := map[int]bool{}
 	for id := range declared {
@@ -99,8 +116,18 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			return nil, fmt.Errorf("L2_DEVICE_DUPLICATE: %s", id)
 		}
 		seenDevices[id] = true
+		role := strings.ToLower(strings.TrimSpace(device.Role))
+		if role != "" && !validRole(role) {
+			return nil, fmt.Errorf("L2_DEVICE_ROLE_INVALID: %s (%s)", id, device.Role)
+		}
 		if len(device.Ports) == 0 {
 			return nil, fmt.Errorf("L2_DEVICE_PORTS_REQUIRED: %s", id)
+		}
+		if len(vniByVLAN) > 0 {
+			ip := net.ParseIP(strings.TrimSpace(device.LoopbackIP))
+			if ip == nil || ip.To4() == nil {
+				return nil, fmt.Errorf("L2_VTEP_LOOPBACK_REQUIRED: %s valid IPv4 loopback_ip is required for VXLAN", id)
+			}
 		}
 		seenPorts := map[string]bool{}
 		lines := []string{
@@ -142,6 +169,9 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		}
 		for vlan := range deviceVLANs {
 			allVLANs[vlan] = true
+			if len(vniByVLAN) > 0 && vniByVLAN[vlan] == 0 {
+				return nil, fmt.Errorf("L2_VNI_REQUIRED: device %s uses VLAN %d without a VNI", id, vlan)
+			}
 		}
 		vlanIDs := make([]int, 0, len(deviceVLANs))
 		for vlan := range deviceVLANs {
@@ -152,6 +182,22 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 			lines = append(lines, fmt.Sprintf("vlan %d", vlan))
 			if name := declared[vlan]; name != "" {
 				lines = append(lines, "   name "+name)
+			}
+			lines = append(lines, "!")
+		}
+		if len(vniByVLAN) > 0 {
+			lines = append(lines,
+				"interface Loopback0",
+				"   ip address "+strings.TrimSpace(device.LoopbackIP)+"/32",
+				"!",
+				"interface Vxlan1",
+				"   vxlan source-interface Loopback0",
+				"   vxlan udp-port 4789",
+			)
+			for _, vlan := range vlanIDs {
+				if vni := vniByVLAN[vlan]; vni > 0 {
+					lines = append(lines, fmt.Sprintf("   vxlan vlan %d vni %d", vlan, vni))
+				}
 			}
 			lines = append(lines, "!")
 		}
@@ -180,7 +226,10 @@ func RenderL2Fabric(request L2FabricRequest) (*L2FabricResult, error) {
 		vlanIDs = append(vlanIDs, vlan)
 	}
 	sort.Ints(vlanIDs)
-	return &L2FabricResult{VLANS: vlanIDs, Configs: configs}, nil
+	if len(vniByVLAN) == 0 {
+		vniByVLAN = nil
+	}
+	return &L2FabricResult{VLANS: vlanIDs, VNIs: vniByVLAN, Configs: configs}, nil
 }
 
 // MergeL2Section replaces the managed L2 section in an existing desired

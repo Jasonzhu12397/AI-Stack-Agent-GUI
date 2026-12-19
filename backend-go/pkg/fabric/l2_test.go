@@ -68,3 +68,57 @@ func TestMergeL2SectionReplacesOnlyManagedBlock(t *testing.T) {
 		t.Fatal("duplicate L2 sections")
 	}
 }
+
+func TestRenderL2VXLANLeavesAreL2Only(t *testing.T) {
+	result, err := RenderL2Fabric(L2FabricRequest{
+		VLANS: []L2VLAN{{ID: 100, Name: "pxe", VNI: 10100}, {ID: 200, Name: "workload", VNI: 10200}},
+		Devices: []L2Device{
+			{ID: "leaf-1", Role: "leaf", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}}},
+			{ID: "spine-1", Role: "spine", LoopbackIP: "10.255.0.3", Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"leaf-1", "spine-1"} {
+		cfg := result.Configs[id]
+		if strings.Contains(cfg, "router bgp") {
+			t.Fatalf("%s must be L2-only, no router bgp:\n%s", id, cfg)
+		}
+		for _, expected := range []string{
+			"interface Loopback0", "ip address 10.255.0.", "interface Vxlan1",
+			"vxlan source-interface Loopback0", "vxlan vlan 100 vni 10100", "vxlan vlan 200 vni 10200",
+		} {
+			if !strings.Contains(cfg, expected) {
+				t.Fatalf("%s missing %q:\n%s", id, expected, cfg)
+			}
+		}
+	}
+	if result.VNIs[100] != 10100 || result.VNIs[200] != 10200 {
+		t.Fatalf("unexpected VNI map: %+v", result.VNIs)
+	}
+}
+
+func TestRenderL2VXLANRejectsInvalidVNIAndMissingLoopback(t *testing.T) {
+	_, err := RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100}, {ID: 200, VNI: 10100}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "trunk", VLANs: []int{100, 200}}}}},
+	})
+	if err == nil {
+		t.Fatal("duplicate VNI must be rejected")
+	}
+	_, err = RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100}},
+		Devices: []L2Device{{ID: "leaf-1", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 100}}}},
+	})
+	if err == nil {
+		t.Fatal("missing VTEP loopback must be rejected")
+	}
+	_, err = RenderL2Fabric(L2FabricRequest{
+		VLANS:   []L2VLAN{{ID: 100, VNI: 10100}},
+		Devices: []L2Device{{ID: "leaf-1", LoopbackIP: "10.255.0.2", Ports: []L2Port{{Name: "Ethernet1", Mode: "access", VLAN: 200}}}},
+	})
+	if err == nil {
+		t.Fatal("used VLAN without VNI must be rejected")
+	}
+}

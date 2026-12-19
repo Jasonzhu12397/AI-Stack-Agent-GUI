@@ -42,11 +42,12 @@ func validRole(role string) bool {
 	return false
 }
 
-// AutoProvisionIBGP turns a list of freshly onboarded switches into a single
-// iBGP fabric. It allocates one /32 loopback per device from 10.255.0.0/16,
-// keeps one independent ASN for the fabric, and makes every spine a route
-// reflector for the leaf and border-leaf clients. It fails closed on duplicate
-// device IDs, unknown roles, or an ASN outside the valid range.
+// AutoProvisionIBGP renders the L3/BGP layer for a role-based fabric. Only
+// border leaves receive router bgp; spine and leaf switches are intentionally
+// skipped because they are Layer-2 VTEPs configured by the L2/VXLAN path.
+// Loopbacks are still allocated for every device as VTEP identities. It fails
+// closed on duplicate IDs, unknown roles, a missing border leaf or an invalid
+// ASN.
 func AutoProvisionIBGP(fabricASN int, devices []OnboardDevice) (*OnboardResult, error) {
 	if !validASN(fabricASN) {
 		return nil, fail("FABRIC_ASN_INVALID")
@@ -69,23 +70,24 @@ func AutoProvisionIBGP(fabricASN int, devices []OnboardDevice) (*OnboardResult, 
 	}
 	sort.Slice(normalized, func(i, j int) bool { return normalized[i].ID < normalized[j].ID })
 
-	spines, clients := make([]string, 0), make([]string, 0)
+	// L3/BGP belongs on border leaves only. Spine and leaf switches are L2
+	// VTEPs and receive VLAN/VXLAN configuration from the L2 fabric API; they
+	// must never be given a BGP router stanza.
+	borderLeaves := make([]string, 0)
 	for _, device := range normalized {
-		if device.Role == "spine" {
-			spines = append(spines, device.ID)
-		} else {
-			clients = append(clients, device.ID)
+		if device.Role == "border_leaf" {
+			borderLeaves = append(borderLeaves, device.ID)
 		}
 	}
-	if len(spines) == 0 {
-		return nil, fail("NETWORK_FABRIC_SPINE_ROUTE_REFLECTOR_REQUIRED")
+	if len(borderLeaves) == 0 {
+		return nil, fail("NETWORK_FABRIC_BORDER_LEAF_REQUIRED")
 	}
 
 	_, loopbackNet, _ := net.ParseCIDR(fabricrouting.LoopbackCIDR)
 	result := &OnboardResult{
 		FabricASN:    fabricASN,
 		LoopbackCIDR: fabricrouting.LoopbackCIDR,
-		IBGPMode:     fabricrouting.IBGPMode,
+		IBGPMode:     "border_leaf_l3",
 		Configs:      map[string]string{},
 	}
 	loopbacks := map[string]string{}
@@ -107,13 +109,11 @@ func AutoProvisionIBGP(fabricASN int, devices []OnboardDevice) (*OnboardResult, 
 	}
 
 	for _, device := range normalized {
-		neighbors := clients
-		reflector := false
-		if device.Role == "spine" {
-			reflector = true
-		} else {
-			neighbors = spines
+		if device.Role != "border_leaf" {
+			// Spine/leaf are L2-only: no router bgp, no BGP neighbors.
+			continue
 		}
+		neighbors := borderLeaves
 		var b strings.Builder
 		fmt.Fprintf(&b, "hostname %s\n!\n", device.ID)
 		fmt.Fprintf(&b, "interface lo\n ip address %s/32\n!\n", loopbacks[device.ID])
@@ -129,13 +129,6 @@ func AutoProvisionIBGP(fabricASN int, devices []OnboardDevice) (*OnboardResult, 
 		}
 		b.WriteString(" !\n address-family ipv4 unicast\n")
 		fmt.Fprintf(&b, "  network %s/32\n", loopbacks[device.ID])
-		if reflector {
-			for _, neighbor := range sorted {
-				if neighbor != device.ID {
-					fmt.Fprintf(&b, "  neighbor %s route-reflector-client\n", loopbacks[neighbor])
-				}
-			}
-		}
 		b.WriteString(" exit-address-family\n!\n")
 		result.Configs[device.ID] = b.String()
 		result.Deployment = append(result.Deployment, map[string]interface{}{

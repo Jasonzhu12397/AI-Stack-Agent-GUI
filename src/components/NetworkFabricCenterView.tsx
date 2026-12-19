@@ -65,7 +65,7 @@ export const NetworkFabricCenterView: React.FC = () => {
   const [applyResults, setApplyResults] = useState<any[]>([]);
   const [l2Draft, setL2Draft] = useState(JSON.stringify([
     {
-      id: 'leaf-1', host: '10.20.0.2', vendor: 'arista',
+      id: 'leaf-1', role: 'leaf', loopback_ip: '10.255.0.2', host: '10.20.0.2', vendor: 'arista',
       ports: [
         { name: 'Ethernet1', mode: 'access', vlan: 100 },
         { name: 'Ethernet2', mode: 'trunk', vlans: [100, 200] },
@@ -73,8 +73,8 @@ export const NetworkFabricCenterView: React.FC = () => {
     },
   ], null, 2));
   const [l2VLANs, setL2VLANs] = useState(JSON.stringify([
-    { id: 100, name: 'pxe' },
-    { id: 200, name: 'workload' },
+    { id: 100, name: 'pxe', vni: 10100 },
+    { id: 200, name: 'workload', vni: 10200 },
   ], null, 2));
   const [l2Result, setL2Result] = useState<any>(null);
   const [l2ApplyResults, setL2ApplyResults] = useState<any[]>([]);
@@ -203,8 +203,8 @@ export const NetworkFabricCenterView: React.FC = () => {
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-3xl">
               {zh
-                ? '设备接入后自动分配 Loopback、绑定独立 ASN 并推送 iBGP，组成交换机 iBGP 局域网；同时隔离 Calico、Workload、Customer Edge 与租户 CNI。产品保留地址不可修改。'
-                : 'Onboarding auto-allocates loopbacks, binds a dedicated ASN and pushes iBGP to form the switch fabric LAN, while isolating Calico, workload, customer edge and tenant CNI. Reserved addresses are read-only.'}
+                ? 'L3/BGP 只下发到 Border Leaf；Spine 与 Leaf 保持纯 L2，只配置 VLAN、VXLAN 与 VNI，不再被误下发 router bgp。产品保留地址不可修改。'
+                : 'L3/BGP is rendered on border leaves only. Spine and leaf stay Layer-2 with VLAN, VXLAN and VNI config and are never given router bgp. Reserved addresses are read-only.'}
             </p>
           </div>
           <button
@@ -270,7 +270,7 @@ export const NetworkFabricCenterView: React.FC = () => {
             </h2>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
               <CheckCircle2 className="w-3 h-3" />
-              {zh ? 'iBGP 模式：Spine Route Reflector' : `iBGP: ${constants?.ibgp_mode || 'spine_route_reflector'}`}
+              {zh ? 'L3 仅 Border Leaf / L2 Spine+Leaf VXLAN' : 'L3 border leaves only / L2 spine+leaf VXLAN'}
             </span>
           </div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -303,13 +303,13 @@ export const NetworkFabricCenterView: React.FC = () => {
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-[#2563EB]" />
             <h2 className="text-sm font-semibold text-slate-900">
-              {zh ? '设备接入即自动推送 iBGP' : 'Onboarding automatically pushes iBGP'}
+              {zh ? 'Border Leaf L3 / Spine+Leaf L2 角色隔离' : 'Border Leaf L3 / Spine+Leaf L2 role split'}
             </h2>
           </div>
           <p className="mt-1 text-xs text-slate-600">
             {zh
-              ? '不需要手工维护邻居：交换机完成接入后，系统按固定 10.255.0.0/16 分配 Loopback、绑定本 Fabric 独立 ASN，生成 RR/Client 配置并下发，再由读回结果确认 iBGP 局域网已建立。'
-              : 'No manual peer setup: after a switch onboards, the system allocates a loopback from 10.255.0.0/16, binds this fabric’s ASN, renders RR/client config, pushes it, and verifies the iBGP fabric from read-back.'}
+              ? 'Border Leaf 获得 L3/BGP 与 Loopback；Spine/Leaf 不会收到 BGP 配置，它们只通过下方 VLAN/L2 面板下发 VLAN、VXLAN 和 VNI。所有设备配置仍写入同一份期望状态并回读校验。'
+              : 'Border leaves receive L3/BGP and loopbacks. Spine/leaf never receive BGP; they are configured only from the VLAN/L2 panel below with VLAN, VXLAN and VNI. All devices still share one desired state and verified read-back.'}
           </p>
           <div className="mt-3 grid gap-2 text-[11px] text-slate-600 md:grid-cols-4">
             {(zh ? ['① 设备接入上报 ID / 角色', '② 自动分配 /32 Loopback 与独立 ASN', '③ 生成并推送 Spine RR / Client 配置', '④ 读回邻居与路由，失败即回滚'] : ['1. Device reports ID / role', '2. Auto /32 loopback + ASN', '3. Render & push RR/client config', '4. Read back peers; rollback on failure']).map((step) => (

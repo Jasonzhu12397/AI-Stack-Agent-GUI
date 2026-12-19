@@ -88,8 +88,8 @@ Topology file:
 
 L2 file:
   {
-    "vlans": [{"id":100,"name":"pxe"},{"id":200,"name":"workload"}],
-    "devices": [{"id":"leaf-1","host":"10.20.0.2","ports":[
+    "vlans": [{"id":100,"name":"pxe","vni":10100},{"id":200,"name":"workload","vni":10200}],
+    "devices": [{"id":"leaf-1","role":"leaf","loopback_ip":"10.255.0.2","host":"10.20.0.2","ports":[
       {"name":"Ethernet1","mode":"access","vlan":100},
       {"name":"Ethernet2","mode":"trunk","vlans":[100,200]}
     ]}]
@@ -360,6 +360,8 @@ func applySwitchConfigs(configs map[string]string, byID map[string]topologyDevic
 
 type l2Device struct {
 	ID          string          `json:"id"`
+	Role        string          `json:"role,omitempty"`
+	LoopbackIP  string          `json:"loopback_ip,omitempty"`
 	Host        string          `json:"host,omitempty"`
 	Port        int             `json:"port,omitempty"`
 	Vendor      string          `json:"vendor,omitempty"`
@@ -391,7 +393,7 @@ func loadL2(path string) (*l2File, error) {
 func renderL2File(file *l2File) (*fabric.L2FabricResult, error) {
 	devices := make([]fabric.L2Device, 0, len(file.Devices))
 	for _, d := range file.Devices {
-		devices = append(devices, fabric.L2Device{ID: d.ID, Ports: d.Ports})
+		devices = append(devices, fabric.L2Device{ID: d.ID, Role: d.Role, LoopbackIP: d.LoopbackIP, Ports: d.Ports})
 	}
 	return fabric.RenderL2Fabric(fabric.L2FabricRequest{VLANS: file.VLANS, Devices: devices})
 }

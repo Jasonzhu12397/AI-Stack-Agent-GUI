@@ -128,3 +128,35 @@ func TestFabricL2RenderAndDryRunApplyPersistsMergedDesired(t *testing.T) {
 		t.Fatalf("L2 desired state was not persisted: %+v", records)
 	}
 }
+
+func TestFabricOnboardOnlyRendersL3ForBorderLeaf(t *testing.T) {
+	srv := newTestServer()
+	rr := doJSONReq(srv, "POST", "/api/v1/metal3/fabric/ibgp/onboard", "usr_elena_admin", map[string]interface{}{
+		"fabric_asn": 65000,
+		"devices": []map[string]string{
+			{"id": "spine-1", "role": "spine"},
+			{"id": "leaf-1", "role": "leaf"},
+			{"id": "border-1", "role": "border_leaf"},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("onboard status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Configs map[string]string `json:"configs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload.Data.Configs["spine-1"]; ok {
+		t.Fatal("spine must not receive a BGP config")
+	}
+	if _, ok := payload.Data.Configs["leaf-1"]; ok {
+		t.Fatal("leaf must not receive a BGP config")
+	}
+	if !strings.Contains(payload.Data.Configs["border-1"], "router bgp 65000") {
+		t.Fatal("border leaf must receive BGP")
+	}
+}

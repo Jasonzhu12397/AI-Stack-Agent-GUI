@@ -14,11 +14,11 @@ func TestAutoProvisionIBGPPushesLoopbackFabric(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.FabricASN != 65001 || result.IBGPMode != "spine_route_reflector" {
+	if result.FabricASN != 65001 || result.IBGPMode != "border_leaf_l3" {
 		t.Fatalf("unexpected fabric identity: %+v", result)
 	}
-	if len(result.Devices) != 3 || len(result.Configs) != 3 || len(result.Deployment) != 3 {
-		t.Fatalf("expected three onboarded devices, got %+v", result)
+	if len(result.Devices) != 3 || len(result.Configs) != 1 || len(result.Deployment) != 1 {
+		t.Fatalf("expected three devices but only border leaf L3 config, got %+v", result)
 	}
 	loops := map[string]string{}
 	for _, device := range result.Devices {
@@ -27,19 +27,18 @@ func TestAutoProvisionIBGPPushesLoopbackFabric(t *testing.T) {
 		}
 		loops[device.ID] = device.Loopback
 	}
-	spine := result.Configs["spine-1"]
-	if !strings.Contains(spine, "neighbor "+loops["leaf-2"]+" remote-as 65001") {
-		t.Fatalf("spine must peer with leaf over loopback:\n%s", spine)
+	if _, ok := result.Configs["spine-1"]; ok {
+		t.Fatal("spine must be L2-only and must not receive a BGP config")
 	}
-	if !strings.Contains(spine, "neighbor "+loops["leaf-2"]+" route-reflector-client") {
-		t.Fatalf("spine must reflect to leaf clients:\n%s", spine)
+	if _, ok := result.Configs["leaf-2"]; ok {
+		t.Fatal("leaf must be L2-only and must not receive a BGP config")
 	}
-	leaf := result.Configs["leaf-2"]
-	if !strings.Contains(leaf, "neighbor "+loops["spine-1"]+" remote-as 65001") {
-		t.Fatalf("leaf must peer with spine loopback:\n%s", leaf)
+	border := result.Configs["border-1"]
+	if !strings.Contains(border, "router bgp 65001") {
+		t.Fatalf("border leaf must receive L3 BGP:\n%s", border)
 	}
-	if strings.Contains(leaf, "route-reflector-client") {
-		t.Fatalf("leaf must not act as reflector:\n%s", leaf)
+	if strings.Contains(border, "route-reflector-client") {
+		t.Fatalf("border leaf mesh must not use route reflection:\n%s", border)
 	}
 	for _, device := range result.Devices {
 		if !strings.HasPrefix(device.Loopback, "10.255.") {
