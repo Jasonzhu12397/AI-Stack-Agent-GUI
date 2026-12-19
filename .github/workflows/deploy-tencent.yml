@@ -43,10 +43,30 @@ jobs:
           upload() {
             # Use the SSH transport directly instead of scp/sftp; some hardened
             # hosts have a broken or disabled sftp subsystem that silently hangs.
-            timeout 300 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'cat > /tmp/aiagent-v2-deploy.tgz' < /tmp/aiagent-v2-deploy.tgz
+            local_size=$(stat -c%s /tmp/aiagent-v2-deploy.tgz)
+            timeout 420 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'cat > /tmp/aiagent-v2-deploy.tgz.part' < /tmp/aiagent-v2-deploy.tgz
+            remote_size=$(ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} "stat -c%s /tmp/aiagent-v2-deploy.tgz.part")
+            if [ "$local_size" != "$remote_size" ]; then
+              echo "Archive size mismatch local=${local_size} remote=${remote_size}" >&2
+              return 1
+            fi
+            ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'gzip -t /tmp/aiagent-v2-deploy.tgz.part && mv /tmp/aiagent-v2-deploy.tgz.part /tmp/aiagent-v2-deploy.tgz'
             timeout 120 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'cat > /tmp/deploy-restart.sh' < .github/scripts/deploy-restart.sh
           }
-          timeout 30 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'df -h /tmp /opt; free -m; uptime' || true
+          timeout 60 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} 'df -h /tmp /opt; free -m; uptime' || true
+          echo "Reclaiming deployment host disk space"
+          timeout 180 ssh $SSH_OPTS root@${{ secrets.TENCENT_HOST }} '
+            rm -f /tmp/aiagent-v2-deploy.tgz /tmp/aiagent-v2-deploy.tgz.part
+            journalctl --vacuum-size=100M >/dev/null 2>&1 || true
+            apt-get clean >/dev/null 2>&1 || true
+            rm -rf /root/.cache /var/cache/apt/archives/* 2>/dev/null || true
+            if command -v docker >/dev/null 2>&1; then
+              docker image prune -af >/dev/null 2>&1 || true
+              docker builder prune -af >/dev/null 2>&1 || true
+            fi
+            find /opt -maxdepth 2 -type f -name "*.tgz" -mmin +60 -delete 2>/dev/null || true
+            df -h /tmp /opt
+          ' || true
           ok=0
           for attempt in 1 2 3; do
             echo "Deploy upload attempt ${attempt}/3"
