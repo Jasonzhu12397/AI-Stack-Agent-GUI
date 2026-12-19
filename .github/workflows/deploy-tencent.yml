@@ -35,7 +35,7 @@ jobs:
             echo "METAL3_PUBLIC_BASE_URL repository variable is required" >&2
             exit 1
           fi
-          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "set -e; touch /etc/aiagent-v2.env; sed -i '/^METAL3_GITHUB_TOKEN=/d; /^METAL3_PUBLIC_BASE_URL=/d; /^METAL3_BOOTSTRAP_CALLBACK_URL=/d' /etc/aiagent-v2.env; echo 'METAL3_GITHUB_TOKEN=${METAL3_GITHUB_TOKEN}' >> /etc/aiagent-v2.env; echo 'METAL3_PUBLIC_BASE_URL=${METAL3_PUBLIC_BASE_URL%/}' >> /etc/aiagent-v2.env; echo 'METAL3_BOOTSTRAP_CALLBACK_URL=${METAL3_PUBLIC_BASE_URL%/}/api/v1/metal3/bootstrap/' >> /etc/aiagent-v2.env; systemctl restart aiagent-v2.service"
+          ssh -i ~/.ssh/deploy_rsa -o ConnectTimeout=30 root@${{ secrets.TENCENT_HOST }} "set -e; touch /etc/aiagent-v2.env; sed -i '/^METAL3_GITHUB_TOKEN=/d; /^METAL3_PUBLIC_BASE_URL=/d; /^METAL3_BOOTSTRAP_CALLBACK_URL=/d; /^INFRA_AUTH_TEST_BYPASS=/d; /^ALLOW_ANONYMOUS_INFRA_API=/d' /etc/aiagent-v2.env; echo 'METAL3_GITHUB_TOKEN=${METAL3_GITHUB_TOKEN}' >> /etc/aiagent-v2.env; echo 'METAL3_PUBLIC_BASE_URL=${METAL3_PUBLIC_BASE_URL%/}' >> /etc/aiagent-v2.env; echo 'METAL3_BOOTSTRAP_CALLBACK_URL=${METAL3_PUBLIC_BASE_URL%/}/api/v1/metal3/bootstrap/' >> /etc/aiagent-v2.env; systemctl restart aiagent-v2.service"
 
       - name: Upload and restart
         run: |
