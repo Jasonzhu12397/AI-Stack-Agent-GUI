@@ -3188,6 +3188,26 @@ apiRouter.post('/domestic/dispatch', async (req: Request, res: Response) => {
     is_at_all,
   });
 
+  if (!result.success) {
+    globalStore.recordAudit({
+      trace_id: `tr_dispatch_fail_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'EXTERNAL_WEBHOOK_DISPATCH',
+      target_resource: `Connector/${String(platform).toUpperCase()}`,
+      summary: `Failed to dispatch ${platform} message: ${result.error}`,
+      payload_redacted: result.sanitized_preview,
+      status: 'FAILURE',
+    });
+    const clientError = String(result.error || '').startsWith('DOMESTIC_TARGET_URL');
+    return res.status(clientError ? 400 : 502).json({
+      error: { code: result.error || 'DOMESTIC_DISPATCH_FAILED', message: 'Domestic connector dispatch did not succeed.' },
+    });
+  }
+
   // Record audit event
   globalStore.recordAudit({
     trace_id: `tr_dispatch_${Date.now()}`,

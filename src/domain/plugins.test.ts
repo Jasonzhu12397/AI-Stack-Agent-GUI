@@ -43,14 +43,15 @@ test('WeatherEngine queries meteorological conditions and computes forecasts', (
   assert.ok(tokyo.temperature > 50);
 });
 
-test('DomesticAppDispatcher formats payloads for Feishu, DingTalk, and WeCom', async () => {
+test('DomesticAppDispatcher formats payloads and fails closed without a webhook URL', async () => {
   const feishuRes = await DomesticAppDispatcher.dispatch({
     platform: 'feishu',
     message_type: 'card',
     title: 'Cluster Alert',
     content: 'Pod memory leak detected',
   });
-  assert.equal(feishuRes.success, true);
+  assert.equal(feishuRes.success, false);
+  assert.equal(feishuRes.error, 'DOMESTIC_TARGET_URL_REQUIRED');
   assert.equal(feishuRes.platform, 'feishu');
   assert.ok(feishuRes.sanitized_preview.card);
 
@@ -61,7 +62,8 @@ test('DomesticAppDispatcher formats payloads for Feishu, DingTalk, and WeCom', a
     content: 'Replicas scaled down',
     is_at_all: true,
   });
-  assert.equal(dingtalkRes.success, true);
+  assert.equal(dingtalkRes.success, false);
+  assert.equal(dingtalkRes.error, 'DOMESTIC_TARGET_URL_REQUIRED');
   assert.equal(dingtalkRes.sanitized_preview.at.isAtAll, true);
 
   const wecomRes = await DomesticAppDispatcher.dispatch({
@@ -69,8 +71,17 @@ test('DomesticAppDispatcher formats payloads for Feishu, DingTalk, and WeCom', a
     message_type: 'markdown',
     content: 'Rollout complete',
   });
-  assert.equal(wecomRes.success, true);
+  assert.equal(wecomRes.success, false);
   assert.equal(wecomRes.platform, 'wecom');
+
+  const insecure = await DomesticAppDispatcher.dispatch({
+    platform: 'feishu',
+    target_url: 'http://example.com/webhook',
+    message_type: 'text',
+    content: 'should be rejected',
+  });
+  assert.equal(insecure.success, false);
+  assert.equal(insecure.error, 'DOMESTIC_TARGET_URL_MUST_BE_HTTPS');
 });
 
 test('FakeToolExecutor natively executes plugin tools', async () => {

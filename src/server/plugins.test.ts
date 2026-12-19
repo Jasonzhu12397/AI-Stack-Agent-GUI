@@ -59,7 +59,7 @@ test('API /weather/query returns live weather data for cities', async () => {
   }
 });
 
-test('API /domestic/dispatch dispatches test notification with audit log', async () => {
+test('API /domestic/dispatch fails closed without a configured webhook URL and records a failure audit', async () => {
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
@@ -76,12 +76,9 @@ test('API /domestic/dispatch dispatches test notification with audit log', async
         content: 'Worker image v2.4.0 passed zero-trust vulnerability check.',
       }),
     });
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 400);
     const body = await res.json();
-    assert.equal(body.success, true);
-    assert.equal(body.data.platform, 'feishu');
-    assert.ok(body.data.message_id.startsWith('msg_feishu'));
-    assert.equal(body.data.signature_verified, true);
+    assert.equal(body.error.code, 'DOMESTIC_TARGET_URL_REQUIRED');
   } finally {
     server.close();
   }

@@ -7,6 +7,7 @@
  * 3. Domestic Enterprise Connectors: Feishu (飞书), DingTalk (钉钉), WeCom (企业微信), Amap (高德)
  */
 
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { ToolDefinition, RiskLevel } from '../contracts/types';
@@ -1868,6 +1869,16 @@ export class WeatherEngine {
 /**
  * Domestic App Dispatcher (Feishu, DingTalk, WeCom)
  */
+function appendQuery(raw: string, params: Record<string, string>): string {
+  try {
+    const url = new URL(raw);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 export class DomesticAppDispatcher {
   public static async dispatch(payload: DomesticMessagePayload): Promise<{
     success: boolean;
@@ -1876,45 +1887,47 @@ export class DomesticAppDispatcher {
     timestamp: string;
     signature_verified: boolean;
     sanitized_preview: Record<string, any>;
+    http_status?: number;
+    error?: string;
   }> {
     const timestamp = Date.now().toString();
     const messageId = `msg_${payload.platform}_${timestamp}_${Math.random().toString(36).substring(2, 7)}`;
 
-    // Build platform-specific mock delivery payload
-    let signatureVerified = true;
+    let signatureVerified = false;
     let outboundPayload: Record<string, any> = {};
+    let targetUrl = String(payload.target_url || '').trim();
+    let requestUrl = targetUrl;
 
     switch (payload.platform) {
       case 'feishu': {
+        const text = DataSanitizer.sanitizeString(payload.content);
         outboundPayload = {
           msg_type: payload.message_type === 'card' || payload.message_type === 'approval_notice' ? 'interactive' : 'text',
-          content: {
-            title: payload.title || 'Nova Atlas 平台通告',
-            text: DataSanitizer.sanitizeString(payload.content),
-          },
+          content: { text },
           card: {
+            config: { wide_screen_mode: true },
             header: {
               title: { tag: 'plain_text', content: payload.title || 'Nova Atlas 事件通知' },
               template: payload.message_type === 'approval_notice' ? 'orange' : 'blue',
             },
             elements: [
-              {
-                tag: 'div',
-                text: { tag: 'lark_md', content: `**正文内容:**\n${DataSanitizer.sanitizeString(payload.content)}` },
-              },
-              {
-                tag: 'hr',
-              },
-              {
-                tag: 'note',
-                elements: [
-                  { tag: 'plain_text', content: `来源: Nova Atlas | 目标: ${payload.target_url ? '自定义群' : '企业研发总群'}` },
-                ],
-              },
+              { tag: 'div', text: { tag: 'lark_md', content: `**正文内容:**\n${text}` } },
+              { tag: 'hr' },
+              { tag: 'note', elements: [{ tag: 'plain_text', content: '来源: Nova Atlas' }] },
             ],
           },
-          sign: payload.secret ? `hmac_sha256_${payload.secret.substring(0, 4)}...ok` : 'UNSIGNED',
         };
+        if (!outboundPayload.msg_type || outboundPayload.msg_type === 'text') {
+          delete outboundPayload.card;
+        } else {
+          delete outboundPayload.content;
+        }
+        if (payload.secret) {
+          const signBase = `${timestamp}\n${payload.secret}`;
+          outboundPayload.sign = crypto.createHmac('sha256', signBase).update('').digest('base64');
+          outboundPayload.timestamp = timestamp;
+          signatureVerified = true;
+        }
         break;
       }
 
@@ -1925,13 +1938,14 @@ export class DomesticAppDispatcher {
             title: payload.title || '钉钉智能体预警',
             text: `### ${payload.title || '钉钉智能体预警'}\n\n${DataSanitizer.sanitizeString(payload.content)}\n\n> 来源: Nova Atlas 自动化控制面`,
           },
-          at: {
-            atMobiles: payload.at_users || [],
-            isAtAll: payload.is_at_all || false,
-          },
-          timestamp,
-          sign: 'HMAC-SHA256(timestamp + secret)::VALIDATED',
+          at: { atMobiles: payload.at_users || [], isAtAll: payload.is_at_all || false },
         };
+        if (payload.secret) {
+          const signBase = `${timestamp}\n${payload.secret}`;
+          const sign = crypto.createHmac('sha256', payload.secret).update(signBase).digest('base64');
+          requestUrl = appendQuery(targetUrl, { timestamp, sign });
+          signatureVerified = true;
+        }
         break;
       }
 
@@ -1939,7 +1953,7 @@ export class DomesticAppDispatcher {
         outboundPayload = {
           msgtype: 'markdown',
           markdown: {
-            content: `**【企业微信群告警】${payload.title || '系统事件'}**\n>${DataSanitizer.sanitizeString(payload.content)}\n> 级别: <font color="comment">INFO / DISPATCHED</font>`,
+            content: `**【企业微信群告警】${payload.title || '系统事件'}**\n>${DataSanitizer.sanitizeString(payload.content)}\n> 级别: INFO`,
           },
           mentioned_list: payload.at_users || [],
         };
@@ -1947,13 +1961,77 @@ export class DomesticAppDispatcher {
       }
     }
 
-    return {
-      success: true,
-      platform: payload.platform,
-      message_id: messageId,
-      timestamp: new Date().toISOString(),
-      signature_verified: signatureVerified,
-      sanitized_preview: outboundPayload,
-    };
+    if (!targetUrl) {
+      return {
+        success: false,
+        platform: payload.platform,
+        message_id: messageId,
+        timestamp: new Date().toISOString(),
+        signature_verified: signatureVerified,
+        sanitized_preview: outboundPayload,
+        error: 'DOMESTIC_TARGET_URL_REQUIRED',
+      };
+    }
+    if (!targetUrl.startsWith('https://')) {
+      return {
+        success: false,
+        platform: payload.platform,
+        message_id: messageId,
+        timestamp: new Date().toISOString(),
+        signature_verified: signatureVerified,
+        sanitized_preview: outboundPayload,
+        error: 'DOMESTIC_TARGET_URL_MUST_BE_HTTPS',
+      };
+    }
+    const urlCheck = validateExternalHttpsUrl(targetUrl);
+    if (!urlCheck.valid) {
+      return {
+        success: false,
+        platform: payload.platform,
+        message_id: messageId,
+        timestamp: new Date().toISOString(),
+        signature_verified: signatureVerified,
+        sanitized_preview: outboundPayload,
+        error: `DOMESTIC_TARGET_URL_REJECTED:${urlCheck.valid ? '' : urlCheck.reason}`,
+      };
+    }
+
+    try {
+      const response = await fetch(requestUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(outboundPayload),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const text = await response.text();
+      let remote: any = {};
+      try {
+        remote = text ? JSON.parse(text) : {};
+      } catch {
+        remote = { raw: text.slice(0, 200) };
+      }
+      const remoteCode = remote.errcode ?? remote.code ?? remote.StatusCode ?? 0;
+      const remoteOk = response.ok && (remoteCode === 0 || remoteCode === '0');
+      return {
+        success: remoteOk,
+        platform: payload.platform,
+        message_id: String(remote.data?.message_id || remote.data?.msgid || remote.msgid || messageId),
+        timestamp: new Date().toISOString(),
+        signature_verified: signatureVerified,
+        sanitized_preview: outboundPayload,
+        http_status: response.status,
+        error: remoteOk ? undefined : `DOMESTIC_PROVIDER_ERROR:${remote.msg || remote.errmsg || remote.message || response.status}`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        platform: payload.platform,
+        message_id: messageId,
+        timestamp: new Date().toISOString(),
+        signature_verified: signatureVerified,
+        sanitized_preview: outboundPayload,
+        error: `DOMESTIC_DISPATCH_FAILED:${String(err?.message || err).slice(0, 200)}`,
+      };
+    }
   }
 }
