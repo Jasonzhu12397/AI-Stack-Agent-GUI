@@ -15,6 +15,8 @@ import { runAgentEvaluation, AgentEvalCase } from '../domain/agentEvaluation';
 import { globalCoordination } from '../domain/distributedCoordination';
 import { globalObservability, parseTraceparent, buildTraceparent } from '../domain/observability';
 import { globalObjectStore } from '../domain/objectStore';
+import { OidcClient } from '../domain/oidc';
+import { WechatMiniClient } from '../domain/wechatMini';
 import { globalAgentMemory, AGENT_MEMORY_KINDS, AgentMemoryKind } from '../domain/agentMemory';
 import { globalComputerUseRuntime } from '../domain/computerUseRuntime';
 import { globalBrowserUseRuntime, BrowserUseError } from '../domain/browserUseRuntime';
@@ -1513,7 +1515,9 @@ apiRouter.get('/system/routes', (_req: Request, res: Response) => {
     { category: 'IDENTITY', method: 'POST', path: '/api/v1/members', auth: 'PLATFORM_ADMIN', description: 'Invite member to tenant' },
     { category: 'IDENTITY', method: 'POST', path: '/api/v1/members/:id/revoke', auth: 'PLATFORM_ADMIN', description: 'Revoke member role binding' },
     { category: 'IDENTITY', method: 'PUT', path: '/api/v1/tenants/:id/quota', auth: 'QUOTA_MANAGE', description: 'Update tenant quota limits' },
-    { category: 'IDENTITY', method: 'POST', path: '/api/v1/auth/oidc/verify', auth: 'PUBLIC', description: 'Verify OIDC token & production guard' },
+    { category: 'IDENTITY', method: 'POST', path: '/api/v1/auth/oidc/verify', auth: 'PUBLIC', description: 'Verify a real RS256 OIDC ID token against discovery + JWKS' },
+    { category: 'IDENTITY', method: 'POST', path: '/api/v1/auth/oidc/exchange', auth: 'PUBLIC', description: 'Exchange an OIDC authorization code and create a session' },
+    { category: 'IDENTITY', method: 'POST', path: '/api/v1/notifications/wechat/subscribe', auth: 'ADMIN', description: 'Send a WeChat mini program subscribe message' },
 
     // Agents
     { category: 'AGENT', method: 'GET', path: '/api/v1/models', auth: 'BEARER', description: 'List supported AI model providers' },
@@ -1954,25 +1958,68 @@ apiRouter.put('/tenants/:id/quota', (req: Request, res: Response) => {
 });
 
 // OIDC Mock Verification & Production Guard Endpoint
-apiRouter.post('/auth/oidc/verify', (req: Request, res: Response) => {
-  const { provider, token, env = process.env.NODE_ENV || 'development' } = req.body;
-
+apiRouter.post('/auth/oidc/verify', async (req: Request, res: Response) => {
+  const client = OidcClient.fromEnv();
+  if (!client) {
+    return res.status(503).json({
+      error: { code: 'OIDC_NOT_CONFIGURED', message: 'OIDC_ISSUER and OIDC_CLIENT_ID are required.' },
+    });
+  }
   try {
-    IdentityManager.validateAuthProvider(env, provider || 'LOCAL_DEV_IDENTITY');
+    const claims = await client.verifyIdToken(String(req.body?.id_token || ''), req.body?.nonce ? String(req.body.nonce) : undefined);
+    res.json({ valid: true, issuer: claims.iss, claims });
+  } catch (err: any) {
+    res.status(err.status || 401).json({ error: { code: err.code || 'OIDC_VERIFY_FAILED', message: String(err.message || err) } });
+  }
+});
+
+apiRouter.post('/auth/oidc/exchange', async (req: Request, res: Response) => {
+  const client = OidcClient.fromEnv();
+  if (!client) {
+    return res.status(503).json({
+      error: { code: 'OIDC_NOT_CONFIGURED', message: 'OIDC_ISSUER and OIDC_CLIENT_ID are required.' },
+    });
+  }
+  try {
+    const { claims } = await client.exchangeCode(
+      String(req.body?.code || ''),
+      req.body?.nonce ? String(req.body.nonce) : undefined,
+      req.body?.redirect_uri ? String(req.body.redirect_uri) : undefined,
+    );
+    const result = globalUserAuthService.loginOrRegisterWithOAuth({
+      provider: 'OIDC',
+      subject: claims.sub,
+      name: String(claims.name || claims.preferred_username || `oidc_${claims.sub.slice(-8)}`),
+      email: claims.email ? String(claims.email) : undefined,
+    });
+    if (result.ok === false) {
+      return res.status(result.status).json({ error: { code: result.code, message: result.message } });
+    }
+    syncRegisteredPrincipalToStore(result.account.id);
+    globalStore.recordAudit({
+      trace_id: `tr_auth_oidc_${Date.now()}`,
+      tenant_id: result.principal.tenant_id,
+      project_id: result.principal.active_project_id,
+      actor_id: result.principal.actor_id,
+      actor_name: result.principal.actor_name,
+      actor_role: result.principal.role,
+      event_type: 'POLICY_EVALUATION',
+      target_resource: `UserAccount/${result.user.id}`,
+      summary: `User '${result.user.name}' logged in with OIDC`,
+      payload_redacted: { is_new_user: result.is_new_user, provider: 'OIDC', issuer: claims.iss },
+      status: 'SUCCESS',
+    });
     res.json({
-      valid: true,
-      issuer: 'https://oidc.acme-corp.internal/v2',
-      claims: {
-        sub: 'usr_oidc_verified',
-        tenant: 'tenant_acme_corp',
-        roles: ['APP_DEVELOPER'],
+      success: true,
+      data: {
+        token: result.token,
+        expires_at: result.expires_at,
+        user: result.user,
+        principal: result.principal,
       },
-      environment: env,
     });
   } catch (err: any) {
-    res.status(403).json({
-      error: { code: 'OIDC_CONFIG_INVALID', message: err.message },
-    });
+    res.status(err.status || 401).json({ error: { code: err.code || 'OIDC_EXCHANGE_FAILED', message: String(err.message || err) } });
   }
 });
 
@@ -2137,6 +2184,57 @@ apiRouter.post('/auth/wechat/login', async (req: Request, res: Response) => {
       principal: result.principal,
     },
   });
+});
+
+apiRouter.post('/notifications/wechat/subscribe', async (req: Request, res: Response) => {
+  const principal = (req as any).principal;
+  if (!['PLATFORM_ADMIN', 'ORG_ADMIN', 'CONNECTOR_ADMIN'].includes(String(principal?.role || '').toUpperCase())) {
+    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Administrator role required to send WeChat notifications.' } });
+  }
+  const client = WechatMiniClient.fromEnv();
+  if (!client) {
+    return res.status(503).json({
+      error: {
+        code: 'WECHAT_MINI_NOT_CONFIGURED',
+        message: 'WECHAT_MINI_APP_ID and WECHAT_MINI_APP_SECRET are required to send subscribe messages.',
+      },
+    });
+  }
+  const rawData = req.body?.data && typeof req.body.data === 'object' ? req.body.data : {};
+  const data: Record<string, { value: string }> = {};
+  for (const [key, value] of Object.entries(rawData)) {
+    if (!/^[A-Za-z0-9_]{1,20}$/.test(key)) continue;
+    const text = typeof value === 'object' && value !== null ? String((value as any).value || '') : String(value || '');
+    if (!text || text.length > 200) continue;
+    data[key] = { value: text };
+  }
+  try {
+    const result = await client.sendSubscribeMessage({
+      openid: String(req.body?.openid || ''),
+      templateId: String(req.body?.template_id || ''),
+      page: req.body?.page ? String(req.body.page).slice(0, 256) : undefined,
+      data,
+      miniprogramState: req.body?.miniprogram_state === 'developer' || req.body?.miniprogram_state === 'trial'
+        ? req.body.miniprogram_state
+        : 'formal',
+    });
+    globalStore.recordAudit({
+      trace_id: `tr_wechat_notify_${Date.now()}`,
+      tenant_id: principal.tenant_id,
+      project_id: principal.active_project_id,
+      actor_id: principal.actor_id,
+      actor_name: principal.actor_name,
+      actor_role: principal.role,
+      event_type: 'WECHAT_NOTIFICATION_SENT',
+      target_resource: `WechatSubscribeMessage/${String(req.body?.template_id || '').slice(0, 128)}`,
+      summary: `Sent WeChat subscribe message to openid ending ${String(req.body?.openid || '').slice(-6)}`,
+      payload_redacted: { template_id: req.body?.template_id, fields: Object.keys(data), msgid: result.msgid },
+      status: 'SUCCESS',
+    });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(err.status || 502).json({ error: { code: err.code || 'WECHAT_SUBSCRIBE_SEND_FAILED', message: String(err.message || err) } });
+  }
 });
 
 apiRouter.post('/auth/otp/login', (req: Request, res: Response) => {

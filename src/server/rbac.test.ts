@@ -194,32 +194,28 @@ test('API enforces quota exhaustion and rejects runs with 429', async () => {
   }
 });
 
-test('API /auth/oidc/verify enforces production guard', async () => {
+test('API /auth/oidc/verify fails closed when OIDC is not configured', async () => {
+  const previousIssuer = process.env.OIDC_ISSUER;
+  const previousClientId = process.env.OIDC_CLIENT_ID;
+  delete process.env.OIDC_ISSUER;
+  delete process.env.OIDC_CLIENT_ID;
   const app = createTestApp();
   const server = app.listen(0);
   const address = server.address() as any;
   const port = address.port;
 
   try {
-    // 1. In development, local dev identity passes
-    const devRes = await fetch(`http://127.0.0.1:${port}/api/v1/auth/oidc/verify`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/oidc/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ env: 'development', provider: 'LOCAL_DEV_IDENTITY' }),
+      body: JSON.stringify({ id_token: 'not-a-jwt' }),
     });
-    assert.equal(devRes.status, 200);
-
-    // 2. In production, local dev identity is strictly forbidden!
-    const prodRes = await fetch(`http://127.0.0.1:${port}/api/v1/auth/oidc/verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ env: 'production', provider: 'LOCAL_DEV_IDENTITY' }),
-    });
-    assert.equal(prodRes.status, 403);
-    const body = await prodRes.json();
-    assert.equal(body.error.code, 'OIDC_CONFIG_INVALID');
-    assert.match(body.error.message, /DEV_IDENTITY_FORBIDDEN_IN_PRODUCTION/);
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.error.code, 'OIDC_NOT_CONFIGURED');
   } finally {
+    if (previousIssuer === undefined) delete process.env.OIDC_ISSUER; else process.env.OIDC_ISSUER = previousIssuer;
+    if (previousClientId === undefined) delete process.env.OIDC_CLIENT_ID; else process.env.OIDC_CLIENT_ID = previousClientId;
     server.close();
   }
 });
