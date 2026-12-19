@@ -7,7 +7,7 @@ import { weatherForPlace } from './workbenchRoutes';
 import { travelRouter } from './travelRoutes';
 import { PolicyEngine } from '../domain/policyEngine';
 import { RunStateMachine } from '../domain/stateMachine';
-import { FakeModel, FakeMCPServer } from '../domain/fakeProviders';
+import { FakeModel } from '../domain/fakeProviders';
 import { ToolRuntime } from '../domain/toolRuntime';
 import { runAutonomousAgentLoop, AgentLoopDecision, AgentLoopState } from '../domain/agentRuntime';
 import { runAgentTeam, AgentTeamAssignment } from '../domain/agentTeam';
@@ -190,7 +190,7 @@ apiRouter.get('/health', (req: Request, res: Response) => {
       mcp_server: {
         status: 'UP',
         mode: 'HYBRID',
-        server_name: FakeMCPServer.SERVER_NAME,
+        server_name: 'nova-mcp-registry',
         registered_servers: globalMCPRegistry.listServers().length,
       },
     },

@@ -44,6 +44,31 @@ export class ToolRuntime {
           );
       }
 
+      const mcpServerId = (definition as any).mcp_server_id;
+      if (typeof mcpServerId === 'string' && mcpServerId) {
+        const mcpToolName = String((definition as any).mcp_tool_name || call.tool_id);
+        const { globalMCPRegistry } = await import('./telemetryAndMcp');
+        let response: any;
+        try {
+          response = await globalMCPRegistry.invokeTool(
+            mcpServerId,
+            mcpToolName,
+            (call.args || {}) as Record<string, any>,
+            definition.permissions || [],
+          );
+        } catch (err: any) {
+          return this.error(call, err?.message || String(err), startedAt);
+        }
+        if (response.decision === 'REQUIRE_APPROVAL') {
+          return this.error(
+            call,
+            `MCP_APPROVAL_REQUIRED: ${response.message || 'high-risk MCP tool requires approval'}`,
+            startedAt,
+          );
+        }
+        return this.ok(call, response.result, startedAt);
+      }
+
       const endpoint = (definition as any).endpoint || (definition as any).http_endpoint;
       if (typeof endpoint === 'string' && /^https?:\/\//.test(endpoint)) {
         const res = await fetch(endpoint, {

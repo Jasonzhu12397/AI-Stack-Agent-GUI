@@ -23,6 +23,7 @@ import { DataSanitizer } from '../domain/sanitizer';
 import { DEFAULT_ROLE_GRANTS } from '../domain/identity';
 import { PluginRegistry } from '../domain/plugins';
 import { SEEDED_MODELS } from '../domain/modelRouter';
+import { globalMCPRegistry } from '../domain/telemetryAndMcp';
 
 export interface TenantInfo {
   id: string;
@@ -616,6 +617,27 @@ export class MemoryStore {
         is_fake: false,
       },
       ...FakeMCPServer.getTools(),
+      ...globalMCPRegistry.listServers().flatMap((server) =>
+        server.tools.map((tool) => ({
+          id: `mcp_${server.id}_${tool.name}`,
+          name: tool.name,
+          version: '1.0.0',
+          description: tool.safe_description,
+          category: 'SYSTEM' as const,
+          input_schema: tool.input_schema,
+          output_schema: { type: 'object' },
+          permissions: [tool.required_permission],
+          risk: tool.risk_level,
+          idempotency_mode: tool.risk_level === 'HIGH' ? 'NON_IDEMPOTENT' as const : 'IDEMPOTENT' as const,
+          timeout_ms: 15000,
+          retry_policy: { max_retries: 0, backoff_ms: 0 },
+          network_targets: [],
+          is_active: true,
+          is_fake: false,
+          mcp_server_id: server.id,
+          mcp_tool_name: tool.name,
+        })),
+      ),
       ...PluginRegistry.getAllTools(),
     ];
 
