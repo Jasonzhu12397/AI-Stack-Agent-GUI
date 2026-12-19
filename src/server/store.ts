@@ -616,7 +616,7 @@ export class MemoryStore {
         is_active: true,
         is_fake: false,
       },
-      ...FakeMCPServer.getTools(),
+      ...(process.env.NODE_ENV === 'production' ? [] : FakeMCPServer.getTools()),
       ...globalMCPRegistry.listServers().flatMap((server) =>
         server.tools.map((tool) => ({
           id: `mcp_${server.id}_${tool.name}`,
